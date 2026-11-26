@@ -10,7 +10,8 @@ instance, and it is not a wrapper around one.
 Two newer parts come with limits worth knowing up front:
 
 - a PQ index (`-index pq`) that searches compressed codes instead of a
-  graph, but still keeps full vectors in memory
+  graph: about half the memory at 1M vectors, but around 10 times slower
+  searches, and full vectors still stay in memory
 - a cluster mode (`-cluster-peers`) that shards the default tenant over
   several `nucladbd` processes with Raft and WAL replication, on one host
   only until the Raft and replication transports get authentication
@@ -422,8 +423,9 @@ CI runs gofmt, vet and the race-enabled test suite on every push.
 Also run by the server, with limits:
 
 - `-index pq`: product quantization with an inverted file instead of an
-  HNSW graph. Full vectors stay in memory for the exact re-check, so it
-  skips the graph build and link storage but doesn't cut memory yet.
+  HNSW graph. On SIFT-1M it used 495 MB against HNSW's 1,030 MB and built
+  in 1m23s against 2m11s, but searched 5 to 12 times slower. Full vectors
+  stay in memory for the exact re-check.
 - cluster mode (`-cluster-node-id`, `-cluster-peers`): a static set of
   nodes on one host. The Raft leader assigns shards, each node follows
   the leaders of the shards it holds copies of, and when a node stops

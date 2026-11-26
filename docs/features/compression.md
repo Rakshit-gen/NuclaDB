@@ -6,8 +6,9 @@ Source: [`internal/index/pq`](../../internal/index/pq),
 `nucladbd -index pq` (or `create-tenant -index=pq`) builds a PQ index
 instead of an HNSW graph. It works with the cosine and l2 metrics, not
 dot. The server still keeps every full vector in memory, because the
-best candidates are re-checked against them, so today this saves the
-graph build and its links, not memory. See [In the server](#in-the-server).
+best candidates are re-checked against them. What it saves is the graph:
+at 1M vectors that's about half the memory and 36% of the build time, in
+exchange for roughly 10 times slower searches. See [In the server](#in-the-server).
 
 ## The idea
 
@@ -78,8 +79,35 @@ another, from `bench/cmd/compare-pq`:
 
 At this size HNSW is faster at every setting, and PQ's build is slower
 because it trains. PQ reaches 100% recall sooner because it re-checks
-whole lists of candidates. Memory is about the same: the next step is
-keeping full vectors on disk for PQ tenants, so only the codes stay in
-RAM.
+whole lists of candidates. Memory is about the same, since a 10,000-vector graph
+has few links.
+
+SIFT-1M (1,000,000 vectors of 128 numbers, 10,000 queries), same setup.
+Searches/s is the median of the runs, with the range in brackets. Full
+report: [`bench/results-pq-1m.md`](../../bench/results-pq-1m.md).
+
+| | HNSW | PQ |
+|---|---|---|
+| Build | 2 min 11 s | 1 min 23 s |
+| Memory after build | 1,030 MB | 495 MB |
+
+| ef_search | HNSW recall | PQ recall | HNSW searches/s | PQ searches/s | HNSW p95 | PQ p95 |
+|---|---|---|---|---|---|---|
+| 10 | 72.5% | 78.4% | 8,332 | 1,570 | 0.19 ms | 1.23 ms |
+| 20 | 85.2% | 91.8% | 5,936 | 932 | 0.28 ms | 1.48 ms |
+| 50 | 95.5% | 98.7% | 5,377 | 438 | 0.27 ms | 2.86 ms |
+| 100 | 98.6% | 99.7% | 2,502 | 242 | 0.51 ms | 4.89 ms |
+| 200 | 99.6% | 99.9% | 1,565 | 133 | 0.89 ms | 8.68 ms |
+
+The full vectors alone are 512 MB (1M x 128 x 4 bytes), so PQ's 495 MB is
+almost all vectors, and the HNSW graph's links are the other half of
+HNSW's number. PQ gets better recall at each `ef_search` but is 5 to 12
+times slower, because every search re-checks `4 x ef_search` candidates
+against full vectors. Pick PQ when memory or build time matters more
+than search speed. Other work was running on the machine during the PQ
+half of this run, so its searches/s may read a little low.
+
+The next step is keeping full vectors on disk for PQ tenants, so only
+the 16-byte codes stay in RAM.
 
 More detail: [What product quantization cost](../writeups/03-product-quantization-cost.md).
