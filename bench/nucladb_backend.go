@@ -27,14 +27,14 @@ type NuclaDBBackend struct {
 // dataDir, waits for it to accept connections, and returns a ready
 // backend. metric must match how groundtruth was computed (SIFT's
 // groundtruth is Euclidean/L2).
-func StartNuclaDB(binPath, dataDir string, dim int, metric string, grpcAddr string) (*NuclaDBBackend, error) {
-	cmd := exec.Command(binPath,
+func StartNuclaDB(binPath, dataDir string, dim int, metric string, grpcAddr string, extraArgs ...string) (*NuclaDBBackend, error) {
+	cmd := exec.Command(binPath, append([]string{
 		"-data-dir", dataDir,
 		"-dim", strconv.Itoa(dim),
 		"-metric", metric,
 		"-grpc-addr", grpcAddr,
 		"-http-addr", "127.0.0.1:0",
-	)
+	}, extraArgs...)...)
 	cmd.Stdout = os.Stderr // keep server logs out of stdout, which carries the report
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
