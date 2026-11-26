@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
@@ -55,6 +56,9 @@ func ShardFor(id uint64, numShards int) int {
 type Router struct {
 	resolver ShardResolver
 	tenantID string
+	// shardTenants sends each shard's calls to tenant ShardTenant(shard)
+	// instead of tenantID; see NewService.
+	shardTenants bool
 
 	dialOpts []grpc.DialOption
 
@@ -106,6 +110,14 @@ func (r *Router) clientFor(addr string) (pb.NuclaDBClient, error) {
 	return pb.NewNuclaDBClient(conn), nil
 }
 
+// tenantFor is the tenant a call to shard is scoped to.
+func (r *Router) tenantFor(shard int) string {
+	if r.shardTenants {
+		return ShardTenant(shard)
+	}
+	return r.tenantID
+}
+
 func (r *Router) ownerClient(shard int) (pb.NuclaDBClient, error) {
 	_, addr, err := r.resolver.ShardOwner(shard)
 	if err != nil {
@@ -120,7 +132,8 @@ func (r *Router) Insert(ctx context.Context, id uint64, vector []float32, metada
 	if numShards <= 0 {
 		return fmt.Errorf("router: resolver returned invalid shard count %d", numShards)
 	}
-	client, err := r.ownerClient(ShardFor(id, numShards))
+	shard := ShardFor(id, numShards)
+	client, err := r.ownerClient(shard)
 	if err != nil {
 		return err
 	}
@@ -128,7 +141,7 @@ func (r *Router) Insert(ctx context.Context, id uint64, vector []float32, metada
 		Id:       strconv.FormatUint(id, 10),
 		Values:   vector,
 		Metadata: metadata,
-		TenantId: r.tenantID,
+		TenantId: r.tenantFor(shard),
 	}})
 	return err
 }
@@ -156,7 +169,7 @@ func (r *Router) InsertBatch(ctx context.Context, items []Item) error {
 			Id:       strconv.FormatUint(it.ID, 10),
 			Values:   it.Vector,
 			Metadata: it.Metadata,
-			TenantId: r.tenantID,
+			TenantId: r.tenantFor(shard),
 		})
 	}
 
@@ -188,11 +201,12 @@ func (r *Router) Delete(ctx context.Context, id uint64) error {
 	if numShards <= 0 {
 		return fmt.Errorf("router: resolver returned invalid shard count %d", numShards)
 	}
-	client, err := r.ownerClient(ShardFor(id, numShards))
+	shard := ShardFor(id, numShards)
+	client, err := r.ownerClient(shard)
 	if err != nil {
 		return err
 	}
-	_, err = client.Delete(ctx, &pb.DeleteRequest{Id: strconv.FormatUint(id, 10), TenantId: r.tenantID})
+	_, err = client.Delete(ctx, &pb.DeleteRequest{Id: strconv.FormatUint(id, 10), TenantId: r.tenantFor(shard)})
 	return err
 }
 
@@ -249,10 +263,6 @@ const searchAttempts = 2
 // returns the other shards' merged results with a *PartialError; if every
 // shard fails, it returns no results.
 func (r *Router) Search(ctx context.Context, query []float32, topK, efSearch int, filters map[string]string) ([]Match, error) {
-	numShards := r.resolver.NumShards()
-	if numShards <= 0 {
-		return nil, fmt.Errorf("router: resolver returned invalid shard count %d", numShards)
-	}
 	const maxInt32 = int(^uint32(0) >> 1)
 	if topK <= 0 || topK > maxInt32 || efSearch < 0 || efSearch > maxInt32 {
 		return nil, fmt.Errorf("router: invalid topK or efSearch")
@@ -262,13 +272,22 @@ func (r *Router) Search(ctx context.Context, query []float32, topK, efSearch int
 	for k, v := range filters {
 		pbFilters = append(pbFilters, &pb.MetadataFilter{Key: k, Value: v})
 	}
-	req := &pb.SearchRequest{
+	return r.search(ctx, &pb.SearchRequest{
 		Query:    query,
 		TopK:     int32(topK),
 		EfSearch: int32(efSearch),
 		Filters:  pbFilters,
-		TenantId: r.tenantID,
+	})
+}
+
+// search is Search for a ready request. Each shard gets a copy scoped to
+// its own tenant.
+func (r *Router) search(ctx context.Context, req *pb.SearchRequest) ([]Match, error) {
+	numShards := r.resolver.NumShards()
+	if numShards <= 0 {
+		return nil, fmt.Errorf("router: resolver returned invalid shard count %d", numShards)
 	}
+	topK := int(req.GetTopK())
 
 	type shardResult struct {
 		matches []*pb.ScoredVector
@@ -287,8 +306,10 @@ func (r *Router) Search(ctx context.Context, query []float32, topK, efSearch int
 				if client, err = r.ownerClient(shard); err != nil {
 					continue
 				}
+				shardReq := proto.Clone(req).(*pb.SearchRequest)
+				shardReq.TenantId = r.tenantFor(shard)
 				var resp *pb.SearchResponse
-				if resp, err = client.Search(ctx, req); err == nil {
+				if resp, err = client.Search(ctx, shardReq); err == nil {
 					results[shard] = shardResult{matches: resp.GetMatches()}
 					return
 				}
