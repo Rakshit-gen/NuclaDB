@@ -45,7 +45,7 @@ func (g *Graph) InsertBatch(ids []uint64, vectors [][]float32) error {
 		// chunk-mate scan instead of the graph search, so grow chunks with
 		// the graph.
 		size := min(maxBatchChunk, len(g.nodes)/8, len(ids)-i)
-		if workers == 1 || size < 2*workers || !g.freshIDs(ids[i:i+size]) {
+		if g.cfg.PQ || workers == 1 || size < 2*workers || !g.freshIDs(ids[i:i+size]) {
 			g.insertLocked(ids[i], g.prep(vectors[i]))
 			i++
 			continue

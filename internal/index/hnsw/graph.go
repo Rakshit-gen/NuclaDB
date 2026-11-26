@@ -44,6 +44,11 @@ type Config struct {
 	// Seed makes level assignment deterministic for tests; 0 uses a
 	// time-seeded source.
 	Seed int64
+	// PQ builds no graph links. Search scans product-quantized codes
+	// instead and scores the best candidates exactly (see pq.go), so
+	// inserts are cheap and recall depends on ef. Only l2 and cosine
+	// rank correctly this way.
+	PQ bool
 }
 
 func (c Config) withDefaults() Config {
@@ -136,6 +141,8 @@ type Graph struct {
 
 	restoreMark  []uint32 // only during a restore; see RestoreNode
 	restoreStamp uint32
+
+	pq *pqState // PQ mode only, nil until trained; swapped under mu
 }
 
 // New creates an empty graph with the given configuration.
@@ -157,6 +164,9 @@ func New(cfg Config) *Graph {
 		blockShift: uint(bits.Len(uint(max(8<<20/(4*max(cfg.Dim, 1)), 1))) - 1),
 		linkStride: 1 + 2*cfg.M,
 		mem:        new(arena),
+	}
+	if cfg.PQ {
+		g.linkStride = 1 // a zero link count per slot
 	}
 	runtime.AddCleanup(g, (*arena).free, g.mem)
 	if cfg.Metric.Name() == "cosine" {
@@ -335,6 +345,10 @@ func (g *Graph) Insert(id uint64, vector []float32) error {
 // insertLocked is Insert after validation. vec is owned by the graph from
 // here on. Caller holds wmu.
 func (g *Graph) insertLocked(id uint64, vec []float32) {
+	if g.cfg.PQ {
+		g.insertFlat(id, vec)
+		return
+	}
 	level := g.randomLevel()
 	nd := &node{
 		id:        id,
@@ -799,6 +813,9 @@ func (g *Graph) EndRestore(entryPoint uint64, maxLevel int, hasEntry bool) bool 
 	}
 	g.maxLevel = maxLevel
 	g.hasEntry = hasEntry
+	if g.cfg.PQ {
+		g.maybeTrainPQ()
+	}
 	return true
 }
 
@@ -817,6 +834,9 @@ func (g *Graph) Delete(id uint64) error {
 	}
 	g.dead[slot] = true
 	g.live--
+	if g.pq != nil {
+		g.pq.ivf.Delete(id)
+	}
 	return nil
 }
 
@@ -844,6 +864,9 @@ func (g *Graph) SearchContext(ctx context.Context, query []float32, topK, ef int
 	}
 	if ef < topK {
 		ef = topK
+	}
+	if g.cfg.PQ {
+		return g.searchPQ(ctx, query, topK, ef)
 	}
 	if g.unit {
 		query = g.prep(query)

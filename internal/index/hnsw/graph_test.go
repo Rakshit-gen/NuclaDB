@@ -218,75 +218,102 @@ func TestReinsertSameVectorNoSelfLoop(t *testing.T) {
 // large majority of the true nearest neighbors found by brute force.
 func TestRecallAgainstBruteForce(t *testing.T) {
 	const (
-		dim       = 32
-		n         = 2000
-		topK      = 10
-		ef        = 100
-		nQueries  = 50
-		minRecall = 0.90
+		dim      = 32
+		topK     = 10
+		nQueries = 50
 	)
+	for _, tc := range []struct {
+		name      string
+		cfg       Config
+		n, ef     int
+		minRecall float64
+	}{
+		{"hnsw", Config{Dim: dim, M: 16, EfConstruction: 200, Metric: L2(), Seed: 42}, 2000, 100, 0.90},
+		// Past pqTrainAt, so the search scans trained codes.
+		{"pq", Config{Dim: dim, Metric: L2(), PQ: true}, 6000, 100, 0.90},
+		{"pq cosine", Config{Dim: dim, Metric: Cosine(), PQ: true}, 6000, 100, 0.90},
+		// Below pqTrainAt every vector is scored, so recall is exact.
+		{"pq untrained", Config{Dim: dim, Metric: L2(), PQ: true}, 500, 10, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rng := rand.New(rand.NewSource(42))
+			g := New(tc.cfg)
 
-	rng := rand.New(rand.NewSource(42))
-	g := New(Config{Dim: dim, M: 16, EfConstruction: 200, Metric: L2(), Seed: 42})
+			vectors := make(map[uint64][]float32, tc.n)
+			for i := uint64(0); i < uint64(tc.n); i++ {
+				v := randomVector(rng, dim)
+				vectors[i] = v
+				if err := g.Insert(i, v); err != nil {
+					t.Fatalf("insert %d: %v", i, err)
+				}
+			}
+			if tc.cfg.PQ && (g.pq != nil) != (tc.n >= pqTrainAt) {
+				t.Fatalf("trained = %v with %d vectors", g.pq != nil, tc.n)
+			}
 
-	vectors := make(map[uint64][]float32, n)
-	for i := uint64(0); i < n; i++ {
-		v := randomVector(rng, dim)
-		vectors[i] = v
-		if err := g.Insert(i, v); err != nil {
-			t.Fatalf("insert %d: %v", i, err)
-		}
-	}
+			var totalRecall float64
+			for q := 0; q < nQueries; q++ {
+				query := randomVector(rng, dim)
+				want := bruteForce(vectors, query, g.cfg.Metric, topK)
 
-	var totalRecall float64
-	for q := 0; q < nQueries; q++ {
-		query := randomVector(rng, dim)
-		want := bruteForce(vectors, query, L2(), topK)
+				res, err := g.Search(query, topK, tc.ef)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := make([]uint64, len(res))
+				for i, r := range res {
+					got[i] = r.ID
+				}
+				totalRecall += recallAt(got, want)
+			}
 
-		res, err := g.Search(query, topK, ef)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := make([]uint64, len(res))
-		for i, r := range res {
-			got[i] = r.ID
-		}
-		totalRecall += recallAt(got, want)
-	}
-
-	avgRecall := totalRecall / nQueries
-	t.Logf("average recall@%d over %d queries: %.3f", topK, nQueries, avgRecall)
-	if avgRecall < minRecall {
-		t.Fatalf("recall@%d = %.3f, want >= %.3f", topK, avgRecall, minRecall)
+			avgRecall := totalRecall / nQueries
+			t.Logf("average recall@%d over %d queries: %.3f", topK, nQueries, avgRecall)
+			if avgRecall < tc.minRecall {
+				t.Fatalf("recall@%d = %.3f, want >= %.3f", topK, avgRecall, tc.minRecall)
+			}
+		})
 	}
 }
 
 func TestConcurrentInsertSearch(t *testing.T) {
 	const dim = 8
-	g := New(Config{Dim: dim, Metric: Cosine(), Seed: 7})
-	rng := rand.New(rand.NewSource(7))
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+		base uint64
+	}{
+		{"hnsw", Config{Dim: dim, Metric: Cosine(), Seed: 7}, 100},
+		// The concurrent inserts cross pqTrainAt, so searches race training.
+		{"pq", Config{Dim: dim, Metric: Cosine(), PQ: true}, pqTrainAt - 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := New(tc.cfg)
+			rng := rand.New(rand.NewSource(7))
 
-	// seed with a base set so early searches have something to find
-	for i := uint64(0); i < 100; i++ {
-		_ = g.Insert(i, randomVector(rng, dim))
+			// Seed with a base set so early searches have something to find.
+			for i := uint64(0); i < tc.base; i++ {
+				_ = g.Insert(i, randomVector(rng, dim))
+			}
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				r := rand.New(rand.NewSource(99))
+				for i := tc.base; i < tc.base+200; i++ {
+					_ = g.Insert(i, randomVector(r, dim))
+				}
+			}()
+
+			r := rand.New(rand.NewSource(123))
+			for i := 0; i < 200; i++ {
+				if _, err := g.Search(randomVector(r, dim), 5, 20); err != nil {
+					t.Fatal(err)
+				}
+			}
+			<-done
+		})
 	}
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		r := rand.New(rand.NewSource(99))
-		for i := uint64(100); i < 300; i++ {
-			_ = g.Insert(i, randomVector(r, dim))
-		}
-	}()
-
-	r := rand.New(rand.NewSource(123))
-	for i := 0; i < 200; i++ {
-		if _, err := g.Search(randomVector(r, dim), 5, 20); err != nil {
-			t.Fatal(err)
-		}
-	}
-	<-done
 }
 
 // Three candidates sit in one tight cluster and one sits off to the side.
