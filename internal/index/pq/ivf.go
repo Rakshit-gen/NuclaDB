@@ -62,6 +62,16 @@ func (idx *IVFIndex) nearestLists(v []float32, n int) []int {
 	if n <= 0 {
 		return nil
 	}
+	if n == 1 {
+		// Insert's case: a linear scan, not a sort of every list.
+		best, bestDist := 0, sqDist(v, centroidAt(idx.centroids, 0, idx.dim))
+		for c := 1; c < idx.nlist; c++ {
+			if d := sqDist(v, centroidAt(idx.centroids, c, idx.dim)); d < bestDist {
+				best, bestDist = c, d
+			}
+		}
+		return []int{best}
+	}
 	order := make([]int, idx.nlist)
 	dists := make([]float32, idx.nlist)
 	for c := range order {
