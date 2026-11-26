@@ -57,6 +57,7 @@ request-rate limit. Creating a tenant id that already exists is an error.
 | `-max-qps`     | no       | Rate limit: max requests/sec for this tenant (default: unlimited)    |
 | `-dim`         | no       | Vector dimension (default: the server's `-dim`)            |
 | `-metric`      | no       | `cosine`, `l2` or `dot` (default: the server's `-metric`)  |
+| `-index`       | no       | `hnsw` or `pq` (default: the server's `-index`; `pq` needs cosine or l2) |
 
 ```
 $ nucladb-cli create-tenant -id=acme -max-vectors=1000000

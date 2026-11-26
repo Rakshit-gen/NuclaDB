@@ -571,9 +571,10 @@ POST   /v1/search                (Search, filters in "where")</code></pre>
         <li>Inserts into a tenant run one at a time. Each one finds its
           neighbors without blocking searches, but searches still wait while
           it links the new node in.</li>
-        <li>Product quantization (flat or IVF) is a library in
-          <code>internal/index/pq</code>; the server and CLI don't expose it
-          yet.</li>
+        <li>The PQ index (<code>-index pq</code>) still keeps full vectors in
+          memory for the exact re-check, so it doesn't save memory yet.</li>
+        <li>Cluster mode runs several <code>nucladbd</code> processes on one
+          host only: Raft and replication have no authentication yet.</li>
         <li>IVF codes encode the raw vector rather than its residual from the
           list centroid, which leaves some recall per byte on the table.</li>
       </ul>

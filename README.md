@@ -7,14 +7,15 @@ limiting, OpenTelemetry tracing, Prometheus metrics, and a gRPC + REST API,
 with a CLI alongside. It is benchmarked head-to-head against a real Qdrant
 instance, and it is not a wrapper around one.
 
-Two more parts exist as tested Go packages but are not wired into
-`nucladbd` yet, so a server you start today does not use them:
+Two newer parts come with limits worth knowing up front:
 
-- product quantization (`internal/index/pq`)
-- Raft-replicated sharding (`internal/cluster`)
+- a PQ index (`-index pq`) that searches compressed codes instead of a
+  graph, but still keeps full vectors in memory
+- a cluster mode (`-cluster-peers`) that shards the default tenant over
+  several `nucladbd` processes with Raft and WAL replication, on one host
+  only until the Raft and replication transports get authentication
 
-The sharded cluster is exercised in-process by `bench/cmd/compare-cluster`
-and by the Jepsen-style tests in `test/jepsen`. See [Status](#status).
+See [Status](#status).
 
 Every number in this README and in `bench/results.md` comes from actually
 running the code. Where NuclaDB loses to Qdrant, that's reported too: see
@@ -255,6 +256,8 @@ PQ alone, 99.3% when the top 100 codes are re-ranked against full vectors
 (`pq.Index.SearchRerank`). `pq.IVFIndex` adds an inverted file so a search
 scans only the lists nearest the query instead of every code. See
 [`docs/writeups/03-product-quantization-cost.md`](docs/writeups/03-product-quantization-cost.md).
+`nucladbd -index pq` serves tenants this way; numbers are in
+[`docs/features/compression.md`](docs/features/compression.md).
 
 ## API
 
@@ -416,18 +419,21 @@ filters, API keys and TLS, and the CLI. Docker packaging is in
 `Dockerfile` and `docker-compose.yml`, crash tests are in `test/chaos`, and
 CI runs gofmt, vet and the race-enabled test suite on every push.
 
-Built and tested as packages, but not yet run by the server:
+Also run by the server, with limits:
 
-- product quantization (flat and IVF)
-- the distributed layer: Raft control plane, consistent-hash sharding,
-  WAL-stream replication (with divergence detection and streamed
-  snapshot bootstrap), a scatter-gather router that retries and returns
-  partial results, parallel health checks, and failover that promotes
-  the most caught-up replica
+- `-index pq`: product quantization with an inverted file instead of an
+  HNSW graph. Full vectors stay in memory for the exact re-check, so it
+  skips the graph build and link storage but doesn't cut memory yet.
+- cluster mode (`-cluster-node-id`, `-cluster-peers`): a static set of
+  nodes on one host. The Raft leader assigns shards, each node follows
+  the leaders of the shards it holds copies of, and when a node stops
+  answering its shards fail over to a replica. Membership is fixed at
+  start, so no data ever has to move between nodes. See
+  [`docs/features/cluster.md`](docs/features/cluster.md) for what it
+  doesn't do.
 - Jepsen-style linearizability tests in `test/jepsen`, which run a real
-  in-process 2-node cluster through `porcupine`
+  in-process 2-node cluster through `porcupine`.
 
-Not done: a `nucladbd` cluster mode and PQ index option. Until the server
-runs the cluster, nothing starts replication streams per shard or
-repoints them after a failover, and a rebalance changes shard ownership
-without copying the data across. Test suite: `go test ./... -race`.
+Not done: secured Raft and replication transports (so clusters across
+machines), adding or removing nodes while running, and moving shard data
+when ownership changes. Test suite: `go test ./... -race`.

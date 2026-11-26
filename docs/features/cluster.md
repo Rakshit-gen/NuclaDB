@@ -1,10 +1,11 @@
-# Multiple machines (not in the server yet)
+# Multiple machines
 
-Source: [`internal/cluster`](../../internal/cluster)
+Source: [`internal/cluster`](../../internal/cluster),
+[`internal/cluster/member`](../../internal/cluster/member)
 
-These are finished and tested Go packages, but `nucladbd` has no cluster
-mode yet. They run today in the benchmark (`bench/cmd/compare-cluster`) and
-in the tests under `test/jepsen` and `test/chaos/network`.
+`nucladbd` has a cluster mode, for now limited to several processes on
+one host: Raft and replication send everything unauthenticated and in the
+clear, so both refuse non-loopback addresses until they're secured.
 
 ## The idea
 
@@ -46,11 +47,45 @@ takes over without that write. The Jepsen-style test
 `TestFailoverLinearizability` checks for exactly this and reports whether
 it happened, because depending on timing, it can.
 
-## What is missing before the server can use it
+## Running it
 
-- a cluster mode in `nucladbd` that starts replication for each shard and
-  points it at the new owner after a failover
-- copying data when shards move between servers (today a rebalance changes
-  ownership without moving the data)
+Start every node with the same peer list. Each entry is
+`id=raftAddr,grpcAddr,replicationAddr`:
+
+```
+PEERS="a=127.0.0.1:7001,127.0.0.1:9091,127.0.0.1:7101;b=127.0.0.1:7002,127.0.0.1:9092,127.0.0.1:7102;c=127.0.0.1:7003,127.0.0.1:9093,127.0.0.1:7103"
+nucladbd -data-dir a -http-addr 127.0.0.1:8081 -cluster-node-id a -cluster-peers "$PEERS"
+nucladbd -data-dir b -http-addr 127.0.0.1:8082 -cluster-node-id b -cluster-peers "$PEERS"
+nucladbd -data-dir c -http-addr 127.0.0.1:8083 -cluster-node-id c -cluster-peers "$PEERS"
+```
+
+`-shards` (default 8) and `-replication-factor` (default 2) set how the
+default tenant is split. Any node takes any default-tenant call and sends
+it to the shard leaders; shard `N` is kept in a local tenant `shard-N`.
+Use at least 3 nodes: Raft needs a majority to fail a shard over.
+
+Checked by `internal/cluster/member`'s test and by hand with three real
+processes: 30 vectors written to one node stayed countable and searchable
+from the others after killing one of them, a write landed while it
+was down, and the restarted node and a full restart of all three kept
+every vector.
+
+## What it doesn't do yet
+
+- **One host only**, as above.
+- **Membership is fixed.** The peer list is read at start; there's no
+  join or leave while running. Shards are assigned once, so no data ever
+  has to move, and a rebalance that moved data isn't built.
+- **Failover picks the first replica**, not the most caught-up one, since
+  the server doesn't report replica progress yet. With the default
+  replication factor of 2 there's only one replica to pick.
+- **Only the default tenant** is sharded. Creating, deleting or changing
+  tenants is refused, and listing vectors isn't available (count, get
+  and search are).
+- **API keys** must come from `-api-keys` or `NUCLADB_API_KEY`, the same
+  on every node. Keys issued through the API live on the node that
+  issued them.
+- **A search fails if any shard can't answer**, rather than returning
+  results missing that shard.
 
 More detail: [What Raft gave the system, and what it cost](../writeups/04-what-raft-gave-and-cost.md).
