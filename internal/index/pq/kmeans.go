@@ -1,6 +1,11 @@
 package pq
 
-import "math/rand"
+import (
+	"math/rand"
+	"runtime"
+	"sync"
+	"sync/atomic"
+)
 
 // kmeans clusters points into k centroids via Lloyd's algorithm,
 // initialized with k-means++ for better convergence than random init, and
@@ -10,22 +15,35 @@ func kmeans(points [][]float32, k, iters int, rng *rand.Rand) []float32 {
 	centroids := kmeansPlusPlusInit(points, k, rng)
 	assign := make([]int, len(points))
 
+	workers := runtime.GOMAXPROCS(0)
+	chunk := (len(points) + workers - 1) / workers
 	for iter := 0; iter < iters; iter++ {
-		changed := false
-		for i, p := range points {
-			best, bestDist := 0, sqDist(p, centroidAt(centroids, 0, subDim))
-			for c := 1; c < k; c++ {
-				d := sqDist(p, centroidAt(centroids, c, subDim))
-				if d < bestDist {
-					bestDist = d
-					best = c
+		// The assignment step is nearly all the cost, and each point's
+		// nearest centroid is independent, so split it across cores.
+		var changed atomic.Bool
+		var wg sync.WaitGroup
+		for lo := 0; lo < len(points); lo += chunk {
+			wg.Add(1)
+			go func(lo, hi int) {
+				defer wg.Done()
+				for i := lo; i < hi; i++ {
+					p := points[i]
+					best, bestDist := 0, sqDist(p, centroidAt(centroids, 0, subDim))
+					for c := 1; c < k; c++ {
+						d := sqDist(p, centroidAt(centroids, c, subDim))
+						if d < bestDist {
+							bestDist = d
+							best = c
+						}
+					}
+					if assign[i] != best {
+						changed.Store(true)
+						assign[i] = best
+					}
 				}
-			}
-			if assign[i] != best {
-				changed = true
-				assign[i] = best
-			}
+			}(lo, min(lo+chunk, len(points)))
 		}
+		wg.Wait()
 
 		sums := make([][]float64, k)
 		counts := make([]int, k)
@@ -49,7 +67,7 @@ func kmeans(points [][]float32, k, iters int, rng *rand.Rand) []float32 {
 			}
 		}
 
-		if !changed && iter > 0 {
+		if !changed.Load() && iter > 0 {
 			break
 		}
 	}
