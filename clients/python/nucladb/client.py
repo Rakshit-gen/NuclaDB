@@ -48,6 +48,7 @@ class Tenant:
     max_qps: float
     dim: int
     metric: DistanceMetric
+    index: str = "hnsw"
 
 
 @dataclass
@@ -148,14 +149,17 @@ class Client:
         max_qps: float = 0,
         dim: int = 0,
         metric: DistanceMetric = DistanceMetric.UNSPECIFIED,
+        index: str = "",
     ) -> None:
-        """dim and metric default to the server's -dim and -metric."""
+        """dim, metric and index ("hnsw" or "pq") default to the server's
+        -dim, -metric and -index."""
         self._stub.CreateTenant(
             pb.CreateTenantRequest(
                 tenant_id=tenant_id,
                 quota=pb.TenantQuota(max_vectors=max_vectors, max_qps=max_qps),
                 dim=dim,
                 metric=int(metric),
+                index=index,
             )
         )
 
@@ -169,6 +173,7 @@ class Client:
                 max_qps=t.quota.max_qps,
                 dim=t.dim,
                 metric=DistanceMetric(t.metric),
+                index=t.index or "hnsw",
             )
             for t in resp.tenants
         ]

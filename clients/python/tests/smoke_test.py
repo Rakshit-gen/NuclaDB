@@ -130,10 +130,10 @@ def main() -> None:
                 assert sorted(db.list(page_size=2)) == ["1", "2", "3", "4"]
                 assert db.count() == 4
 
-                db.create_tenant("small", dim=2, metric=DistanceMetric.COSINE)
+                db.create_tenant("small", dim=2, metric=DistanceMetric.COSINE, index="pq")
                 db.set_quota("small", max_vectors=10)
                 small = {t.id: t for t in db.list_tenants()}["small"]
-                assert (small.dim, small.metric, small.max_vectors) == (2, DistanceMetric.COSINE, 10), small
+                assert (small.dim, small.metric, small.index, small.max_vectors) == (2, DistanceMetric.COSINE, "pq", 10), small
                 db.delete_tenant("small")
                 assert "small" not in {t.id for t in db.list_tenants()}
 

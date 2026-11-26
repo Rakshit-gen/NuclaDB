@@ -112,10 +112,13 @@ class RestClient:
         max_qps: float = 0,
         dim: int = 0,
         metric: DistanceMetric = DistanceMetric.UNSPECIFIED,
+        index: str = "",
     ) -> None:
         body = {"tenant_id": tenant_id, "max_vectors": max_vectors, "max_qps": max_qps, "dim": dim}
         if _METRIC_NAMES[metric]:
             body["metric"] = _METRIC_NAMES[metric]
+        if index:
+            body["index"] = index
         self._call("POST", "/v1/tenants", body)
 
     def list_tenants(self) -> list[Tenant]:
@@ -127,6 +130,7 @@ class RestClient:
                 max_qps=t.get("quota", {}).get("max_qps", 0),
                 dim=t.get("dim", 0),
                 metric=DistanceMetric(t.get("metric", 0)),
+                index=t.get("index") or "hnsw",
             )
             for t in self._call("GET", "/v1/tenants").get("tenants", [])
         ]
