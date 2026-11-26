@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -29,6 +30,8 @@ import (
 	"github.com/Rakshit-gen/nucladb/internal/api/gateway"
 	grpcapi "github.com/Rakshit-gen/nucladb/internal/api/grpc"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
+	"github.com/Rakshit-gen/nucladb/internal/cluster/member"
+	"github.com/Rakshit-gen/nucladb/internal/cluster/router"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
 	"github.com/Rakshit-gen/nucladb/internal/telemetry"
@@ -54,8 +57,34 @@ func main() {
 		tlsCert        = flag.String("tls-cert", "", "TLS certificate file; with -tls-key, serves gRPC and REST over TLS")
 		tlsKey         = flag.String("tls-key", "", "TLS private key file")
 		metricsEvery   = flag.Duration("metrics-interval", 15*time.Second, "how often to refresh per-tenant usage gauges")
+		clusterNode    = flag.String("cluster-node-id", "", "this node's id in -cluster-peers; set to run as a cluster member")
+		clusterPeers   = flag.String("cluster-peers", "", "every cluster node, the same on each: id=raftAddr,grpcAddr,replAddr;... (loopback addresses only)")
+		shards         = flag.Int("shards", 8, "cluster mode: number of shards the default tenant is split into")
+		replication    = flag.Int("replication-factor", 2, "cluster mode: copies of each shard (leader plus replicas)")
 	)
 	flag.Parse()
+
+	var peers []member.Peer
+	if *clusterNode != "" || *clusterPeers != "" {
+		var err error
+		if peers, err = member.ParsePeers(*clusterPeers); err != nil {
+			log.Fatalf("nucladbd: %v", err)
+		}
+		if *tlsCert != "" {
+			log.Fatalf("nucladbd: cluster mode runs on loopback only and doesn't support -tls-cert yet")
+		}
+		grpcSet := false
+		flag.Visit(func(f *flag.Flag) { grpcSet = grpcSet || f.Name == "grpc-addr" })
+		for _, p := range peers {
+			if p.ID != *clusterNode {
+				continue
+			}
+			if grpcSet && *grpcAddr != p.API {
+				log.Fatalf("nucladbd: -grpc-addr %s differs from this node's address %s in -cluster-peers", *grpcAddr, p.API)
+			}
+			*grpcAddr = p.API
+		}
+	}
 	if *dim <= 0 || *m <= 1 || *efConstruction <= 0 {
 		log.Fatalf("nucladbd: -dim and -ef-construction must be positive and -m must be at least 2")
 	}
@@ -106,6 +135,24 @@ func main() {
 	log.Printf("nucladbd: opened %s (dim=%d, metric=%s, index=%s)", *dataDir, *dim, *metric, *index)
 
 	svc := grpcapi.New(store)
+
+	var node *member.Member
+	if peers != nil {
+		node, err = member.Start(member.Config{
+			NodeID:            *clusterNode,
+			Peers:             peers,
+			Shards:            *shards,
+			ReplicationFactor: *replication,
+			DataDir:           *dataDir,
+			Store:             store,
+			DialOptions:       []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())},
+		})
+		if err != nil {
+			log.Fatalf("nucladbd: starting cluster member: %v", err)
+		}
+		svc.RouteDefaultTenant(node.Service, router.IsShardTenant)
+		log.Printf("nucladbd: cluster node %s of %d, %d shards, replication factor %d", *clusterNode, len(peers), *shards, *replication)
+	}
 
 	var configuredKeys *auth.Keys
 	if *apiKeys != "" || envAPIKey != "" {
@@ -239,6 +286,11 @@ func main() {
 		log.Printf("nucladbd: REST shutdown: %v", err)
 	}
 
+	if node != nil {
+		if err := node.Close(); err != nil {
+			log.Printf("nucladbd: leaving cluster: %v", err)
+		}
+	}
 	if err := store.Close(); err != nil {
 		log.Printf("nucladbd: final snapshot on shutdown failed: %v", err)
 		return
