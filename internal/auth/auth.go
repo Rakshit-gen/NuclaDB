@@ -144,6 +144,12 @@ func WithKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, ctxKey{}, key)
 }
 
+// KeyFrom returns the API key WithKey put in ctx, or "".
+func KeyFrom(ctx context.Context) string {
+	key, _ := ctx.Value(ctxKey{}).(string)
+	return key
+}
+
 // FromHeader takes the key from an "Authorization: Bearer <key>" or
 // "X-API-Key: <key>" header value pair.
 func FromHeader(authorization, apiKey string) string {

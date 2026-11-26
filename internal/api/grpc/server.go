@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/Rakshit-gen/nucladb/internal/auth"
@@ -29,7 +30,36 @@ type Server struct {
 	pb.UnimplementedNuclaDBServer
 	store *engine.Store
 	keys  *auth.Keys // nil: no API keys required
+
+	// Cluster mode; see RouteDefaultTenant.
+	cluster pb.NuclaDBServer
+	isShard func(tenantID string) bool
 }
+
+// RouteDefaultTenant puts the server in cluster mode. Default-tenant data
+// calls go to svc once the caller's key is checked, carrying that key on
+// to the shards (see internal/cluster/router.Service). Tenants for which
+// isShard is true hold this node's shards and are served locally, to any
+// key that may use the default tenant. Calls that create, delete or
+// change tenants are refused: a cluster serves only the default tenant.
+func (s *Server) RouteDefaultTenant(svc pb.NuclaDBServer, isShard func(tenantID string) bool) {
+	s.cluster, s.isShard = svc, isShard
+}
+
+// routed reports whether a call for tenantID goes to the cluster.
+func (s *Server) routed(tenantID string) bool {
+	return s.cluster != nil && (tenantID == "" || tenantID == engine.DefaultTenant)
+}
+
+// forward returns ctx with the caller's key set for an outgoing call.
+func forward(ctx context.Context) context.Context {
+	if key := auth.KeyFrom(ctx); key != "" {
+		return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+key)
+	}
+	return ctx
+}
+
+var errClusterTenants = status.Error(codes.FailedPrecondition, "cluster mode serves only the default tenant")
 
 // RequireKeys makes every RPC check the caller's API key against keys.
 // Callers must also install auth.UnaryServerInterceptor (or, for REST,
@@ -39,6 +69,9 @@ func (s *Server) RequireKeys(keys *auth.Keys) { s.keys = keys }
 func (s *Server) allow(ctx context.Context, tenantID string, admin bool) error {
 	if s.keys == nil {
 		return nil
+	}
+	if s.isShard != nil && s.isShard(tenantID) {
+		tenantID = engine.DefaultTenant
 	}
 	switch err := s.keys.Allow(ctx, tenantID, admin); {
 	case errors.Is(err, auth.ErrNoKey):
@@ -103,6 +136,9 @@ func (s *Server) CreateTenant(ctx context.Context, req *pb.CreateTenantRequest) 
 	if req.GetTenantId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "tenant_id is required")
 	}
+	if s.cluster != nil {
+		return nil, errClusterTenants
+	}
 	metricName := ""
 	if req.GetMetric() != pb.DistanceMetric_DISTANCE_METRIC_UNSPECIFIED {
 		var ok bool
@@ -130,6 +166,9 @@ func (s *Server) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertR
 	if v == nil {
 		return nil, status.Error(codes.InvalidArgument, "vector is required")
 	}
+	if s.routed(v.GetTenantId()) {
+		return s.cluster.Insert(forward(ctx), req)
+	}
 	id, err := parseID(v.GetId())
 	if err != nil {
 		return nil, err
@@ -148,12 +187,22 @@ func (s *Server) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertR
 func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*pb.BatchUpsertResponse, error) {
 	byTenant := make(map[string][]engine.InsertItem)
 	var tenantOrder []string
+	var routed []*pb.Vector
 	for _, v := range req.GetVectors() {
 		id, err := parseID(v.GetId())
 		if err != nil {
 			return nil, err
 		}
 		tenantID := v.GetTenantId()
+		if s.routed(tenantID) {
+			if routed == nil {
+				if err := s.allow(ctx, tenantID, false); err != nil {
+					return nil, err
+				}
+			}
+			routed = append(routed, v)
+			continue
+		}
 		if _, ok := byTenant[tenantID]; !ok {
 			if err := s.allow(ctx, tenantID, false); err != nil {
 				return nil, err
@@ -176,12 +225,21 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 	if err := s.store.InsertBatches(batches); err != nil {
 		return nil, toStatus(err)
 	}
+	if len(routed) > 0 {
+		if _, err := s.cluster.BatchUpsert(forward(ctx), &pb.BatchUpsertRequest{Vectors: routed}); err != nil {
+			return nil, err
+		}
+		n += int64(len(routed))
+	}
 	return &pb.BatchUpsertResponse{Upserted: n}, nil
 }
 
 func (s *Server) Delete(ctx context.Context, req *pb.DeleteRequest) (*pb.DeleteResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
+	}
+	if s.routed(req.GetTenantId()) {
+		return s.cluster.Delete(forward(ctx), req)
 	}
 	id, err := parseID(req.GetId())
 	if err != nil {
@@ -196,6 +254,9 @@ func (s *Server) Delete(ctx context.Context, req *pb.DeleteRequest) (*pb.DeleteR
 func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
+	}
+	if s.routed(req.GetTenantId()) {
+		return s.cluster.Search(forward(ctx), req)
 	}
 	// HNSW bakes its metric into which neighbors get linked, so a search
 	// can't switch metrics the way a brute-force scan could. A request
@@ -248,6 +309,9 @@ func (s *Server) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, 
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
 	}
+	if s.routed(req.GetTenantId()) {
+		return s.cluster.Get(forward(ctx), req)
+	}
 	id, err := parseID(req.GetId())
 	if err != nil {
 		return nil, err
@@ -267,6 +331,9 @@ const MaxPageSize = 1000
 func (s *Server) List(ctx context.Context, req *pb.ListRequest) (*pb.ListResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
+	}
+	if s.routed(req.GetTenantId()) {
+		return nil, status.Error(codes.Unimplemented, "list is not available in cluster mode; use count, get or search")
 	}
 	size := int(req.GetPageSize())
 	if size < 0 || size > MaxPageSize {
@@ -300,6 +367,9 @@ func (s *Server) Count(ctx context.Context, req *pb.CountRequest) (*pb.CountResp
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
 	}
+	if s.routed(req.GetTenantId()) {
+		return s.cluster.Count(forward(ctx), req)
+	}
 	st, err := s.store.Stats(req.GetTenantId())
 	if err != nil {
 		return nil, toStatus(err)
@@ -310,6 +380,9 @@ func (s *Server) Count(ctx context.Context, req *pb.CountRequest) (*pb.CountResp
 func (s *Server) UpdateMetadata(ctx context.Context, req *pb.UpdateMetadataRequest) (*pb.UpdateMetadataResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
+	}
+	if s.routed(req.GetTenantId()) {
+		return s.cluster.UpdateMetadata(forward(ctx), req)
 	}
 	id, err := parseID(req.GetId())
 	if err != nil {
@@ -324,6 +397,9 @@ func (s *Server) UpdateMetadata(ctx context.Context, req *pb.UpdateMetadataReque
 func (s *Server) DeleteTenant(ctx context.Context, req *pb.DeleteTenantRequest) (*pb.DeleteTenantResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), true); err != nil {
 		return nil, err
+	}
+	if s.cluster != nil {
+		return nil, errClusterTenants
 	}
 	if err := s.store.DeleteTenant(req.GetTenantId()); err != nil {
 		return nil, toStatus(err)
@@ -340,6 +416,9 @@ func (s *Server) DeleteTenant(ctx context.Context, req *pb.DeleteTenantRequest) 
 func (s *Server) SetQuota(ctx context.Context, req *pb.SetQuotaRequest) (*pb.SetQuotaResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), true); err != nil {
 		return nil, err
+	}
+	if s.cluster != nil {
+		return nil, errClusterTenants
 	}
 	q := req.GetQuota()
 	if err := s.store.SetQuota(req.GetTenantId(), engine.Quota{MaxVectors: q.GetMaxVectors(), MaxQPS: q.GetMaxQps()}); err != nil {
