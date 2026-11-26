@@ -99,6 +99,7 @@ type tenantJSON struct {
 	MaxQPS     float64 `json:"max_qps,omitempty"`
 	Dim        int32   `json:"dim,omitempty"`
 	Metric     string  `json:"metric,omitempty"` // cosine, l2 or dot
+	Index      string  `json:"index,omitempty"`  // hnsw or pq
 }
 
 var metricEnums = map[string]pb.DistanceMetric{
@@ -121,6 +122,7 @@ func (h *Handler) createTenant(w http.ResponseWriter, r *http.Request) {
 		Quota:    &pb.TenantQuota{MaxVectors: body.MaxVectors, MaxQps: body.MaxQPS},
 		Dim:      body.Dim,
 		Metric:   metric,
+		Index:    body.Index,
 	})
 	writeResult(w, resp, err)
 }

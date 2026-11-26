@@ -683,8 +683,20 @@ func TestStorePerTenantDimAndMetric(t *testing.T) {
 	if err := s.CreateTenantWithIndex("wide", Quota{}, IndexSpec{Dim: 6, Metric: "cosine"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateTenantWithIndex("bad", Quota{}, IndexSpec{Metric: "manhattan"}); err != ErrBadIndexSpec {
-		t.Fatalf("unknown metric: got %v", err)
+	if err := s.CreateTenantWithIndex("codes", Quota{}, IndexSpec{Index: "pq"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, spec := range map[string]IndexSpec{
+		"unknown metric": {Metric: "manhattan"},
+		"unknown index":  {Index: "ivf"},
+		"pq with dot":    {Metric: "dot", Index: "pq"},
+	} {
+		if err := s.CreateTenantWithIndex("bad", Quota{}, spec); err != ErrBadIndexSpec {
+			t.Fatalf("%s: got %v", name, err)
+		}
+	}
+	if err := s.Insert("codes", 7, []float32{0, 0, 1, 0}, nil); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.Insert("wide", 1, []float32{1, 0, 0, 0}, nil); err == nil {
 		t.Fatal("a 4-dim vector went into a 6-dim tenant")
@@ -697,14 +709,37 @@ func TestStorePerTenantDimAndMetric(t *testing.T) {
 	}
 	s.Close()
 
-	// The tenant keeps its own index after a restart.
-	s2, err := OpenStore(root, testStoreConfig())
+	// A tenant whose index.json predates the index kind is a graph.
+	if err := os.MkdirAll(filepath.Join(root, "old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "old", "index.json"), []byte(`{"dim":4,"metric":"l2"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveQuota(filepath.Join(root, "old"), Quota{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each tenant keeps its own index after a restart, even when the
+	// server's default index kind changes.
+	cfg := testStoreConfig()
+	cfg.PQ = true
+	s2, err := OpenStore(root, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	if spec, _ := s2.IndexOf("wide"); spec != (IndexSpec{Dim: 6, Metric: "cosine"}) {
-		t.Fatalf("after restart: %+v", spec)
+	for id, want := range map[string]IndexSpec{
+		"wide":  {Dim: 6, Metric: "cosine", Index: "hnsw"},
+		"codes": {Dim: 4, Metric: "l2", Index: "pq"},
+		"old":   {Dim: 4, Metric: "l2", Index: "hnsw"},
+	} {
+		if spec, _ := s2.IndexOf(id); spec != want {
+			t.Fatalf("%s after restart: %+v, want %+v", id, spec, want)
+		}
+	}
+	if res, err := s2.Search("codes", []float32{0, 0, 1, 0}, 1, 0, nil); err != nil || len(res) != 1 || res[0].ID != 7 {
+		t.Fatalf("pq search after restart: %v, %v", res, err)
 	}
 	res, err := s2.Search("wide", []float32{2, 0, 0, 0, 0, 0}, 1, 0, nil)
 	if err != nil || len(res) != 1 || res[0].Distance > 1e-6 {

@@ -16,7 +16,7 @@ const bashCompletion = `_nucladb_cli() {
     return
   fi
   case "${COMP_WORDS[1]}" in
-    create-tenant) COMPREPLY=( $(compgen -W "-id -max-vectors -max-qps -dim -metric -json" -- "$cur") ) ;;
+    create-tenant) COMPREPLY=( $(compgen -W "-id -max-vectors -max-qps -dim -metric -index -json" -- "$cur") ) ;;
     tenants)       COMPREPLY=( $(compgen -W "-json" -- "$cur") ) ;;
     set-quota)     COMPREPLY=( $(compgen -W "-id -max-vectors -max-qps" -- "$cur") ) ;;
     delete-tenant) COMPREPLY=( $(compgen -W "-id" -- "$cur") ) ;;
@@ -59,7 +59,7 @@ complete -c nucladb-cli -n "__fish_use_subcommand" -a search -d "Find nearest ne
 complete -c nucladb-cli -n "__fish_use_subcommand" -a delete -d "Delete a vector by id"
 complete -c nucladb-cli -n "__fish_use_subcommand" -a ping -d "Check the server is reachable"
 complete -c nucladb-cli -n "__fish_use_subcommand" -a completion -d "Print a shell completion script"
-complete -c nucladb-cli -n "__fish_seen_subcommand_from create-tenant" -l id -l max-vectors -l max-qps -l dim -l metric -l json
+complete -c nucladb-cli -n "__fish_seen_subcommand_from create-tenant" -l id -l max-vectors -l max-qps -l dim -l metric -l index -l json
 complete -c nucladb-cli -n "__fish_seen_subcommand_from tenants" -l json
 complete -c nucladb-cli -n "__fish_seen_subcommand_from set-quota" -l id -l max-vectors -l max-qps
 complete -c nucladb-cli -n "__fish_seen_subcommand_from delete-tenant" -l id

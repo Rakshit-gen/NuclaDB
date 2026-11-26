@@ -199,11 +199,13 @@ func (x *TenantQuota) GetMaxQps() float64 {
 // dim and metric are fixed for the tenant's life. 0 and UNSPECIFIED take
 // the server's defaults (its -dim and -metric flags).
 type CreateTenantRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	Quota         *TenantQuota           `protobuf:"bytes,2,opt,name=quota,proto3" json:"quota,omitempty"`
-	Dim           int32                  `protobuf:"varint,3,opt,name=dim,proto3" json:"dim,omitempty"`
-	Metric        DistanceMetric         `protobuf:"varint,4,opt,name=metric,proto3,enum=nucladb.v1.DistanceMetric" json:"metric,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	Quota    *TenantQuota           `protobuf:"bytes,2,opt,name=quota,proto3" json:"quota,omitempty"`
+	Dim      int32                  `protobuf:"varint,3,opt,name=dim,proto3" json:"dim,omitempty"`
+	Metric   DistanceMetric         `protobuf:"varint,4,opt,name=metric,proto3,enum=nucladb.v1.DistanceMetric" json:"metric,omitempty"`
+	// "hnsw" (graph, the default) or "pq" (compressed codes, no graph).
+	Index         string `protobuf:"bytes,5,opt,name=index,proto3" json:"index,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -264,6 +266,13 @@ func (x *CreateTenantRequest) GetMetric() DistanceMetric {
 		return x.Metric
 	}
 	return DistanceMetric_DISTANCE_METRIC_UNSPECIFIED
+}
+
+func (x *CreateTenantRequest) GetIndex() string {
+	if x != nil {
+		return x.Index
+	}
+	return ""
 }
 
 type CreateTenantResponse struct {
@@ -1509,6 +1518,7 @@ type TenantInfo struct {
 	Quota         *TenantQuota           `protobuf:"bytes,3,opt,name=quota,proto3" json:"quota,omitempty"`
 	Dim           int32                  `protobuf:"varint,4,opt,name=dim,proto3" json:"dim,omitempty"`
 	Metric        DistanceMetric         `protobuf:"varint,5,opt,name=metric,proto3,enum=nucladb.v1.DistanceMetric" json:"metric,omitempty"`
+	Index         string                 `protobuf:"bytes,6,opt,name=index,proto3" json:"index,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1576,6 +1586,13 @@ func (x *TenantInfo) GetMetric() DistanceMetric {
 		return x.Metric
 	}
 	return DistanceMetric_DISTANCE_METRIC_UNSPECIFIED
+}
+
+func (x *TenantInfo) GetIndex() string {
+	if x != nil {
+		return x.Index
+	}
+	return ""
 }
 
 type ListTenantsResponse struct {
@@ -1999,12 +2016,13 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\vTenantQuota\x12\x1f\n" +
 	"\vmax_vectors\x18\x01 \x01(\x03R\n" +
 	"maxVectors\x12\x17\n" +
-	"\amax_qps\x18\x02 \x01(\x01R\x06maxQps\"\xa7\x01\n" +
+	"\amax_qps\x18\x02 \x01(\x01R\x06maxQps\"\xbd\x01\n" +
 	"\x13CreateTenantRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12-\n" +
 	"\x05quota\x18\x02 \x01(\v2\x17.nucladb.v1.TenantQuotaR\x05quota\x12\x10\n" +
 	"\x03dim\x18\x03 \x01(\x05R\x03dim\x122\n" +
-	"\x06metric\x18\x04 \x01(\x0e2\x1a.nucladb.v1.DistanceMetricR\x06metric\"\x16\n" +
+	"\x06metric\x18\x04 \x01(\x0e2\x1a.nucladb.v1.DistanceMetricR\x06metric\x12\x14\n" +
+	"\x05index\x18\x05 \x01(\tR\x05index\"\x16\n" +
 	"\x14CreateTenantResponse\"\xc8\x01\n" +
 	"\x06Vector\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
@@ -2081,14 +2099,15 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12-\n" +
 	"\x05quota\x18\x02 \x01(\v2\x17.nucladb.v1.TenantQuotaR\x05quota\"\x12\n" +
 	"\x10SetQuotaResponse\"\x14\n" +
-	"\x12ListTenantsRequest\"\xc1\x01\n" +
+	"\x12ListTenantsRequest\"\xd7\x01\n" +
 	"\n" +
 	"TenantInfo\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12!\n" +
 	"\fvector_count\x18\x02 \x01(\x03R\vvectorCount\x12-\n" +
 	"\x05quota\x18\x03 \x01(\v2\x17.nucladb.v1.TenantQuotaR\x05quota\x12\x10\n" +
 	"\x03dim\x18\x04 \x01(\x05R\x03dim\x122\n" +
-	"\x06metric\x18\x05 \x01(\x0e2\x1a.nucladb.v1.DistanceMetricR\x06metric\"G\n" +
+	"\x06metric\x18\x05 \x01(\x0e2\x1a.nucladb.v1.DistanceMetricR\x06metric\x12\x14\n" +
+	"\x05index\x18\x06 \x01(\tR\x05index\"G\n" +
 	"\x13ListTenantsResponse\x120\n" +
 	"\atenants\x18\x01 \x03(\v2\x16.nucladb.v1.TenantInfoR\atenants\"z\n" +
 	"\x13CreateAPIKeyRequest\x12\x12\n" +

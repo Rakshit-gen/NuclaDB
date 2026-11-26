@@ -148,8 +148,11 @@ func TestRESTGetListCountUpdateAndTenantAdmin(t *testing.T) {
 		t.Fatalf("count: %d %v", code, resp)
 	}
 
-	if code, resp = doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "t1"}); code != 200 {
+	if code, resp = doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "t1", "index": "pq"}); code != 200 {
 		t.Fatalf("create tenant: %d %v", code, resp)
+	}
+	if code, _ := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "t2", "index": "pq", "metric": "dot"}); code != 400 {
+		t.Fatalf("pq with dot: %d, want 400", code)
 	}
 	if code, resp = doJSON(t, h, "PUT", "/v1/tenants/t1/quota", map[string]any{"max_vectors": 5}); code != 200 {
 		t.Fatalf("set quota: %d %v", code, resp)
@@ -158,6 +161,12 @@ func TestRESTGetListCountUpdateAndTenantAdmin(t *testing.T) {
 	tenants, _ := resp["tenants"].([]any)
 	if code != 200 || len(tenants) != 2 {
 		t.Fatalf("list tenants: %d %v", code, resp)
+	}
+	for _, tn := range tenants {
+		tn := tn.(map[string]any)
+		if want := map[string]string{"default": "hnsw", "t1": "pq"}[tn["tenant_id"].(string)]; tn["index"] != want {
+			t.Fatalf("tenant %v: index %v, want %s", tn["tenant_id"], tn["index"], want)
+		}
 	}
 	if code, _ := doJSON(t, h, "DELETE", "/v1/tenants/t1", nil); code != 200 {
 		t.Fatalf("delete tenant: %d", code)

@@ -97,6 +97,9 @@ func (s *Store) SetExactFilterLimit(n int) {
 // every tenant, and the default dimension and metric for tenants created
 // without their own (see CreateTenantWithIndex).
 func OpenStore(rootDir string, cfg hnsw.Config) (*Store, error) {
+	if err := checkPQMetric(cfg); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(rootDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -185,6 +188,7 @@ func migrateLegacyDefault(rootDir string, cfg hnsw.Config) error {
 			return err
 		}
 	}
+	cfg.PQ = false // root data predates pq, so its snapshot is a graph
 	if err := saveIndex(dir, cfg); err != nil {
 		return err
 	}
@@ -229,15 +233,17 @@ func (s *Store) CreateTenant(tenantID string, quota Quota) error {
 	return s.CreateTenantWithIndex(tenantID, quota, IndexSpec{})
 }
 
-// IndexSpec picks a tenant's vector dimension and metric at creation. A
-// zero Dim or empty Metric takes the store's default.
+// IndexSpec picks a tenant's vector dimension, metric and index kind at
+// creation. A zero Dim or empty Metric or Index takes the store's default.
 type IndexSpec struct {
 	Dim    int
 	Metric string // "cosine", "l2" or "dot"
+	Index  string // "hnsw" or "pq"
 }
 
-// ErrBadIndexSpec is returned for a negative dimension or unknown metric.
-var ErrBadIndexSpec = errors.New("engine: dim must be positive and metric one of cosine, l2, dot")
+// ErrBadIndexSpec is returned for a negative dimension, an unknown metric
+// or index kind, or a pq index with the dot metric.
+var ErrBadIndexSpec = errors.New("engine: dim must be positive, metric one of cosine, l2, dot, and index hnsw or pq (pq needs cosine or l2)")
 
 // CreateTenantWithIndex is CreateTenant with the tenant's own dimension and
 // metric. They're fixed for the tenant's life: the graph's links depend on
@@ -265,6 +271,16 @@ func (s *Store) CreateTenantWithIndex(tenantID string, quota Quota, spec IndexSp
 			return ErrBadIndexSpec
 		}
 		cfg.Metric = m
+	}
+	switch spec.Index {
+	case "":
+	case "hnsw", "pq":
+		cfg.PQ = spec.Index == "pq"
+	default:
+		return ErrBadIndexSpec
+	}
+	if err := checkPQMetric(cfg); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -297,16 +313,28 @@ func (s *Store) createTenantLocked(tenantID string, quota Quota, cfg hnsw.Config
 	return nil
 }
 
-// index.json records a tenant's dimension and metric. A tenant from before
-// it existed uses the store's.
+// checkPQMetric refuses a pq index with the dot metric: its codes rank by
+// L2 distance, which matches cosine on unit vectors but not dot products.
+func checkPQMetric(cfg hnsw.Config) error {
+	if cfg.PQ && cfg.Metric != nil && cfg.Metric.Name() == "dot" {
+		return ErrBadIndexSpec
+	}
+	return nil
+}
+
+// index.json records a tenant's dimension, metric and index kind. A tenant
+// from before it existed uses the store's dimension and metric with an
+// HNSW index, as does one whose file has no index kind.
 const indexFile = "index.json"
 
 type indexJSON struct {
 	Dim    int    `json:"dim"`
 	Metric string `json:"metric"`
+	Index  string `json:"index,omitempty"`
 }
 
 func loadIndex(dir string, def hnsw.Config) (hnsw.Config, error) {
+	def.PQ = false
 	b, err := os.ReadFile(filepath.Join(dir, indexFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return def, nil
@@ -319,11 +347,11 @@ func loadIndex(dir string, def hnsw.Config) (hnsw.Config, error) {
 		return def, err
 	}
 	m, ok := hnsw.MetricByName(ij.Metric)
-	if !ok || ij.Dim <= 0 {
+	cfg := def
+	cfg.Dim, cfg.Metric, cfg.PQ = ij.Dim, m, ij.Index == "pq"
+	if !ok || ij.Dim <= 0 || (ij.Index != "" && ij.Index != "hnsw" && ij.Index != "pq") || checkPQMetric(cfg) != nil {
 		return def, fmt.Errorf("%s: %w", filepath.Join(dir, indexFile), ErrBadIndexSpec)
 	}
-	cfg := def
-	cfg.Dim, cfg.Metric = ij.Dim, m
 	return cfg, nil
 }
 
@@ -332,7 +360,7 @@ func saveIndex(dir string, cfg hnsw.Config) error {
 	if cfg.Metric != nil {
 		name = cfg.Metric.Name()
 	}
-	b, err := json.Marshal(indexJSON{Dim: cfg.Dim, Metric: name})
+	b, err := json.Marshal(indexJSON{Dim: cfg.Dim, Metric: name, Index: indexName(cfg)})
 	if err != nil {
 		return err
 	}
@@ -358,7 +386,14 @@ func (t *tenant) spec() IndexSpec {
 	if t.cfg.Metric != nil {
 		name = t.cfg.Metric.Name()
 	}
-	return IndexSpec{Dim: t.cfg.Dim, Metric: name}
+	return IndexSpec{Dim: t.cfg.Dim, Metric: name, Index: indexName(t.cfg)}
+}
+
+func indexName(cfg hnsw.Config) string {
+	if cfg.PQ {
+		return "pq"
+	}
+	return "hnsw"
 }
 
 // allow takes n tokens from the tenant's rate limiter, so a batch of n

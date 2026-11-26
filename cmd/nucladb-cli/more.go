@@ -152,8 +152,8 @@ func runTenants(addr string, args []string) error {
 			return printJSON(resp.GetTenants())
 		}
 		for _, t := range resp.GetTenants() {
-			fmt.Printf("%s\tvectors=%d\tdim=%d\tmetric=%s\tmax_vectors=%d\tmax_qps=%g\n",
-				t.GetTenantId(), t.GetVectorCount(), t.GetDim(), metricName(t.GetMetric()),
+			fmt.Printf("%s\tvectors=%d\tdim=%d\tmetric=%s\tindex=%s\tmax_vectors=%d\tmax_qps=%g\n",
+				t.GetTenantId(), t.GetVectorCount(), t.GetDim(), metricName(t.GetMetric()), t.GetIndex(),
 				t.GetQuota().GetMaxVectors(), t.GetQuota().GetMaxQps())
 		}
 		return nil
