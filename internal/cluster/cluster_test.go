@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -257,6 +258,9 @@ func TestFailoverPromotesMostCaughtUpReplica(t *testing.T) {
 	}
 	if leader() != "a" {
 		t.Fatalf("without progress: leader = %q, want first replica a", leader())
+	}
+	if got := node.State().ShardReplicas[0]; !slices.Equal(got, []string{"b", "c", "dead"}) {
+		t.Fatalf("replicas after failover = %v, want the dead leader in a's place", got)
 	}
 
 	setup()

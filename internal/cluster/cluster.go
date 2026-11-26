@@ -248,8 +248,9 @@ func (c *Cluster) Rebalance() error {
 // fast-path response to a shard leader going unreachable, well short of
 // evicting it from the cluster entirely. A no-op if shardID's leader isn't
 // actually deadNodeID (a stale failover request racing a previous one, or
-// a shard deadNodeID never led). Returns an error if no healthy replica is
-// known for shardID.
+// a shard deadNodeID never led). deadNodeID becomes a replica in the
+// promoted node's place. Returns an error if no healthy replica is known
+// for shardID.
 func (c *Cluster) FailoverShardLeader(shardID int, deadNodeID string) error {
 	state := c.node.State()
 	if state.ShardLeader[shardID] != deadNodeID {
@@ -280,6 +281,15 @@ func (c *Cluster) FailoverShardLeader(shardID int, deadNodeID string) error {
 	}
 	if err := c.node.SetShardLeader(shardID, best); err != nil {
 		return fmt.Errorf("cluster: failover shard %d to %s: %w", shardID, best, err)
+	}
+	// The dead node takes the promoted one's place as a replica, so if it
+	// comes back it follows the new leader (dropping any writes that never
+	// replicated) instead of leaving the shard a copy short.
+	if err := c.node.RemoveShardReplica(shardID, best); err != nil {
+		return fmt.Errorf("cluster: failover shard %d: %w", shardID, err)
+	}
+	if err := c.node.AddShardReplica(shardID, deadNodeID); err != nil {
+		return fmt.Errorf("cluster: failover shard %d: %w", shardID, err)
 	}
 	return nil
 }
