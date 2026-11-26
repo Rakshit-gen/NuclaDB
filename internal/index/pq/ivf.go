@@ -28,8 +28,33 @@ type IVFIndex struct {
 	centroids []float32 // nlist x dim
 
 	mu     sync.RWMutex
-	lists  []map[uint64][]byte
-	listOf map[uint64]int
+	lists  []ivfList
+	listOf map[uint64]listPos
+}
+
+// ivfList stores a list's entries back to back so a search reads it in
+// one pass: entry i is ids[i], with its code at codes[i*m:(i+1)*m].
+type ivfList struct {
+	ids   []uint64
+	codes []byte
+}
+
+type listPos struct{ list, pos int }
+
+// remove swaps the last entry into pos and drops the last slot, keeping
+// listOf current for the entry that moved. Caller holds mu.
+func (idx *IVFIndex) remove(at listPos) {
+	l := &idx.lists[at.list]
+	m := idx.codebook.NumSubvectors()
+	last := len(l.ids) - 1
+	if at.pos != last {
+		moved := l.ids[last]
+		l.ids[at.pos] = moved
+		copy(l.codes[at.pos*m:(at.pos+1)*m], l.codes[last*m:])
+		idx.listOf[moved] = at
+	}
+	l.ids = l.ids[:last]
+	l.codes = l.codes[:last*m]
 }
 
 // TrainIVF fits nlist coarse centroids to sample with k-means and returns
@@ -43,17 +68,14 @@ func TrainIVF(codebook *Codebook, nlist int, sample [][]float32, seed int64) (*I
 			return nil, ErrDimMismatch
 		}
 	}
-	lists := make([]map[uint64][]byte, nlist)
-	for i := range lists {
-		lists[i] = make(map[uint64][]byte)
-	}
+	lists := make([]ivfList, nlist)
 	return &IVFIndex{
 		codebook:  codebook,
 		dim:       codebook.Dim(),
 		nlist:     nlist,
 		centroids: kmeans(sample, nlist, 25, rand.New(rand.NewSource(seed))),
 		lists:     lists,
-		listOf:    make(map[uint64]int),
+		listOf:    make(map[uint64]listPos),
 	}, nil
 }
 
@@ -97,10 +119,12 @@ func (idx *IVFIndex) Insert(id uint64, vector []float32) error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	if old, ok := idx.listOf[id]; ok {
-		delete(idx.lists[old], id)
+		idx.remove(old)
 	}
-	idx.lists[list][id] = code
-	idx.listOf[id] = list
+	l := &idx.lists[list]
+	idx.listOf[id] = listPos{list: list, pos: len(l.ids)}
+	l.ids = append(l.ids, id)
+	l.codes = append(l.codes, code...)
 	return nil
 }
 
@@ -108,8 +132,8 @@ func (idx *IVFIndex) Insert(id uint64, vector []float32) error {
 func (idx *IVFIndex) Delete(id uint64) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if list, ok := idx.listOf[id]; ok {
-		delete(idx.lists[list], id)
+	if at, ok := idx.listOf[id]; ok {
+		idx.remove(at)
 		delete(idx.listOf, id)
 	}
 }
@@ -139,8 +163,10 @@ func (idx *IVFIndex) Search(query []float32, topK, nprobe int) ([]SearchResult, 
 
 	h := &maxHeap{}
 	for _, list := range probe {
-		for id, code := range idx.lists[list] {
-			d := table.Distance(code)
+		l := idx.lists[list]
+		m := idx.codebook.NumSubvectors()
+		for i, id := range l.ids {
+			d := table.Distance(l.codes[i*m : (i+1)*m])
 			if h.Len() < topK {
 				heap.Push(h, scored{id: id, dist: d})
 			} else if d < (*h)[0].dist {

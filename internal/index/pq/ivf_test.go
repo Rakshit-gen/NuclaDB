@@ -117,6 +117,34 @@ func TestIVFReinsertMovesListsAndDeleteRemoves(t *testing.T) {
 	if res, _ := ivf.Search(vectors[150], 5, 4); len(res) != 0 || ivf.Len() != 0 {
 		t.Fatalf("after delete: Len %d, results %+v", ivf.Len(), res)
 	}
+
+	// Deleting and moving entries from the middle of a list keeps every
+	// other entry findable.
+	for i, v := range vectors {
+		_ = ivf.Insert(uint64(i), v)
+	}
+	want := make(map[uint64]bool, len(vectors))
+	for i := range vectors {
+		want[uint64(i)] = true
+	}
+	for i := 0; i < len(vectors); i += 3 {
+		ivf.Delete(uint64(i))
+		delete(want, uint64(i))
+	}
+	for i := 1; i < len(vectors); i += 7 {
+		_ = ivf.Insert(uint64(i), vectors[(i+100)%len(vectors)])
+		want[uint64(i)] = true
+	}
+	res, _ = ivf.Search(vectors[0], len(vectors), 4)
+	if len(res) != len(want) || ivf.Len() != len(want) {
+		t.Fatalf("after deletes and moves: %d results, Len %d, want %d", len(res), ivf.Len(), len(want))
+	}
+	for _, r := range res {
+		if !want[r.ID] {
+			t.Fatalf("deleted id %d returned", r.ID)
+		}
+	}
+
 	if _, err := TrainIVF(cb, 0, vectors, 7); err != ErrBadNList {
 		t.Fatalf("nlist 0: err %v, want ErrBadNList", err)
 	}
