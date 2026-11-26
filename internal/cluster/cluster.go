@@ -100,6 +100,9 @@ func (c *Cluster) Refresh() {
 // stays current with the replicated node set without polling.
 func (c *Cluster) Watch(ctx context.Context) {
 	changes := c.node.Subscribe()
+	// Changes applied before Subscribe (such as a restart replaying the
+	// Raft log) sent no notification here, so catch up on them first.
+	c.Refresh()
 	for {
 		select {
 		case <-ctx.Done():
