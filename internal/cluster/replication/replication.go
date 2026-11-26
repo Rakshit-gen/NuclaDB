@@ -6,7 +6,10 @@
 //
 // Wire protocol, deliberately minimal:
 //
-//  1. The follower connects and sends its current sequence number (8
+//  0. The follower names the engine it follows: one length byte, then
+//     that many bytes of name (a shard's tenant id on a cluster node, or
+//     empty for a listener that serves a single engine).
+//  1. The follower then sends its current sequence number (8
 //     bytes, big-endian; 0 for a brand-new replica), then one byte that is
 //     1 if it still has that record in its WAL, then that record's WAL
 //     checksum (4 bytes, big-endian; zero when the flag is 0).
@@ -59,9 +62,17 @@ const (
 )
 
 // Serve accepts replication connections on ln, streaming e to each
-// connected follower per the protocol above. It blocks until ln is closed
-// or ctx is cancelled, at which point it returns nil.
+// connected follower per the protocol above, whatever name it asks for.
+// It blocks until ln is closed or ctx is cancelled, at which point it
+// returns nil.
 func Serve(ctx context.Context, ln net.Listener, e *engine.Engine) error {
+	return ServeNamed(ctx, ln, func(string) (*engine.Engine, error) { return e, nil })
+}
+
+// ServeNamed is Serve for a listener shared by several engines: lookup
+// resolves the name each follower sends to the engine it streams. A
+// follower whose name lookup rejects is disconnected.
+func ServeNamed(ctx context.Context, ln net.Listener, lookup func(name string) (*engine.Engine, error)) error {
 	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && (tcp.IP == nil || tcp.IP.IsUnspecified() || !tcp.IP.IsLoopback()) {
 		return fmt.Errorf("replication: refusing unauthenticated non-loopback listener %s", ln.Addr())
 	}
@@ -80,12 +91,12 @@ func Serve(ctx context.Context, ln net.Listener, e *engine.Engine) error {
 			}
 		}
 		go func() {
-			_ = serveConn(ctx, conn, e)
+			_ = serveConn(ctx, conn, lookup)
 		}()
 	}
 }
 
-func serveConn(ctx context.Context, conn net.Conn, e *engine.Engine) error {
+func serveConn(ctx context.Context, conn net.Conn, lookup func(string) (*engine.Engine, error)) error {
 	defer func() { _ = conn.Close() }()
 	done := make(chan struct{})
 	defer close(done)
@@ -97,12 +108,24 @@ func serveConn(ctx context.Context, conn net.Conn, e *engine.Engine) error {
 		}
 	}()
 
-	header := make([]byte, headerLen)
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var nameLen [1]byte
+	if _, err := io.ReadFull(conn, nameLen[:]); err != nil {
+		return fmt.Errorf("replication: read name: %w", err)
+	}
+	name := make([]byte, nameLen[0])
+	if _, err := io.ReadFull(conn, name); err != nil {
+		return fmt.Errorf("replication: read name: %w", err)
+	}
+	header := make([]byte, headerLen)
 	if _, err := io.ReadFull(conn, header); err != nil {
 		return fmt.Errorf("replication: read from-seq: %w", err)
 	}
 	_ = conn.SetReadDeadline(time.Time{})
+	e, err := lookup(string(name))
+	if err != nil {
+		return fmt.Errorf("replication: %q: %w", name, err)
+	}
 	fromSeq := binary.BigEndian.Uint64(header[0:8])
 	hasSum := header[8] == 1
 	sum := binary.BigEndian.Uint32(header[9:13])
@@ -257,6 +280,15 @@ func (b *blobReader) Read(p []byte) (int, error) {
 // Blocks until ctx is cancelled or the connection drops, returning the
 // resulting error either way.
 func Follow(ctx context.Context, addr string, e *engine.Engine) error {
+	return FollowNamed(ctx, addr, "", e)
+}
+
+// FollowNamed is Follow against a ServeNamed listener, asking for the
+// engine called name (at most 255 bytes).
+func FollowNamed(ctx context.Context, addr, name string, e *engine.Engine) error {
+	if len(name) > 255 {
+		return fmt.Errorf("replication: name %q is longer than 255 bytes", name)
+	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("replication: dial %s: %w", addr, err)
@@ -269,16 +301,19 @@ func Follow(ctx context.Context, addr string, e *engine.Engine) error {
 	}()
 
 	fromSeq := e.LastSeq()
-	header := make([]byte, headerLen)
-	binary.BigEndian.PutUint64(header[0:8], fromSeq)
+	header := make([]byte, 1+len(name)+headerLen)
+	header[0] = byte(len(name))
+	copy(header[1:], name)
+	seqHeader := header[1+len(name):]
+	binary.BigEndian.PutUint64(seqHeader[0:8], fromSeq)
 	if fromSeq > 0 {
 		sum, found, err := e.RecordSum(fromSeq)
 		if err != nil {
 			return fmt.Errorf("replication: read own record %d: %w", fromSeq, err)
 		}
 		if found {
-			header[8] = 1
-			binary.BigEndian.PutUint32(header[9:13], sum)
+			seqHeader[8] = 1
+			binary.BigEndian.PutUint32(seqHeader[9:13], sum)
 		}
 	}
 	if _, err := conn.Write(header); err != nil {

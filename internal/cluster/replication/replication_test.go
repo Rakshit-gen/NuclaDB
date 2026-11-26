@@ -254,3 +254,53 @@ func TestFollowWakesOnWrite(t *testing.T) {
 		}
 	}
 }
+
+// One ServeNamed listener streams each follower the engine it names, and
+// drops a follower whose name it doesn't know.
+func TestServeNamedPicksEngineByName(t *testing.T) {
+	leaders := map[string]*engine.Engine{}
+	for i, name := range []string{"shard-0", "shard-1"} {
+		e, err := engine.Open(t.TempDir(), testConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.Close()
+		for id := 0; id <= i; id++ {
+			if err := e.Insert(uint64(id), []float32{float32(id), 0, 0, 0}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		leaders[name] = e
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = ServeNamed(ctx, ln, func(name string) (*engine.Engine, error) {
+			if e, ok := leaders[name]; ok {
+				return e, nil
+			}
+			return nil, engine.ErrTenantNotFound
+		})
+	}()
+
+	follower, err := engine.Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	go func() { _ = FollowNamed(ctx, ln.Addr().String(), "shard-1", follower) }()
+	awaitLen(t, follower, 2, 2*time.Second)
+
+	stranger, err := engine.Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stranger.Close()
+	if err := FollowNamed(ctx, ln.Addr().String(), "shard-9", stranger); err == nil {
+		t.Fatal("follow of an unknown name returned no error")
+	}
+}
