@@ -28,9 +28,15 @@ $ nucladb insert --id 1 --vector 1,0,0,0 --meta team=search
 inserted id=1
 $ nucladb search --vector 1,0,0,0 --top-k 3
 1	score=0.000000	{'team': 'search'}
+$ nucladb count
+1
+$ nucladb get --id 1
+1	1,0,0,0	{'team': 'search'}
 $ nucladb delete --id 1
 deleted=true
 ```
+
+`list` prints every stored id, one per line.
 
 Run `nucladb <command> --help` for a command's full flag list. Every
 data command also accepts `--tenant` at the top level, same semantics

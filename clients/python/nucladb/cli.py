@@ -87,6 +87,24 @@ def cmd_delete(client: Client, args: argparse.Namespace) -> None:
     print(f"deleted={str(deleted).lower()}")
 
 
+def cmd_get(client: Client, args: argparse.Namespace) -> None:
+    got = client.get(args.id)
+    if got is None:
+        print(f"nucladb: {args.id} not found", file=sys.stderr)
+        sys.exit(1)
+    vector, metadata = got
+    print(f"{args.id}\t{','.join(f'{v:g}' for v in vector)}\t{metadata}")
+
+
+def cmd_list(client: Client, args: argparse.Namespace) -> None:
+    for id in client.list():
+        print(id)
+
+
+def cmd_count(client: Client, args: argparse.Namespace) -> None:
+    print(client.count())
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="nucladb", description="NuclaDB command-line client")
     p.add_argument("--addr", default=DEFAULT_ADDR, help=f"server address (default: {DEFAULT_ADDR}, or $NUCLADB_ADDR)")
@@ -122,6 +140,13 @@ def build_parser() -> argparse.ArgumentParser:
     de = sub.add_parser("delete", help="delete a vector by id (idempotent)")
     de.add_argument("--id", required=True)
     de.set_defaults(func=cmd_delete)
+
+    ge = sub.add_parser("get", help="print one vector and its metadata")
+    ge.add_argument("--id", required=True)
+    ge.set_defaults(func=cmd_get)
+
+    sub.add_parser("list", help="print every stored id").set_defaults(func=cmd_list)
+    sub.add_parser("count", help="print how many vectors are stored").set_defaults(func=cmd_count)
 
     return p
 
