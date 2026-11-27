@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rakshit-gen/nucladb/internal/cluster/clustertls"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
 )
@@ -302,5 +303,71 @@ func TestServeNamedPicksEngineByName(t *testing.T) {
 	defer stranger.Close()
 	if err := FollowNamed(ctx, ln.Addr().String(), "shard-9", stranger); err == nil {
 		t.Fatal("follow of an unknown name returned no error")
+	}
+}
+
+// Over mutual TLS a follower streams, acks what it applied and reports
+// progress; a client without a certificate gets nothing.
+func TestTLSFollowAcksAndProgress(t *testing.T) {
+	ca, err := clustertls.NewCA(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _, _, err := ca.Issue("n", []string{"127.0.0.1"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := clustertls.Config(cert, ca.Pool())
+
+	leader, err := engine.Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leader.Close()
+	for id := uint64(1); id <= 3; id++ {
+		if err := leader.Insert(id, []float32{float32(id), 0, 0, 0}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acked := make(chan uint64, 100)
+	srv := &Server{
+		Lookup: func(string) (*engine.Engine, error) { return leader, nil },
+		TLS:    cfg,
+		OnAck:  func(_ string, seq uint64) { acked <- seq },
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx, ln) }()
+	addr := ln.Addr().String()
+
+	follower, err := engine.Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	go func() { _ = (Client{TLS: cfg}).Follow(ctx, addr, "s", follower) }()
+	awaitLen(t, follower, 3, 2*time.Second)
+	if err := leader.Insert(4, []float32{4, 0, 0, 0}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := leader.LastSeq()
+	deadline := time.After(2 * time.Second)
+	for got := uint64(0); got < want; {
+		select {
+		case got = <-acked:
+		case <-deadline:
+			t.Fatalf("no ack for seq %d", want)
+		}
+	}
+	seq, err := (Client{TLS: cfg}).Progress(ctx, addr, "s")
+	if err != nil || seq != want {
+		t.Fatalf("progress = %d, %v; want %d", seq, err, want)
+	}
+	if _, err := (Client{}).Progress(ctx, addr, "s"); err == nil {
+		t.Fatal("plain TCP client got progress from a TLS server")
 	}
 }

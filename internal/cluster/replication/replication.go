@@ -6,9 +6,12 @@
 //
 // Wire protocol, deliberately minimal:
 //
-//  0. The follower names the engine it follows: one length byte, then
-//     that many bytes of name (a shard's tenant id on a cluster node, or
-//     empty for a listener that serves a single engine).
+//  0. The client sends a mode byte, 'F' to follow or 'P' to ask for
+//     progress, then names the engine: one length byte, then that many
+//     bytes of name (a shard's tenant id on a cluster node, or empty for
+//     a listener that serves a single engine). For 'P' the server answers
+//     with the engine's last applied sequence (8 bytes, big-endian) and
+//     closes; the steps below are for 'F'.
 //  1. The follower then sends its current sequence number (8
 //     bytes, big-endian; 0 for a brand-new replica), then one byte that is
 //     1 if it still has that record in its WAL, then that record's WAL
@@ -31,11 +34,18 @@
 //     record frames (internal/storage/wal's own on-disk frame format) for
 //     every record after the sequence point established above, continuing
 //     as the leader accepts new writes, until the connection closes.
+//  5. Meanwhile the follower sends acks the other way: the sequence it has
+//     durably applied (8 bytes, big-endian), after a snapshot loads and
+//     whenever it has caught up with what it was sent.
+//
+// With TLS set on both ends, every connection is mutual TLS and the
+// listener may bind to any address; without it, only loopback.
 package replication
 
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -59,7 +69,68 @@ const headerLen = 8 + 1 + 4
 const (
 	markerSnapshotFollows byte = 'S'
 	markerNoSnapshot      byte = 'N'
+
+	modeFollow   byte = 'F'
+	modeProgress byte = 'P'
 )
+
+// Server serves replication connections.
+type Server struct {
+	// Lookup resolves the name a client sends to the engine it reads. A
+	// client whose name Lookup rejects is disconnected.
+	Lookup func(name string) (*engine.Engine, error)
+	// TLS, when set, makes every connection mutual TLS. It needs
+	// ClientAuth tls.RequireAndVerifyClientCert. Without it the listener
+	// must be loopback.
+	TLS *tls.Config
+	// OnAck, when set, is called with each sequence a follower of name
+	// reports it has durably applied.
+	OnAck func(name string, seq uint64)
+}
+
+// Client connects to a Server. Its zero value dials plain TCP.
+type Client struct {
+	TLS *tls.Config
+}
+
+func (c Client) dial(ctx context.Context, addr string, mode byte, name string) (net.Conn, error) {
+	if len(name) > 255 {
+		return nil, fmt.Errorf("replication: name %q is longer than 255 bytes", name)
+	}
+	var conn net.Conn
+	var err error
+	if c.TLS != nil {
+		conn, err = (&tls.Dialer{Config: c.TLS}).DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("replication: dial %s: %w", addr, err)
+	}
+	if _, err := conn.Write(append([]byte{mode, byte(len(name))}, name...)); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("replication: send name: %w", err)
+	}
+	return conn, nil
+}
+
+// Progress asks the server at addr for the last sequence its engine name
+// has applied.
+func (c Client) Progress(ctx context.Context, addr, name string) (uint64, error) {
+	conn, err := c.dial(ctx, addr, modeProgress, name)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = conn.Close() }()
+	if d, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(d)
+	}
+	var buf [8]byte
+	if _, err := io.ReadFull(conn, buf[:]); err != nil {
+		return 0, fmt.Errorf("replication: read progress: %w", err)
+	}
+	return binary.BigEndian.Uint64(buf[:]), nil
+}
 
 // Serve accepts replication connections on ln, streaming e to each
 // connected follower per the protocol above, whatever name it asks for.
@@ -73,7 +144,18 @@ func Serve(ctx context.Context, ln net.Listener, e *engine.Engine) error {
 // resolves the name each follower sends to the engine it streams. A
 // follower whose name lookup rejects is disconnected.
 func ServeNamed(ctx context.Context, ln net.Listener, lookup func(name string) (*engine.Engine, error)) error {
-	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && (tcp.IP == nil || tcp.IP.IsUnspecified() || !tcp.IP.IsLoopback()) {
+	return (&Server{Lookup: lookup}).Serve(ctx, ln)
+}
+
+// Serve accepts connections on ln until ln is closed or ctx is
+// cancelled, at which point it returns nil.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	if s.TLS != nil {
+		if s.TLS.ClientAuth != tls.RequireAndVerifyClientCert {
+			return errors.New("replication: TLS config must require client certificates")
+		}
+		ln = tls.NewListener(ln, s.TLS)
+	} else if tcp, ok := ln.Addr().(*net.TCPAddr); ok && (tcp.IP == nil || tcp.IP.IsUnspecified() || !tcp.IP.IsLoopback()) {
 		return fmt.Errorf("replication: refusing unauthenticated non-loopback listener %s", ln.Addr())
 	}
 	go func() {
@@ -91,12 +173,12 @@ func ServeNamed(ctx context.Context, ln net.Listener, lookup func(name string) (
 			}
 		}
 		go func() {
-			_ = serveConn(ctx, conn, lookup)
+			_ = s.serveConn(ctx, conn)
 		}()
 	}
 }
 
-func serveConn(ctx context.Context, conn net.Conn, lookup func(string) (*engine.Engine, error)) error {
+func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	defer func() { _ = conn.Close() }()
 	done := make(chan struct{})
 	defer close(done)
@@ -109,23 +191,44 @@ func serveConn(ctx context.Context, conn net.Conn, lookup func(string) (*engine.
 	}()
 
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	var nameLen [1]byte
-	if _, err := io.ReadFull(conn, nameLen[:]); err != nil {
+	var open [2]byte
+	if _, err := io.ReadFull(conn, open[:]); err != nil {
 		return fmt.Errorf("replication: read name: %w", err)
 	}
-	name := make([]byte, nameLen[0])
+	name := make([]byte, open[1])
 	if _, err := io.ReadFull(conn, name); err != nil {
 		return fmt.Errorf("replication: read name: %w", err)
+	}
+	e, err := s.Lookup(string(name))
+	if err != nil {
+		return fmt.Errorf("replication: %q: %w", name, err)
+	}
+	switch open[0] {
+	case modeProgress:
+		var buf [8]byte
+		binary.BigEndian.PutUint64(buf[:], e.LastSeq())
+		_, err := conn.Write(buf[:])
+		return err
+	case modeFollow:
+	default:
+		return fmt.Errorf("replication: unknown mode %q", open[0])
 	}
 	header := make([]byte, headerLen)
 	if _, err := io.ReadFull(conn, header); err != nil {
 		return fmt.Errorf("replication: read from-seq: %w", err)
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	e, err := lookup(string(name))
-	if err != nil {
-		return fmt.Errorf("replication: %q: %w", name, err)
-	}
+	go func() {
+		var buf [8]byte
+		for {
+			if _, err := io.ReadFull(conn, buf[:]); err != nil {
+				return
+			}
+			if s.OnAck != nil {
+				s.OnAck(string(name), binary.BigEndian.Uint64(buf[:]))
+			}
+		}
+	}()
 	fromSeq := binary.BigEndian.Uint64(header[0:8])
 	hasSum := header[8] == 1
 	sum := binary.BigEndian.Uint32(header[9:13])
@@ -286,12 +389,14 @@ func Follow(ctx context.Context, addr string, e *engine.Engine) error {
 // FollowNamed is Follow against a ServeNamed listener, asking for the
 // engine called name (at most 255 bytes).
 func FollowNamed(ctx context.Context, addr, name string, e *engine.Engine) error {
-	if len(name) > 255 {
-		return fmt.Errorf("replication: name %q is longer than 255 bytes", name)
-	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	return Client{}.Follow(ctx, addr, name, e)
+}
+
+// Follow is FollowNamed through c.
+func (c Client) Follow(ctx context.Context, addr, name string, e *engine.Engine) error {
+	conn, err := c.dial(ctx, addr, modeFollow, name)
 	if err != nil {
-		return fmt.Errorf("replication: dial %s: %w", addr, err)
+		return err
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -301,10 +406,8 @@ func FollowNamed(ctx context.Context, addr, name string, e *engine.Engine) error
 	}()
 
 	fromSeq := e.LastSeq()
-	header := make([]byte, 1+len(name)+headerLen)
-	header[0] = byte(len(name))
-	copy(header[1:], name)
-	seqHeader := header[1+len(name):]
+	header := make([]byte, headerLen)
+	seqHeader := header
 	binary.BigEndian.PutUint64(seqHeader[0:8], fromSeq)
 	if fromSeq > 0 {
 		sum, found, err := e.RecordSum(fromSeq)
@@ -335,6 +438,15 @@ func FollowNamed(ctx context.Context, addr, name string, e *engine.Engine) error
 			return fmt.Errorf("replication: load snapshot: %w", err)
 		}
 	}
+	ack := func() error {
+		var buf [8]byte
+		binary.BigEndian.PutUint64(buf[:], e.LastSeq())
+		_, err := conn.Write(buf[:])
+		return err
+	}
+	if err := ack(); err != nil {
+		return fmt.Errorf("replication: ack: %w", err)
+	}
 
 	for {
 		rec, err := wal.DecodeRecord(r)
@@ -343,6 +455,13 @@ func FollowNamed(ctx context.Context, addr, name string, e *engine.Engine) error
 		}
 		if err := e.ApplyReplicated(rec); err != nil {
 			return fmt.Errorf("replication: apply seq %d: %w", rec.Seq, err)
+		}
+		// Ack once caught up with what's arrived, so a burst of records
+		// costs one ack, not one each.
+		if r.Buffered() == 0 {
+			if err := ack(); err != nil {
+				return fmt.Errorf("replication: ack: %w", err)
+			}
 		}
 	}
 }
