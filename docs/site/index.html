@@ -637,14 +637,12 @@ $ nucladbd -data-dir restored -dim 768 -metric cosine</code></pre>
         <li>Inserts into a tenant run one at a time. Each one finds its
           neighbors without blocking searches, but searches still wait while
           it links the new node in.</li>
-        <li>The PQ index (<code>-index pq</code>) saves the graph's memory but
-          still keeps full vectors in memory, and searches 5 to 12 times
-          slower than HNSW.</li>
+        <li>The PQ index (<code>-index pq</code>) keeps full vectors on disk
+          and uses 43% of HNSW's memory at 1M vectors, but searches 5 to 11
+          times slower.</li>
         <li>Cluster mode is tested with real processes on one machine, not
           yet across a real network, and its shard count is fixed when it
           first starts.</li>
-        <li>IVF codes encode the raw vector rather than its residual from the
-          list centroid, which leaves some recall per byte on the table.</li>
       </ul>
       <p>
         Concurrent single <code>insert</code> calls share WAL fsyncs (group

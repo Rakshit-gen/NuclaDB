@@ -63,18 +63,17 @@ Jepsen-style tests above still drive the replication packages directly,
 without replica acks, so they keep measuring the async mode.
 
 **Sharded routing has a real, measured throughput cost.**
-`bench/results-cluster.md` (4 shards vs. single-node, same SIFT-small
-dataset, same recall target) shows QPS dropping between **38% (ef=100)
-and 45% (ef=50)** depending on `ef` — every query now makes a router hop
-plus a fan-out to all 4 shards instead of one in-process search, and each
-shard's own candidate list is thinner than the single-node graph's. In
-exchange, recall@10 actually tracks the single-node numbers closely (at
-ef=10 the cluster's 0.978 even beats single-node's 0.910, since sharding
-by id doesn't remove any vectors, it just changes which process holds
-them). Raft's own metadata layer isn't the source of this cost — the
-scatter-gather query pattern is — but it's the tradeoff that only exists
-*because* topology is dynamically Raft-managed rather than a fixed,
-hand-configured shard map.
+`bench/results-cluster.md` (a 3-node cluster with 4 shards and 2 copies
+against one server, SIFT-small, all on one machine) shows the cluster
+answering **60% (ef=200) to 75% (ef=20)** fewer searches per second.
+Every search goes to every shard's leader and waits for the slowest, and
+the nodes share one machine's cores. Recall tracks single-node closely
+and is a little higher at low ef (0.973 against 0.927 at ef=10), since
+each shard returns its own top 10 from a smaller graph. Raft's own
+metadata layer isn't the source of this cost (the scatter-gather query
+pattern is), but it's the tradeoff that only exists *because* topology
+is dynamically Raft-managed rather than a fixed, hand-configured shard
+map.
 
 ## The honest takeaway
 
@@ -87,7 +86,7 @@ replica by default), and
 it doesn't make the query path faster (that's a property of sharding
 itself, not of how shard ownership is tracked). Reporting the async
 failover window as a real, sometimes-triggered outcome rather than a
-theoretical footnote — and the 38-45% QPS cost as a measured range
+theoretical footnote — and the 60-75% QPS cost as a measured range
 instead of a single rounded number — is the point: both are the actual
 price of this design, not a hedge against a design that might have a
 price.

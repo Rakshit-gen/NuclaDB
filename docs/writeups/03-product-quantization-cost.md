@@ -89,5 +89,8 @@ clusters, 30 held-out queries, `nlist` = 32, re-ranking the top 100
 | 32 | all | 0.993 |
 
 Codes encode the raw vector, not its residual from the list centroid.
-Residual encoding usually buys more recall per byte and is the obvious
-next step.
+Residual codes were tried: they raised recall before re-ranking on test
+data (0.566 to 0.640), but in the server, where the top
+candidates are re-ranked against full vectors anyway, SIFT-1M recall
+didn't change and searches got 20% to 28% slower. So they were left
+out.

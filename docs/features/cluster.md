@@ -29,21 +29,29 @@ server. Every vector belongs to exactly one shard, chosen from its id.
 
 ## Measured
 
-4 shards against 1 server, same 10,000 vectors, same machine:
+A 3-node cluster against one server, SIFT-small (10,000 vectors of 128
+numbers, 100 queries), all processes on one machine, from
+`bench/cmd/compare-cluster`. Each tenant is split into 4 shards with 2
+copies, and writes wait for a replica. Full report:
+[`bench/results-cluster.md`](../../bench/results-cluster.md).
 
-| ef_search | 1 server, searches/s | 4 shards, searches/s | 1 server, recall | 4 shards, recall |
+| | 1 server | 3-node cluster |
+|---|---|---|
+| Load 10,000 vectors | 0.42 s | 1.04 s |
+| Memory, all processes | 41 MB | 141 MB |
+
+| ef_search | 1 server, searches/s | cluster, searches/s | 1 server, recall | cluster, recall |
 |---|---|---|---|---|
-| 10 | 7,741 | 4,440 | 91.0% | 97.8% |
-| 50 | 5,648 | 3,131 | 99.6% | 99.4% |
-| 200 | 2,744 | 1,651 | 99.9% | 99.5% |
+| 10 | 9,619 | 2,617 | 92.7% | 97.3% |
+| 50 | 7,855 | 2,319 | 99.6% | 100% |
+| 200 | 4,212 | 1,697 | 100% | 100% |
 
-Splitting costs 38% to 45% of the searches per second here, because every
-search makes extra network hops to all 4 shards. At this size one server is
-faster. Sharding pays off when the data no longer fits on one machine.
-
-This comparison was run on an older build than the one in
-[Fast similarity search](search.md), so compare the two columns with each
-other, not with the numbers on that page.
+The cluster answers 60% to 75% fewer searches per second here: every
+search goes to the leader of each of the 4 shards and waits for all of
+them, and on one machine the nodes share the same cores. Memory is about
+3 times higher because there are 3 processes and 2 copies of everything.
+At this size one server is faster. A cluster is for data that doesn't fit
+on one machine and for staying up when one fails.
 
 ## Tested
 

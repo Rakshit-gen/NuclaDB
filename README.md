@@ -10,8 +10,8 @@ instance, and it is not a wrapper around one.
 Two newer parts come with limits worth knowing up front:
 
 - a PQ index (`-index pq`) that searches compressed codes instead of a
-  graph: about half the memory at 1M vectors, but around 10 times slower
-  searches, and full vectors still stay in memory
+  graph, with full vectors on disk: 43% of HNSW's memory at 1M vectors,
+  but 5 to 11 times slower searches
 - a cluster mode (`-cluster-peers`) that shards every tenant over
   several servers with Raft and WAL replication over mutual TLS. It's
   tested with real processes on one machine, not yet on a real network
@@ -428,9 +428,9 @@ CI runs gofmt, vet and the race-enabled test suite on every push.
 Also run by the server, with limits:
 
 - `-index pq`: product quantization with an inverted file instead of an
-  HNSW graph. On SIFT-1M it used 495 MB against HNSW's 1,030 MB and built
-  in 1m23s against 2m11s, but searched 5 to 12 times slower. Full vectors
-  stay in memory for the exact re-check.
+  HNSW graph. On SIFT-1M it used 446 MB against HNSW's 1,034 MB and built
+  in 1m22s against 2m8s, but searched 5 to 11 times slower. Full vectors
+  are kept in a file and read back for the exact re-check.
 - cluster mode (`-cluster-node-id`, `-cluster-peers`): every tenant is
   split into shards, each with copies on more than one server, over
   mutual TLS. Writes are confirmed once a second copy has them on disk,
