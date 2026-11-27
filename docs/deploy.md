@@ -143,11 +143,25 @@ server keeps its data and its place.
 
 ## Backups
 
-There's no online backup command yet. For one server, stop it, copy its
-`-data-dir`, and start it again; starting a server on the copy restores
-it. In a cluster with 2 copies of every shard you can stop one server at
-a time for its copy without stopping service, but restoring a whole
-cluster from those copies isn't something NuclaDB does for you yet.
+`GET /backup` on the REST port streams a tar of every tenant while the
+server keeps serving (admin key required when keys are on):
+
+```
+curl -H "Authorization: Bearer $NUCLADB_API_KEY" http://10.0.0.10:8080/backup -o backup.tar
+```
+
+Each tenant is snapshotted as the archive reaches it, so the archive
+holds every write confirmed before that point. To restore, extract it
+into an empty directory and start a server with that `-data-dir`:
+
+```
+mkdir /var/lib/nucladb && tar xf backup.tar -C /var/lib/nucladb
+```
+
+In a cluster each server's backup holds the shard copies it has. To
+restore a cluster, restore every server from its own backup and start
+them with the same peer list. Backups taken at different moments can
+differ by the writes in between.
 
 ## Limits
 

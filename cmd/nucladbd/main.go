@@ -289,6 +289,21 @@ func main() {
 		metricsHandler = requireAdminKey(configuredKeys, metricsHandler)
 	}
 	httpMux.Handle("/metrics", metricsHandler)
+	var backupHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// A large store takes longer than the server's write timeout to stream.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		w.Header().Set("Content-Type", "application/x-tar")
+		w.Header().Set("Content-Disposition", `attachment; filename="nucladb-backup.tar"`)
+		if err := store.Backup(w); err != nil {
+			// Headers are gone by now; a cut-off archive fails to extract.
+			log.Printf("nucladbd: backup failed: %v", err)
+			panic(http.ErrAbortHandler)
+		}
+	})
+	if configuredKeys != nil {
+		backupHandler = requireAdminKey(configuredKeys, backupHandler)
+	}
+	httpMux.Handle("GET /backup", backupHandler)
 	httpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	httpServer := &http.Server{
 		Addr: *httpAddr, Handler: httpMux,
