@@ -528,14 +528,30 @@ func (e *Engine) WALPath() string {
 // committed, in the same order and under the same sequence numbers, so a
 // promoted-to-leader replica's WAL is byte-for-byte continuable.
 func (e *Engine) ApplyReplicated(rec wal.Record) error {
+	return e.ApplyReplicatedBatch([]wal.Record{rec})
+}
+
+// ApplyReplicatedBatch is ApplyReplicated for consecutive records, with one
+// WAL fsync for all of them.
+func (e *Engine) ApplyReplicatedBatch(recs []wal.Record) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if err := e.w.AppendRecord(rec); err != nil {
+	if err := e.w.AppendRecords(recs); err != nil {
 		return err
 	}
 	e.notifyWAL()
+	for _, rec := range recs {
+		if err := e.applyReplicatedLocked(rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
+// applyReplicatedLocked applies one record already in the WAL. Caller
+// holds mu.
+func (e *Engine) applyReplicatedLocked(rec wal.Record) error {
 	switch rec.Op {
 	case wal.OpInsert:
 		if err := e.graph.Load().Insert(rec.ID, rec.Vector); err != nil {

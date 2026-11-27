@@ -224,22 +224,34 @@ func (w *Writer) AppendWithExtra(op Op, id uint64, vector []float32, extra []byt
 // errors if rec.Seq isn't the next expected sequence, catching a gap (a
 // dropped or reordered record) rather than silently creating one.
 func (w *Writer) AppendRecord(rec Record) error {
+	return w.AppendRecords([]Record{rec})
+}
+
+// AppendRecords is AppendRecord for several records in a row, sharing one
+// fsync the way AppendBatch does.
+func (w *Writer) AppendRecords(recs []Record) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.readyLocked(); err != nil {
 		return err
 	}
 
-	if rec.Seq != w.nextSeq {
-		return fmt.Errorf("wal: out-of-order append: got seq %d, want %d", rec.Seq, w.nextSeq)
+	var buf []byte
+	next := w.nextSeq
+	for _, rec := range recs {
+		if rec.Seq != next {
+			return fmt.Errorf("wal: out-of-order append: got seq %d, want %d", rec.Seq, next)
+		}
+		buf = append(buf, EncodeRecord(rec)...)
+		next++
 	}
-	if _, err := w.f.Write(EncodeRecord(rec)); err != nil {
+	if _, err := w.f.Write(buf); err != nil {
 		return w.failLocked(err)
 	}
 	if err := w.f.Sync(); err != nil {
 		return w.failLocked(err)
 	}
-	w.nextSeq++
+	w.nextSeq = next
 	return nil
 }
 

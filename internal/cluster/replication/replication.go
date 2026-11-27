@@ -520,20 +520,25 @@ func (c Client) Follow(ctx context.Context, addr, name string, e *engine.Engine)
 		return fmt.Errorf("replication: ack: %w", err)
 	}
 
+	// Apply everything that has already arrived as one batch, so a burst
+	// of records costs one fsync and one ack, not one each.
+	const maxBatch = 1024
+	batch := make([]wal.Record, 0, maxBatch)
 	for {
 		rec, err := wal.DecodeRecord(r)
 		if err != nil {
 			return err
 		}
-		if err := e.ApplyReplicated(rec); err != nil {
-			return fmt.Errorf("replication: apply seq %d: %w", rec.Seq, err)
+		batch = append(batch, rec)
+		if r.Buffered() > 0 && len(batch) < maxBatch {
+			continue
 		}
-		// Ack once caught up with what's arrived, so a burst of records
-		// costs one ack, not one each.
-		if r.Buffered() == 0 {
-			if err := ack(); err != nil {
-				return fmt.Errorf("replication: ack: %w", err)
-			}
+		if err := e.ApplyReplicatedBatch(batch); err != nil {
+			return fmt.Errorf("replication: apply seq %d-%d: %w", batch[0].Seq, batch[len(batch)-1].Seq, err)
+		}
+		batch = batch[:0]
+		if err := ack(); err != nil {
+			return fmt.Errorf("replication: ack: %w", err)
 		}
 	}
 }
