@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -277,4 +278,85 @@ func TestParsePeers(t *testing.T) {
 			t.Errorf("ParsePeers(%q) accepted", bad)
 		}
 	}
+}
+
+// With replica acks, killing a node while writes stream in loses no write
+// that a client was told succeeded.
+func TestNoConfirmedWriteLostOnKill(t *testing.T) {
+	ctx := context.Background()
+	peers := []Peer{newPeer(t, "n0"), newPeer(t, "n1"), newPeer(t, "n2")}
+	nodes := map[string]*testNode{}
+	for _, p := range peers {
+		nodes[p.ID] = startNode(t, p, peers, nil, nil)
+	}
+	eventually(t, "shards assigned", func() error { return assigned(nodes["n0"].m, 4) })
+	eventually(t, "default tenant ready", func() error {
+		_, err := client(t, peers[0].API, adminKey).Count(ctx, &pb.CountRequest{})
+		return err
+	})
+
+	// The victim leads the most shards; writers use the other two nodes.
+	lead := map[string]int{}
+	for _, id := range nodes["n0"].m.State().ShardLeader {
+		lead[id]++
+	}
+	victim := "n0"
+	for id, n := range lead {
+		if n > lead[victim] {
+			victim = id
+		}
+	}
+	var writeTo []pb.NuclaDBClient
+	for _, p := range peers {
+		if p.ID != victim {
+			writeTo = append(writeTo, client(t, p.API, adminKey))
+		}
+	}
+
+	var mu sync.Mutex
+	var confirmed []string
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for w := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := writeTo[w%len(writeTo)]
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				id := strconv.Itoa(w*1_000_000 + i)
+				wctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				_, err := c.Insert(wctx, &pb.InsertRequest{Vector: &pb.Vector{Id: id, Values: []float32{float32(i), float32(w)}}})
+				cancel()
+				if err == nil {
+					mu.Lock()
+					confirmed = append(confirmed, id)
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	time.Sleep(time.Second)
+	nodes[victim].stop()
+	time.Sleep(4 * time.Second)
+	close(stop)
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(confirmed) < 100 {
+		t.Fatalf("only %d writes confirmed", len(confirmed))
+	}
+	reader := writeTo[0]
+	for _, id := range confirmed {
+		eventually(t, "confirmed write "+id+" readable", func() error {
+			_, err := reader.Get(ctx, &pb.GetRequest{Id: id})
+			return err
+		})
+	}
+	t.Logf("%d confirmed writes, all readable after killing %s", len(confirmed), victim)
 }
