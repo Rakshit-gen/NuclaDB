@@ -727,6 +727,14 @@ type NodeState struct {
 // graph, in an unspecified order, along with the entry point and max
 // level needed to resume search without rebuilding.
 func (g *Graph) Snapshot() (nodes []NodeState, entryPoint uint64, maxLevel int, hasEntry bool) {
+	if g.mem.file != nil {
+		// Copying every vector read the whole file back into memory.
+		defer func() {
+			g.wmu.Lock()
+			g.releaseVectors()
+			g.wmu.Unlock()
+		}()
+	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
