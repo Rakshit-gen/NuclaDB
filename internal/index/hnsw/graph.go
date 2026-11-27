@@ -49,6 +49,10 @@ type Config struct {
 	// inserts are cheap and recall depends on ef. Only l2 and cosine
 	// rank correctly this way.
 	PQ bool
+	// VectorDir, in PQ mode, keeps full vectors in a scratch file in this
+	// directory instead of memory. A search reads only the vectors it
+	// rescores, so the OS pages the rest out. Empty keeps them in memory.
+	VectorDir string
 }
 
 func (c Config) withDefaults() Config {
@@ -143,6 +147,10 @@ type Graph struct {
 	restoreStamp uint32
 
 	pq *pqState // PQ mode only, nil until trained; swapped under mu
+	// pqPending, while codes train in the background, collects the ids
+	// written since training started (see trainPQ). Written under mu.
+	pqPending  map[uint64]struct{}
+	pqTraining sync.WaitGroup
 }
 
 // New creates an empty graph with the given configuration.
@@ -167,6 +175,11 @@ func New(cfg Config) *Graph {
 	}
 	if cfg.PQ {
 		g.linkStride = 1 // a zero link count per slot
+		if cfg.VectorDir != "" {
+			// Known limit: without a usable directory the vectors stay in
+			// memory; the graph works the same, only larger.
+			_ = g.mem.useFile(cfg.VectorDir)
+		}
 	}
 	runtime.AddCleanup(g, (*arena).free, g.mem)
 	if cfg.Metric.Name() == "cosine" {
@@ -200,7 +213,10 @@ func (g *Graph) appendVec(vec []float32) {
 	bi := len(g.nodes) >> g.blockShift
 	if bi == len(g.data) {
 		per := 1 << g.blockShift
-		g.data = append(g.data, g.mem.float32s(per*g.cfg.Dim))
+		if bi > 0 {
+			g.mem.release(g.data[bi-1]) // full now; only searches read it again
+		}
+		g.data = append(g.data, g.mem.fileFloat32s(per*g.cfg.Dim))
 		g.links0 = append(g.links0, g.mem.uint32s(per*g.linkStride))
 	}
 	g.data[bi] = append(g.data[bi], vec...) // within capacity, never copies
@@ -834,6 +850,9 @@ func (g *Graph) Delete(id uint64) error {
 	}
 	g.dead[slot] = true
 	g.live--
+	if g.pqPending != nil {
+		g.pqPending[id] = struct{}{}
+	}
 	if g.pq != nil {
 		g.pq.ivf.Delete(id)
 	}

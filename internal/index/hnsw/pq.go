@@ -51,6 +51,9 @@ func (g *Graph) insertFlat(id uint64, vec []float32) {
 		g.live++
 	}
 	g.place(slot, &node{id: id, neighbors: make([][]uint32, 1)}, vec, existed)
+	if g.pqPending != nil {
+		g.pqPending[id] = struct{}{}
+	}
 	g.hasEntry = true
 	g.entryPoint = slot
 	st := g.pq
@@ -62,27 +65,36 @@ func (g *Graph) insertFlat(id uint64, vec []float32) {
 	g.maybeTrainPQ()
 }
 
-// maybeTrainPQ trains the codes at pqTrainAt live vectors and retrains each
-// time the graph grows 4x, until the list count hits pqMaxLists. Caller
-// holds wmu.
+// maybeTrainPQ starts training the codes at pqTrainAt live vectors and
+// again each time the graph grows 4x, until the list count hits
+// pqMaxLists. Training runs in the background; searches use the previous
+// codes, or score exactly, until it's done. Caller holds wmu.
 func (g *Graph) maybeTrainPQ() {
 	st := g.pq
 	switch {
+	case g.pqPending != nil: // already training
+		return
 	case st == nil && g.live < pqTrainAt:
 		return
 	case st != nil && (st.nlist >= pqMaxLists || g.live < 4*st.trainedAt):
 		return
 	}
-	g.trainPQ()
+	g.mu.Lock()
+	g.pqPending = map[uint64]struct{}{}
+	g.mu.Unlock()
+	g.pqTraining.Add(1)
+	go func() {
+		defer g.pqTraining.Done()
+		g.trainPQ()
+	}()
 }
 
 // trainPQ trains a codebook and inverted file on a sample of the live
-// vectors and encodes all of them. Searches keep using the previous codes
-// until the new ones are swapped in. Caller holds wmu.
-//
-// Known limit: writes wait for the whole train and encode, a few seconds
-// at the last retrain; train off the write path if that pause matters.
+// vectors, encodes all of them, and swaps the result in. Writes carry on
+// meanwhile: each id written while it runs is noted in pqPending and
+// encoded again just before the swap, the only part that holds writers.
 func (g *Graph) trainPQ() {
+	g.mu.RLock()
 	live := make([]uint32, 0, g.live)
 	for slot := range g.nodes {
 		if !g.dead[slot] {
@@ -92,26 +104,62 @@ func (g *Graph) trainPQ() {
 	step := max(1, len(live)/pqSample)
 	sample := make([][]float32, 0, len(live)/step+1)
 	for i := 0; i < len(live); i += step {
-		sample = append(sample, g.vec(live[i]))
+		sample = append(sample, append([]float32(nil), g.vec(live[i])...))
 	}
-	cb, err := pq.Train(pq.Config{Dim: g.cfg.Dim, NumSubvectors: pqSubvectors(g.cfg.Dim), KMeansIters: 10, Seed: 1}, sample)
-	if err != nil {
-		// Too few vectors for 256 centroids: keep scoring exactly.
-		return
-	}
-	nlist := max(1, min(pqMaxLists, int(math.Sqrt(float64(len(live)))), len(sample)))
-	ivf, err := pq.TrainIVF(cb, nlist, sample, 1)
-	if err != nil {
-		return
-	}
-	parallel(len(live), runtime.GOMAXPROCS(0), func(k int) {
-		_ = ivf.Insert(g.nodes[live[k]].id, g.vec(live[k]))
-	})
-	runtime.KeepAlive(sample)
+	g.mu.RUnlock()
 
+	ivf, nlist, err := trainIVF(g.cfg.Dim, len(live), sample)
+	if err != nil {
+		// Too few distinct vectors for the codebook: keep scoring exactly.
+		g.mu.Lock()
+		g.pqPending = nil
+		g.mu.Unlock()
+		return
+	}
+	const chunk = 1024
+	parallel((len(live)+chunk-1)/chunk, runtime.GOMAXPROCS(0), func(c int) {
+		g.mu.RLock()
+		defer g.mu.RUnlock()
+		for _, slot := range live[c*chunk : min(len(live), (c+1)*chunk)] {
+			if !g.dead[slot] {
+				_ = ivf.Insert(g.nodes[slot].id, g.vec(slot))
+			}
+		}
+	})
+
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	for id := range g.pqPending {
+		if slot, ok := g.slots[id]; ok && !g.dead[slot] {
+			_ = ivf.Insert(id, g.vec(slot))
+		} else {
+			ivf.Delete(id)
+		}
+	}
 	g.mu.Lock()
 	g.pq = &pqState{ivf: ivf, nlist: nlist, trainedAt: len(live)}
+	g.pqPending = nil
 	g.mu.Unlock()
+	g.releaseVectors()
+}
+
+func trainIVF(dim, live int, sample [][]float32) (*pq.IVFIndex, int, error) {
+	cb, err := pq.Train(pq.Config{Dim: dim, NumSubvectors: pqSubvectors(dim), KMeansIters: 10, Seed: 1}, sample)
+	if err != nil {
+		return nil, 0, err
+	}
+	nlist := max(1, min(pqMaxLists, int(math.Sqrt(float64(live))), len(sample)))
+	ivf, err := pq.TrainIVF(cb, nlist, sample, 1)
+	return ivf, nlist, err
+}
+
+// releaseVectors drops file-backed vectors from memory after a pass that
+// read them all. Caller holds wmu, so no write lands between a block's
+// write-back and its remap.
+func (g *Graph) releaseVectors() {
+	for _, b := range g.data {
+		g.mem.release(b)
+	}
 }
 
 // searchPQ is SearchContext for PQ mode. ef sets how many lists are

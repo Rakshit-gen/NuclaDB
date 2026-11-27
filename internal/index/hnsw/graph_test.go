@@ -247,6 +247,7 @@ func TestRecallAgainstBruteForce(t *testing.T) {
 					t.Fatalf("insert %d: %v", i, err)
 				}
 			}
+			g.pqTraining.Wait()
 			if tc.cfg.PQ && (g.pq != nil) != (tc.n >= pqTrainAt) {
 				t.Fatalf("trained = %v with %d vectors", g.pq != nil, tc.n)
 			}

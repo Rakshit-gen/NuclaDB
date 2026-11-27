@@ -1,6 +1,7 @@
 package hnsw
 
 import (
+	"os"
 	"sync"
 	"unsafe"
 )
@@ -14,9 +15,16 @@ import (
 // references it, so nothing may hold a slice into a block (g.vec,
 // g.links) past the graph's last use; Compact keeps its source alive for
 // that reason.
+//
+// With a file (see Config.VectorDir), vector blocks are instead shared
+// mappings of an unlinked file: release writes a block back and drops its
+// pages from memory, and reads fault them back in from the page cache.
 type arena struct {
 	mu     sync.Mutex
 	mapped [][]byte
+	file   *os.File
+	size   int64
+	offset map[*byte]int64 // file block -> its offset in file
 }
 
 func (a *arena) bytes(n int) []byte {
@@ -35,6 +43,57 @@ func (a *arena) float32s(n int) []float32 {
 	return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), n)[:0]
 }
 
+// fileFloat32s is float32s backed by a's file, or by memory when a has no
+// file or the file can't be mapped.
+func (a *arena) fileFloat32s(n int) []float32 {
+	var b []byte
+	a.mu.Lock()
+	if a.file != nil {
+		if m, err := mapFile(a.file, a.size, 4*n); err == nil {
+			b = m
+			a.mapped = append(a.mapped, b)
+			a.offset[&b[0]] = a.size
+			a.size += int64(len(b))
+		}
+	}
+	a.mu.Unlock()
+	if b == nil {
+		return a.float32s(n)
+	}
+	return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), n)[:0]
+}
+
+// release writes a file block back and drops its pages from memory. The
+// block keeps its address and contents. Blocks not from the file are left
+// alone.
+func (a *arena) release(block []float32) {
+	if cap(block) == 0 {
+		return
+	}
+	b := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(block[:1]))), 4*cap(block))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if off, ok := a.offset[&b[0]]; ok {
+		_ = remapFile(b, a.file, off)
+	}
+}
+
+// useFile backs later vector blocks with an unlinked file in dir.
+func (a *arena) useFile(dir string) error {
+	f, err := os.CreateTemp(dir, ".vectors-*")
+	if err != nil {
+		return err
+	}
+	// Unlinked at once: the space is freed when the graph is, or when the
+	// process dies. The file is scratch; snapshots and the WAL hold the
+	// vectors durably.
+	_ = os.Remove(f.Name())
+	a.mu.Lock()
+	a.file, a.offset = f, map[*byte]int64{}
+	a.mu.Unlock()
+	return nil
+}
+
 // uint32s returns an empty, zeroed slice with capacity n.
 func (a *arena) uint32s(n int) []uint32 {
 	b := a.bytes(4 * n)
@@ -46,4 +105,8 @@ func (a *arena) free() {
 		unmapBlock(b)
 	}
 	a.mapped = nil
+	if a.file != nil {
+		_ = a.file.Close()
+		a.file = nil
+	}
 }
