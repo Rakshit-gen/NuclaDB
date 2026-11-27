@@ -158,6 +158,57 @@ func (n *Node) AddNode(nodeID, addr string) error {
 	return n.propose(Command{Op: OpAddNode, NodeID: nodeID, Addr: addr})
 }
 
+// SetPeer records nodeID's internal addresses.
+func (n *Node) SetPeer(nodeID string, p Peer) error {
+	return n.propose(Command{Op: OpSetPeer, NodeID: nodeID, Peer: p})
+}
+
+// SetDraining marks nodeID as leaving the cluster, or not.
+func (n *Node) SetDraining(nodeID string, draining bool) error {
+	flag := ""
+	if draining {
+		flag = "1"
+	}
+	return n.propose(Command{Op: OpSetDraining, NodeID: nodeID, Addr: flag})
+}
+
+// SetMoving marks shardID as being handed to nodeID; "" clears it.
+func (n *Node) SetMoving(shardID int, nodeID string) error {
+	return n.propose(Command{Op: OpSetMoving, ShardID: shardID, NodeID: nodeID})
+}
+
+// SetTenant creates or updates a cluster tenant.
+func (n *Node) SetTenant(t TenantSpec) error {
+	return n.propose(Command{Op: OpSetTenant, Tenant: &t})
+}
+
+// DeleteTenant removes a cluster tenant.
+func (n *Node) DeleteTenant(id string) error {
+	return n.propose(Command{Op: OpDeleteTenant, NodeID: id})
+}
+
+// SetKeys replaces the issued API keys.
+func (n *Node) SetKeys(b []byte) error {
+	return n.propose(Command{Op: OpSetKeys, Keys: b})
+}
+
+// TransferLeadership hands Raft leadership to another voter.
+func (n *Node) TransferLeadership() error {
+	return n.raft.LeadershipTransfer().Error()
+}
+
+// Synced reports whether this node knows a leader and has applied every
+// log entry it holds, so its State isn't missing changes it already has.
+func (n *Node) Synced() bool {
+	return n.Leader() != "" && n.raft.AppliedIndex() >= n.raft.LastIndex()
+}
+
+// Leader returns the current Raft leader's id, or "" if none is known.
+func (n *Node) Leader() string {
+	_, id := n.raft.LeaderWithID()
+	return string(id)
+}
+
 // RemoveNode proposes removing nodeID from the known-nodes set.
 func (n *Node) RemoveNode(nodeID string) error {
 	return n.propose(Command{Op: OpRemoveNode, NodeID: nodeID})

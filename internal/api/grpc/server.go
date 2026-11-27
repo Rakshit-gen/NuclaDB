@@ -31,24 +31,50 @@ type Server struct {
 	store *engine.Store
 	keys  *auth.Keys // nil: no API keys required
 
-	// Cluster mode; see RouteDefaultTenant.
-	cluster pb.NuclaDBServer
-	isShard func(tenantID string) bool
+	cluster Cluster // nil: single node
 }
 
-// RouteDefaultTenant puts the server in cluster mode. Default-tenant data
-// calls go to svc once the caller's key is checked, carrying that key on
-// to the shards (see internal/cluster/router.Service). Tenants for which
-// isShard is true hold this node's shards and are served locally, to any
-// key that may use the default tenant. Calls that create, delete or
-// change tenants are refused: a cluster serves only the default tenant.
-func (s *Server) RouteDefaultTenant(svc pb.NuclaDBServer, isShard func(tenantID string) bool) {
-	s.cluster, s.isShard = svc, isShard
+// Cluster is what a cluster node hands the server (see
+// internal/cluster/member).
+type Cluster interface {
+	// The cluster's tenants, data and admin RPCs alike, go here once the
+	// caller's key is checked, carrying that key on to the other nodes.
+	pb.NuclaDBServer
+	// ShardOf reports whether tenantID names one of this node's local
+	// shard tenants, and which cluster tenant it's part of. Shard
+	// tenants are served locally, to keys allowed on that cluster tenant.
+	ShardOf(tenantID string) (clusterTenant string, ok bool)
+	// BeforeWrite refuses a write to a shard tenant this node doesn't
+	// lead. AfterWrite returns once the write is replicated as far as
+	// the cluster requires.
+	BeforeWrite(tenantID string) error
+	AfterWrite(ctx context.Context, tenantID string) error
 }
+
+// ServeCluster puts the server in cluster mode.
+func (s *Server) ServeCluster(c Cluster) { s.cluster = c }
 
 // routed reports whether a call for tenantID goes to the cluster.
 func (s *Server) routed(tenantID string) bool {
-	return s.cluster != nil && (tenantID == "" || tenantID == engine.DefaultTenant)
+	if s.cluster == nil {
+		return false
+	}
+	_, shard := s.cluster.ShardOf(tenantID)
+	return !shard
+}
+
+// localWrite wraps a write to a local tenant with the cluster's checks.
+func (s *Server) localWrite(ctx context.Context, tenantID string, write func() error) error {
+	if s.cluster == nil {
+		return write()
+	}
+	if err := s.cluster.BeforeWrite(tenantID); err != nil {
+		return err
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	return s.cluster.AfterWrite(ctx, tenantID)
 }
 
 // forward returns ctx with the caller's key set for an outgoing call.
@@ -59,8 +85,6 @@ func forward(ctx context.Context) context.Context {
 	return ctx
 }
 
-var errClusterTenants = status.Error(codes.FailedPrecondition, "cluster mode serves only the default tenant")
-
 // RequireKeys makes every RPC check the caller's API key against keys.
 // Callers must also install auth.UnaryServerInterceptor (or, for REST,
 // put the key in the context with auth.WithKey).
@@ -70,8 +94,10 @@ func (s *Server) allow(ctx context.Context, tenantID string, admin bool) error {
 	if s.keys == nil {
 		return nil
 	}
-	if s.isShard != nil && s.isShard(tenantID) {
-		tenantID = engine.DefaultTenant
+	if s.cluster != nil {
+		if t, ok := s.cluster.ShardOf(tenantID); ok {
+			tenantID = t
+		}
 	}
 	switch err := s.keys.Allow(ctx, tenantID, admin); {
 	case errors.Is(err, auth.ErrNoKey):
@@ -137,7 +163,7 @@ func (s *Server) CreateTenant(ctx context.Context, req *pb.CreateTenantRequest) 
 		return nil, status.Error(codes.InvalidArgument, "tenant_id is required")
 	}
 	if s.cluster != nil {
-		return nil, errClusterTenants
+		return s.cluster.CreateTenant(forward(ctx), req)
 	}
 	metricName := ""
 	if req.GetMetric() != pb.DistanceMetric_DISTANCE_METRIC_UNSPECIFIED {
@@ -173,8 +199,10 @@ func (s *Server) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertR
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.Insert(v.GetTenantId(), id, v.GetValues(), v.GetMetadata()); err != nil {
-		return nil, toStatus(err)
+	if err := s.localWrite(ctx, v.GetTenantId(), func() error {
+		return toStatus(s.store.Insert(v.GetTenantId(), id, v.GetValues(), v.GetMetadata()))
+	}); err != nil {
+		return nil, err
 	}
 	return &pb.InsertResponse{Id: v.GetId()}, nil
 }
@@ -188,6 +216,7 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 	byTenant := make(map[string][]engine.InsertItem)
 	var tenantOrder []string
 	var routed []*pb.Vector
+	routedAllowed := map[string]bool{}
 	for _, v := range req.GetVectors() {
 		id, err := parseID(v.GetId())
 		if err != nil {
@@ -195,10 +224,11 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 		}
 		tenantID := v.GetTenantId()
 		if s.routed(tenantID) {
-			if routed == nil {
+			if !routedAllowed[tenantID] {
 				if err := s.allow(ctx, tenantID, false); err != nil {
 					return nil, err
 				}
+				routedAllowed[tenantID] = true
 			}
 			routed = append(routed, v)
 			continue
@@ -222,8 +252,22 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 		batches[i] = engine.TenantBatch{TenantID: tenantID, Items: byTenant[tenantID]}
 		n += int64(len(byTenant[tenantID]))
 	}
+	if s.cluster != nil {
+		for _, b := range batches {
+			if err := s.cluster.BeforeWrite(b.TenantID); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := s.store.InsertBatches(batches); err != nil {
 		return nil, toStatus(err)
+	}
+	if s.cluster != nil {
+		for _, b := range batches {
+			if err := s.cluster.AfterWrite(ctx, b.TenantID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if len(routed) > 0 {
 		if _, err := s.cluster.BatchUpsert(forward(ctx), &pb.BatchUpsertRequest{Vectors: routed}); err != nil {
@@ -245,8 +289,10 @@ func (s *Server) Delete(ctx context.Context, req *pb.DeleteRequest) (*pb.DeleteR
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.Delete(req.GetTenantId(), id); err != nil {
-		return nil, toStatus(err)
+	if err := s.localWrite(ctx, req.GetTenantId(), func() error {
+		return toStatus(s.store.Delete(req.GetTenantId(), id))
+	}); err != nil {
+		return nil, err
 	}
 	return &pb.DeleteResponse{Deleted: true}, nil
 }
@@ -333,7 +379,7 @@ func (s *Server) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespons
 		return nil, err
 	}
 	if s.routed(req.GetTenantId()) {
-		return nil, status.Error(codes.Unimplemented, "list is not available in cluster mode; use count, get or search")
+		return s.cluster.List(forward(ctx), req)
 	}
 	size := int(req.GetPageSize())
 	if size < 0 || size > MaxPageSize {
@@ -388,8 +434,10 @@ func (s *Server) UpdateMetadata(ctx context.Context, req *pb.UpdateMetadataReque
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.UpdateMetadata(req.GetTenantId(), id, req.GetMetadata()); err != nil {
-		return nil, toStatus(err)
+	if err := s.localWrite(ctx, req.GetTenantId(), func() error {
+		return toStatus(s.store.UpdateMetadata(req.GetTenantId(), id, req.GetMetadata()))
+	}); err != nil {
+		return nil, err
 	}
 	return &pb.UpdateMetadataResponse{}, nil
 }
@@ -399,9 +447,10 @@ func (s *Server) DeleteTenant(ctx context.Context, req *pb.DeleteTenantRequest) 
 		return nil, err
 	}
 	if s.cluster != nil {
-		return nil, errClusterTenants
-	}
-	if err := s.store.DeleteTenant(req.GetTenantId()); err != nil {
+		if _, err := s.cluster.DeleteTenant(forward(ctx), req); err != nil {
+			return nil, err
+		}
+	} else if err := s.store.DeleteTenant(req.GetTenantId()); err != nil {
 		return nil, toStatus(err)
 	}
 	if s.keys != nil {
@@ -418,7 +467,7 @@ func (s *Server) SetQuota(ctx context.Context, req *pb.SetQuotaRequest) (*pb.Set
 		return nil, err
 	}
 	if s.cluster != nil {
-		return nil, errClusterTenants
+		return s.cluster.SetQuota(forward(ctx), req)
 	}
 	q := req.GetQuota()
 	if err := s.store.SetQuota(req.GetTenantId(), engine.Quota{MaxVectors: q.GetMaxVectors(), MaxQPS: q.GetMaxQps()}); err != nil {
@@ -430,6 +479,9 @@ func (s *Server) SetQuota(ctx context.Context, req *pb.SetQuotaRequest) (*pb.Set
 func (s *Server) ListTenants(ctx context.Context, req *pb.ListTenantsRequest) (*pb.ListTenantsResponse, error) {
 	if err := s.allow(ctx, "", true); err != nil {
 		return nil, err
+	}
+	if s.cluster != nil {
+		return s.cluster.ListTenants(forward(ctx), req)
 	}
 	all := s.store.AllStats()
 	ids := make([]string, 0, len(all))

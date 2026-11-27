@@ -1,15 +1,22 @@
-// Package member runs one nucladbd process as a member of a static
-// cluster: every node is started with the same peer list, they form a
-// Raft group over it, the Raft leader assigns shards, and each node keeps
-// its replica copies following the shard leaders over WAL replication.
+// Package member runs one nucladbd process as a cluster node.
 //
-// Raft and replication have no authentication or encryption yet, so both
-// refuse non-loopback addresses: a cluster is several processes on one
-// host until those transports are secured.
+// Nodes agree on the cluster through Raft: which nodes exist, which node
+// leads and which nodes copy each shard, the tenants, and the issued API
+// keys. Each tenant is split into the same fixed number of shards by id;
+// a node keeps its part of shard N of tenant T in a local tenant named
+// router.ShardTenant(T, N), and replicas follow the shard's leader over
+// WAL replication. The Raft leader moves shards when nodes join, leave
+// or stay down, copying each one before it hands it over.
+//
+// Raft, replication and the routed calls between nodes run over mutual
+// TLS when Config.TLS is set. Without it every one of them refuses
+// non-loopback addresses, so the cluster stays on one host.
 package member
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -18,11 +25,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	hraft "github.com/hashicorp/raft"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/cluster"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/health"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/raft"
@@ -36,7 +46,7 @@ type Peer struct {
 	ID   string
 	Raft string // Raft transport
 	API  string // gRPC API, where routed calls and health probes go
-	Repl string // WAL replication listener
+	Repl string // WAL replication and requests to the Raft leader
 }
 
 // ParsePeers reads "id=raft,api,repl;id=raft,api,repl;...".
@@ -70,119 +80,214 @@ func ParsePeers(s string) ([]Peer, error) {
 	return peers, nil
 }
 
+// Write acknowledgement modes for Config.WriteAck.
+const (
+	// AckReplica confirms a write once a replica has it on disk too, so
+	// losing any one node loses no confirmed write.
+	AckReplica = "replica"
+	// AckLeader confirms a write once the shard leader has it on disk.
+	// Faster, but a leader that dies before its replicas catch up takes
+	// its last writes with it.
+	AckLeader = "leader"
+)
+
 // Config is one node's cluster settings.
 type Config struct {
-	NodeID            string
-	Peers             []Peer // the same list, in any order, on every node
+	// Self is this node. Its API address must be the one nucladbd serves.
+	Self Peer
+	// Peers starts a new cluster: every first node is given the same
+	// list, Self included. Ignored once the node has Raft state.
+	Peers []Peer
+	// Join lists replication addresses of running members, for a node
+	// that joins an existing cluster instead.
+	Join []string
+
 	Shards            int
 	ReplicationFactor int
 	// DataDir holds Raft's log and snapshots (in DataDir/.raft).
 	DataDir string
 	Store   *engine.Store
+	// Default is the default tenant's index, created with the cluster.
+	Default engine.IndexSpec
+	// Keys, when set, keeps keys issued through the API in Raft, so every
+	// node accepts them.
+	Keys *auth.Keys
+
+	// TLS makes Raft, replication and routed calls mutual TLS. Without
+	// it every address must be loopback.
+	TLS *tls.Config
+	// DialOptions dial other nodes' gRPC API, for routed calls and health
+	// probes. Empty means plain TCP.
+	DialOptions []grpc.DialOption
+	// WriteAck is AckReplica (the default) or AckLeader.
+	WriteAck string
+	// AckTimeout bounds how long a write waits for a replica. Zero is 5s.
+	AckTimeout time.Duration
+	// DownAfter is how long a node can stay unreachable before its
+	// shards are copied to other nodes. Zero is 30s.
+	DownAfter time.Duration
+
 	// Timeouts tunes Raft. Zero uses one-second timers.
 	Timeouts raft.Timeouts
 	// HealthInterval is how often the Raft leader probes the other nodes;
-	// three misses in a row fail a node's shards over. Zero means 1s.
+	// three misses in a row fail a node's shards over. Zero is 1s.
 	HealthInterval time.Duration
-	// DialOptions dial other nodes' API (routed calls and health probes).
-	DialOptions []grpc.DialOption
 }
 
-// Member is a running cluster node.
+// Member is a running cluster node. It implements the API server's
+// Cluster interface (see grpcapi.Server.ServeCluster).
 type Member struct {
-	// Service routes default-tenant calls to the shard leaders; hand it
-	// to grpcapi.Server.RouteDefaultTenant.
-	Service *router.Service
+	*router.Service
 
 	cfg       Config
-	self      Peer
-	repl      map[string]string // node id -> replication address
+	interval  time.Duration
 	node      *raft.Node
 	cluster   *cluster.Cluster
-	transport *hraft.NetworkTransport
+	checker   *health.Checker
+	transport hraft.Transport
+	closeT    func() error
 	replLn    net.Listener
+	client    replication.Client
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
+
+	state atomic.Pointer[raft.State] // latest applied, for the write path
+
+	acks *ackTracker
+	// moveSamples remembers, per shard, the progress seen on the last
+	// converge tick of a handover.
+	moveSamples map[int]string
+	keysSeen    []byte
 }
 
-// Start joins the cluster. Every node bootstraps Raft with the full peer
-// list, which hashicorp/raft treats as one cluster as long as the lists
-// match; on restart the existing Raft state is used instead.
+// Start runs the node. A node with Raft state picks up where it left
+// off; otherwise it bootstraps with Config.Peers or joins through
+// Config.Join.
 func Start(cfg Config) (*Member, error) {
-	m := &Member{cfg: cfg, repl: map[string]string{}}
-	servers := make([]hraft.Server, len(cfg.Peers))
-	for i, p := range cfg.Peers {
-		if p.ID == cfg.NodeID {
-			m.self = p
+	if cfg.Self.ID == "" || cfg.Self.API == "" || cfg.Self.Raft == "" || cfg.Self.Repl == "" {
+		return nil, errors.New("member: Self needs an id and raft, api and repl addresses")
+	}
+	if (len(cfg.Peers) == 0) == (len(cfg.Join) == 0) {
+		return nil, errors.New("member: give either Peers (a new cluster) or Join (an existing one)")
+	}
+	if cfg.Shards < 1 || cfg.ReplicationFactor < 1 {
+		return nil, errors.New("member: shards and replication factor must be at least 1")
+	}
+	if len(cfg.Peers) > 0 {
+		found := false
+		for _, p := range cfg.Peers {
+			found = found || p == cfg.Self
 		}
-		m.repl[p.ID] = p.Repl
-		servers[i] = hraft.Server{ID: hraft.ServerID(p.ID), Address: hraft.ServerAddress(p.Raft)}
-	}
-	if m.self.ID == "" {
-		return nil, fmt.Errorf("member: node %q is not in the peer list", cfg.NodeID)
-	}
-	if cfg.Shards < 1 || cfg.ReplicationFactor < 1 || cfg.ReplicationFactor > len(cfg.Peers) {
-		return nil, fmt.Errorf("member: need shards >= 1 and 1 <= replication factor <= %d peers", len(cfg.Peers))
-	}
-	for shard := range cfg.Shards {
-		err := cfg.Store.CreateTenant(router.ShardTenant(shard), engine.Quota{})
-		if err != nil && !errors.Is(err, engine.ErrTenantExists) {
-			return nil, err
+		if !found {
+			return nil, fmt.Errorf("member: %s with these addresses is not in the peer list", cfg.Self.ID)
 		}
 	}
+	if cfg.TLS == nil {
+		addrs := []string{cfg.Self.Raft, cfg.Self.API, cfg.Self.Repl}
+		for _, p := range cfg.Peers {
+			addrs = append(addrs, p.Raft, p.API, p.Repl)
+		}
+		for _, a := range append(addrs, cfg.Join...) {
+			if !loopback(a) {
+				return nil, fmt.Errorf("member: %s isn't a loopback address; a cluster across machines needs TLS", a)
+			}
+		}
+	}
+	switch cfg.WriteAck {
+	case "":
+		cfg.WriteAck = AckReplica
+	case AckReplica, AckLeader:
+	default:
+		return nil, fmt.Errorf("member: write ack must be %q or %q", AckReplica, AckLeader)
+	}
+	if cfg.AckTimeout <= 0 {
+		cfg.AckTimeout = 5 * time.Second
+	}
+	if cfg.DownAfter <= 0 {
+		cfg.DownAfter = 30 * time.Second
+	}
+	m := &Member{cfg: cfg, interval: cfg.HealthInterval, acks: newAckTracker(), moveSamples: map[int]string{}}
+	if m.interval <= 0 {
+		m.interval = time.Second
+	}
+	m.client = replication.Client{TLS: cfg.TLS}
 
-	ln, err := net.Listen("tcp", m.self.Repl)
+	ln, err := net.Listen("tcp", cfg.Self.Repl)
 	if err != nil {
 		return nil, err
 	}
 	m.replLn = ln
-	if m.transport, err = raft.NewTCPTransport(m.self.Raft); err != nil {
-		_ = ln.Close()
-		return nil, err
+	if cfg.TLS != nil {
+		tr, err := raft.NewTLSTransport(cfg.Self.Raft, cfg.TLS)
+		if err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+		m.transport, m.closeT = tr, tr.Close
+	} else {
+		tr, err := raft.NewTCPTransport(cfg.Self.Raft)
+		if err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+		m.transport, m.closeT = tr, tr.Close
 	}
 	deps, err := raft.DiskDeps(filepath.Join(cfg.DataDir, ".raft"), m.transport)
 	if err != nil {
 		m.closeListeners()
 		return nil, err
 	}
-	t := cfg.Timeouts
-	if t == (raft.Timeouts{}) {
-		t = raft.Timeouts{Heartbeat: time.Second, Election: time.Second, LeaderLease: 500 * time.Millisecond, Commit: 50 * time.Millisecond, Propose: 5 * time.Second}
+	deps.Timeouts = cfg.Timeouts
+	if deps.Timeouts == (raft.Timeouts{}) {
+		deps.Timeouts = raft.Timeouts{Heartbeat: time.Second, Election: time.Second, LeaderLease: 500 * time.Millisecond, Commit: 50 * time.Millisecond, Propose: 5 * time.Second}
 	}
-	deps.Timeouts = t
-	if m.node, err = raft.New(cfg.NodeID, deps); err != nil {
+	if m.node, err = raft.New(cfg.Self.ID, deps); err != nil {
 		m.closeListeners()
 		return nil, err
 	}
-	if err := m.node.Bootstrap(servers); err != nil && !errors.Is(err, hraft.ErrCantBootstrap) {
-		_ = m.node.Shutdown()
-		m.closeListeners()
-		return nil, err
+	if len(cfg.Peers) > 0 {
+		servers := make([]hraft.Server, len(cfg.Peers))
+		for i, p := range cfg.Peers {
+			servers[i] = hraft.Server{ID: hraft.ServerID(p.ID), Address: hraft.ServerAddress(p.Raft)}
+		}
+		// Every first node bootstraps with the same list, which raft
+		// treats as one cluster; a node with state already can't.
+		if err := m.node.Bootstrap(servers); err != nil && !errors.Is(err, hraft.ErrCantBootstrap) {
+			_ = m.node.Shutdown()
+			m.closeListeners()
+			return nil, err
+		}
+	}
+
+	dial := cfg.DialOptions
+	if len(dial) == 0 {
+		dial = []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
 	}
 	m.cluster = cluster.New(m.node, cfg.Shards, 64, cfg.ReplicationFactor)
-	m.Service = router.NewService(m.cluster, cfg.DialOptions...)
+	m.cluster.SetReplicaProgress(m.shardProgress)
+	m.Service = router.NewService(m.cluster, dial...)
+	// Nodes are never evicted from Raft by the checker: a node that's
+	// down has its shards copied elsewhere (see converge) but keeps its
+	// vote, and takes its share back when it returns.
+	m.checker = health.New(m.cluster, health.GRPCProber{DialOptions: dial}, cfg.Self.ID, m.interval, m.interval/2, 3, math.MaxInt)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
-	interval := cfg.HealthInterval
-	if interval <= 0 {
-		interval = time.Second
-	}
-	// Nodes are never evicted: membership is the static peer list, and a
-	// node that comes back takes up its replica copies again.
-	checker := health.New(m.cluster, health.GRPCProber{DialOptions: cfg.DialOptions}, cfg.NodeID, interval, interval/2, 3, math.MaxInt)
 	m.run(func() { m.cluster.Watch(ctx) })
-	m.run(func() { checker.Run(ctx) })
-	m.run(func() { m.seed(ctx, interval) })
-	m.run(func() { m.reconcile(ctx, interval) })
+	m.run(func() { m.checker.Run(ctx) })
+	m.run(func() { m.leaderLoop(ctx) })
+	m.run(func() { m.localLoop(ctx) })
+	if len(cfg.Join) > 0 {
+		m.run(func() { m.joinLoop(ctx) })
+	}
+	srv := &replication.Server{
+		TLS:    cfg.TLS,
+		Lookup: m.lookup,
+		OnAck:  m.acks.ack,
+		Handle: m.handle,
+	}
 	m.run(func() {
-		err := replication.ServeNamed(ctx, ln, func(name string) (*engine.Engine, error) {
-			if !router.IsShardTenant(name) {
-				return nil, engine.ErrTenantNotFound
-			}
-			return cfg.Store.Engine(name)
-		})
-		if err != nil {
+		if err := srv.Serve(ctx, ln); err != nil {
 			log.Printf("member: replication listener: %v", err)
 		}
 	})
@@ -194,139 +299,139 @@ func (m *Member) run(fn func()) {
 	go func() { defer m.wg.Done(); fn() }()
 }
 
-// Cluster is the node's view of the shard assignment.
-func (m *Member) Cluster() *cluster.Cluster { return m.cluster }
-
 func (m *Member) closeListeners() {
 	_ = m.replLn.Close()
-	if m.transport != nil {
-		_ = m.transport.Close()
+	if m.closeT != nil {
+		_ = m.closeT()
 	}
 }
 
-// Close leaves the loops and shuts Raft down. It doesn't close the store.
+// Close stops the node's loops and shuts Raft down. It doesn't leave the
+// cluster (see Leave) or close the store.
 func (m *Member) Close() error {
 	m.cancel()
 	_ = m.replLn.Close()
 	m.wg.Wait()
 	err := m.node.Shutdown()
-	_ = m.transport.Close()
+	_ = m.closeT()
 	return errors.Join(err, m.Service.Close())
 }
 
-// seed runs on the Raft leader: it records every peer's API address and
-// assigns shards that have no leader yet. It never rebalances shards that
-// already have one, since after a failover that would hand a shard back
-// to a node whose copy may be behind.
-func (m *Member) seed(ctx context.Context, every time.Duration) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	for {
-		if m.node.IsLeader() {
-			if err := m.seedOnce(); err != nil {
-				log.Printf("member: assigning shards: %v", err)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
+// State is the node's view of the cluster.
+func (m *Member) State() raft.State { return m.node.State() }
+
+// lookup serves the local copies of shard tenants to followers and
+// progress checks.
+func (m *Member) lookup(name string) (*engine.Engine, error) {
+	if !router.IsShardTenant(name) {
+		return nil, engine.ErrTenantNotFound
 	}
+	return m.cfg.Store.Engine(name)
 }
 
-func (m *Member) seedOnce() error {
+// shardProgress is how far nodeID's copies of shard have got, summed over
+// tenants: what failover compares to promote the most caught-up replica.
+func (m *Member) shardProgress(shard int, nodeID string) (uint64, bool) {
 	st := m.node.State()
-	for _, p := range m.cfg.Peers {
-		if st.Nodes[p.ID] != p.API {
-			if err := m.node.AddNode(p.ID, p.API); err != nil {
-				return err
-			}
-		}
+	addr := st.Peers[nodeID].Repl
+	if addr == "" {
+		return 0, false
 	}
-	st = m.node.State()
-	for shard := range m.cfg.Shards {
-		if st.ShardLeader[shard] == "" {
-			m.cluster.Refresh()
-			return m.cluster.Rebalance()
+	var sum uint64
+	for id := range st.Tenants {
+		ctx, cancel := context.WithTimeout(context.Background(), m.interval)
+		seq, err := m.client.Progress(ctx, addr, router.ShardTenant(id, shard))
+		cancel()
+		if err != nil {
+			return 0, false
 		}
+		sum += seq
 	}
-	return nil
+	return sum, true
 }
 
-// reconcile keeps one follower running for each shard this node holds a
-// replica of, pointed at the shard's current leader.
-func (m *Member) reconcile(ctx context.Context, every time.Duration) {
-	type follower struct {
-		leader string
-		cancel context.CancelFunc
-	}
-	following := map[int]follower{}
-	defer func() {
-		for _, f := range following {
-			f.cancel()
-		}
-	}()
-	changes := m.node.Subscribe()
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	for {
-		st := m.node.State()
-		for shard := range m.cfg.Shards {
-			leader := st.ShardLeader[shard]
-			want := ""
-			if leader != "" && leader != m.cfg.NodeID && contains(st.ShardReplicas[shard], m.cfg.NodeID) {
-				want = leader
-			}
-			f, ok := following[shard]
-			if ok && f.leader == want {
-				continue
-			}
-			if ok {
-				f.cancel()
-				delete(following, shard)
-			}
-			if want == "" {
-				continue
-			}
-			fctx, cancel := context.WithCancel(ctx)
-			following[shard] = follower{leader: want, cancel: cancel}
-			go m.follow(fctx, shard, m.repl[want], every)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-changes:
-		case <-tick.C:
-		}
-	}
-}
-
-// follow streams shard from addr until ctx ends, reconnecting after
-// errors.
-func (m *Member) follow(ctx context.Context, shard int, addr string, backoff time.Duration) {
-	name := router.ShardTenant(shard)
-	e, err := m.cfg.Store.Engine(name)
+// toLeader sends a request to the Raft leader, handling it here if this
+// node is the leader.
+func (m *Member) toLeader(ctx context.Context, op string, payload any) ([]byte, error) {
+	b, err := json.Marshal(payload)
 	if err != nil {
-		log.Printf("member: %s: %v", name, err)
-		return
+		return nil, err
 	}
+	if m.node.IsLeader() {
+		return m.handleLeader(op, b)
+	}
+	leader := m.node.Leader()
+	addr := m.node.State().Peers[leader].Repl
+	if addr == "" {
+		return nil, errNoLeader
+	}
+	return m.client.Request(ctx, addr, op, b)
+}
+
+var errNoLeader = errors.New("member: no cluster leader right now; try again")
+
+// handle answers requests from other nodes: the leader carries them out,
+// any other node passes them on to the leader.
+func (m *Member) handle(ctx context.Context, op string, payload []byte) ([]byte, error) {
+	if m.node.IsLeader() {
+		return m.handleLeader(op, payload)
+	}
+	leader := m.node.Leader()
+	addr := m.node.State().Peers[leader].Repl
+	if addr == "" || leader == m.cfg.Self.ID {
+		return nil, errNoLeader
+	}
+	return m.client.Request(ctx, addr, op, payload)
+}
+
+// joinLoop asks the cluster to add this node until it has.
+func (m *Member) joinLoop(ctx context.Context) {
+	self := m.cfg.Self
 	for ctx.Err() == nil {
-		if err := replication.FollowNamed(ctx, addr, name, e); err != nil && ctx.Err() == nil {
-			log.Printf("member: following %s at %s: %v", name, addr, err)
+		if st := m.node.State(); st.Nodes[self.ID] == self.API && st.Peers[self.ID].Repl == self.Repl {
+			return
+		}
+		for _, addr := range m.cfg.Join {
+			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			b, _ := json.Marshal(joinRequest{ID: self.ID, Raft: self.Raft, API: self.API, Repl: self.Repl})
+			_, err := m.client.Request(rctx, addr, opJoin, b)
+			cancel()
+			if err == nil {
+				break
+			}
+			log.Printf("member: joining through %s: %v", addr, err)
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(backoff):
+		case <-time.After(m.interval):
 		}
 	}
 }
 
-func contains(ids []string, id string) bool {
-	for _, x := range ids {
-		if x == id {
-			return true
-		}
+// Leave asks the cluster to move every shard off nodeID and then remove
+// it. It returns once the request is accepted; the move runs in the
+// background, and the node can be stopped when State no longer lists it.
+func (m *Member) Leave(ctx context.Context, nodeID string) error {
+	_, err := m.toLeader(ctx, opLeave, nodeID)
+	return err
+}
+
+// RequestLeave is Leave sent from outside the cluster, such as an
+// operator's command, to any member's replication address.
+func RequestLeave(ctx context.Context, client replication.Client, addr, nodeID string) error {
+	b, _ := json.Marshal(nodeID)
+	_, err := client.Request(ctx, addr, opLeave, b)
+	return err
+}
+
+func loopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
 	}
-	return false
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

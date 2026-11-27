@@ -28,8 +28,10 @@ func TestServiceRoutesToShardTenants(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = store.Close() })
-		if err := store.CreateTenant(ShardTenant(i), engine.Quota{}); err != nil {
-			t.Fatal(err)
+		for _, tenant := range []string{"default", "acme"} {
+			if err := store.CreateTenant(ShardTenant(tenant, i), engine.Quota{}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -61,7 +63,7 @@ func TestServiceRoutesToShardTenants(t *testing.T) {
 	}
 	for i := 0; i < 20; i++ {
 		shard := ShardFor(uint64(i), numShards)
-		if _, _, err := stores[shard].Get(ShardTenant(shard), uint64(i)); err != nil {
+		if _, _, err := stores[shard].Get(ShardTenant("default", shard), uint64(i)); err != nil {
 			t.Fatalf("id %d not in shard %d's tenant: %v", i, shard, err)
 		}
 	}
@@ -94,6 +96,32 @@ func TestServiceRoutesToShardTenants(t *testing.T) {
 		t.Fatalf("search across shards after delete of 3: %v, %v", res, err)
 	}
 
+	// Another tenant's vectors land in that tenant's shards, and List
+	// pages through every shard in id order.
+	for i := range 5 {
+		if _, err := svc.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: strconv.Itoa(i), Values: []float32{1, 0, 0, 0}, TenantId: "acme"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resp, err := svc.Count(ctx, &pb.CountRequest{TenantId: "acme"}); err != nil || resp.GetCount() != 5 {
+		t.Fatalf("acme count: %v, %v", resp, err)
+	}
+	var ids []string
+	token := ""
+	for {
+		page, err := svc.List(ctx, &pb.ListRequest{PageSize: 7, PageToken: token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, page.GetIds()...)
+		if token = page.GetNextPageToken(); token == "" {
+			break
+		}
+	}
+	if len(ids) != 19 || ids[0] != "0" || ids[3] != "4" || ids[18] != "19" {
+		t.Fatalf("listed %v", ids)
+	}
+
 	// A down shard fails the search instead of returning half the data.
 	down := NewService(&fakeResolver{addrs: []string{addrs[0], deadAddr(t)}})
 	t.Cleanup(func() { _ = down.Close() })
@@ -107,8 +135,8 @@ func TestServiceRoutesToShardTenants(t *testing.T) {
 
 func TestIsShardTenant(t *testing.T) {
 	for id, want := range map[string]bool{
-		"shard-0": true, "shard-12": true, ShardTenant(3): true,
-		"shard-": false, "shard-x": false, "shard--1": false, "default": false, "": false,
+		"shard-0": true, "shard-12": true, ShardTenant("default", 3): true, "shard-2@acme": true, ShardTenant("acme", 1): true,
+		"shard-": false, "shard-x": false, "shard--1": false, "shard-01": false, "shard-1@": false, "default": false, "": false,
 	} {
 		if IsShardTenant(id) != want {
 			t.Errorf("IsShardTenant(%q) = %v", id, !want)

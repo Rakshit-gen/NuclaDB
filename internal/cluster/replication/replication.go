@@ -72,6 +72,9 @@ const (
 
 	modeFollow   byte = 'F'
 	modeProgress byte = 'P'
+	modeRequest  byte = 'Q'
+
+	maxRequest = 16 << 20
 )
 
 // Server serves replication connections.
@@ -86,6 +89,8 @@ type Server struct {
 	// OnAck, when set, is called with each sequence a follower of name
 	// reports it has durably applied.
 	OnAck func(name string, seq uint64)
+	// Handle, when set, answers Client.Request calls; the name is the op.
+	Handle func(ctx context.Context, op string, payload []byte) ([]byte, error)
 }
 
 // Client connects to a Server. Its zero value dials plain TCP.
@@ -112,6 +117,55 @@ func (c Client) dial(ctx context.Context, addr string, mode byte, name string) (
 		return nil, fmt.Errorf("replication: send name: %w", err)
 	}
 	return conn, nil
+}
+
+// Request sends op and payload to the server's Handle and returns its
+// answer. An error Handle returns comes back as an error here.
+func (c Client) Request(ctx context.Context, addr, op string, payload []byte) ([]byte, error) {
+	conn, err := c.dial(ctx, addr, modeRequest, op)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+	if d, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(d)
+	}
+	if err := writeFrame(conn, payload); err != nil {
+		return nil, err
+	}
+	var ok [1]byte
+	if _, err := io.ReadFull(conn, ok[:]); err != nil {
+		return nil, fmt.Errorf("replication: read reply: %w", err)
+	}
+	reply, err := readFrame(conn)
+	if err != nil {
+		return nil, err
+	}
+	if ok[0] != 1 {
+		return nil, errors.New(string(reply))
+	}
+	return reply, nil
+}
+
+func writeFrame(w io.Writer, b []byte) error {
+	var n [4]byte
+	binary.BigEndian.PutUint32(n[:], uint32(len(b)))
+	_, err := w.Write(append(n[:], b...))
+	return err
+}
+
+func readFrame(r io.Reader) ([]byte, error) {
+	var n [4]byte
+	if _, err := io.ReadFull(r, n[:]); err != nil {
+		return nil, err
+	}
+	size := binary.BigEndian.Uint32(n[:])
+	if size > maxRequest {
+		return nil, fmt.Errorf("replication: %d-byte frame is too large", size)
+	}
+	b := make([]byte, size)
+	_, err := io.ReadFull(r, b)
+	return b, err
 }
 
 // Progress asks the server at addr for the last sequence its engine name
@@ -198,6 +252,24 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	name := make([]byte, open[1])
 	if _, err := io.ReadFull(conn, name); err != nil {
 		return fmt.Errorf("replication: read name: %w", err)
+	}
+	if open[0] == modeRequest {
+		payload, err := readFrame(conn)
+		if err != nil {
+			return err
+		}
+		_ = conn.SetReadDeadline(time.Time{})
+		if s.Handle == nil {
+			_, _ = conn.Write([]byte{0})
+			return writeFrame(conn, []byte("replication: no request handler"))
+		}
+		reply, err := s.Handle(ctx, string(name), payload)
+		if err != nil {
+			_, _ = conn.Write([]byte{0})
+			return writeFrame(conn, []byte(err.Error()))
+		}
+		_, _ = conn.Write([]byte{1})
+		return writeFrame(conn, reply)
 	}
 	e, err := s.Lookup(string(name))
 	if err != nil {

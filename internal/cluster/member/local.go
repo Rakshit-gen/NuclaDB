@@ -1,0 +1,278 @@
+package member
+
+import (
+	"context"
+	"errors"
+	"log"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/Rakshit-gen/nucladb/internal/cluster/raft"
+	"github.com/Rakshit-gen/nucladb/internal/cluster/router"
+	"github.com/Rakshit-gen/nucladb/internal/engine"
+)
+
+// shardQuota is a tenant's quota for one shard. Vectors spread evenly by
+// id hash, so each shard gets its share plus a quarter for unevenness;
+// searches reach every shard once, so each shard keeps the full rate.
+func shardQuota(t raft.TenantSpec, shards int) engine.Quota {
+	q := engine.Quota{MaxQPS: t.MaxQPS}
+	if t.MaxVectors > 0 {
+		q.MaxVectors = max(1, (t.MaxVectors*5/4+int64(shards)-1)/int64(shards))
+	}
+	return q
+}
+
+// localLoop keeps this node's shard tenants, followers and API keys in
+// step with the cluster state.
+func (m *Member) localLoop(ctx context.Context) {
+	type follower struct {
+		addr   string
+		cancel context.CancelFunc
+	}
+	following := map[string]follower{}
+	applied := map[string]raft.TenantSpec{}
+	led := map[string]bool{}
+	member := false
+	defer func() {
+		for _, f := range following {
+			f.cancel()
+		}
+	}()
+	changes := m.node.Subscribe()
+	tick := time.NewTicker(m.interval)
+	defer tick.Stop()
+	for {
+		st := m.node.State()
+		m.state.Store(&st)
+		m.syncKeys(st)
+		self := m.cfg.Self.ID
+		synced := m.node.Synced()
+		if _, in := st.Nodes[self]; in != member {
+			if member = in; !in {
+				log.Printf("member: %s has left the cluster and can be stopped", self)
+			}
+		}
+
+		wanted := map[string]bool{}
+		for _, t := range st.Tenants {
+			for shard := range m.cfg.Shards {
+				name := router.ShardTenant(t.ID, shard)
+				leader := st.ShardLeader[shard]
+				isLeader := leader == self
+				isReplica := slices.Contains(st.ShardReplicas[shard], self)
+				if !isLeader && !isReplica {
+					continue
+				}
+				wanted[name] = true
+				if applied[name] != t {
+					if err := m.ensureTenant(name, t); err != nil {
+						log.Printf("member: %s: %v", name, err)
+						continue
+					}
+					applied[name] = t
+				}
+				if isLeader && !led[name] {
+					m.acks.reset(name)
+				}
+				led[name] = isLeader
+
+				addr := ""
+				if isReplica && leader != "" {
+					addr = st.Peers[leader].Repl
+				}
+				if f, ok := following[name]; ok && f.addr != addr {
+					f.cancel()
+					delete(following, name)
+				}
+				if _, ok := following[name]; !ok && addr != "" {
+					fctx, cancel := context.WithCancel(ctx)
+					following[name] = follower{addr: addr, cancel: cancel}
+					go m.follow(fctx, name, addr)
+				}
+			}
+		}
+		for name, f := range following {
+			if !wanted[name] {
+				f.cancel()
+				delete(following, name)
+			}
+		}
+		for name := range led {
+			if !wanted[name] {
+				delete(led, name)
+			}
+		}
+		// Drop copies this node no longer holds, but only once its view
+		// of the cluster is complete: a node still replaying its Raft log
+		// would otherwise see a tenant or role it hasn't applied yet as
+		// gone.
+		if synced && len(st.Tenants) > 0 {
+			for id := range m.cfg.Store.AllStats() {
+				if router.IsShardTenant(id) && !wanted[id] {
+					if err := m.cfg.Store.DeleteTenant(id); err != nil && !errors.Is(err, engine.ErrTenantNotFound) {
+						log.Printf("member: dropping %s: %v", id, err)
+					}
+					delete(applied, id)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changes:
+		case <-tick.C:
+		}
+	}
+}
+
+// ensureTenant creates name with t's settings, or updates its quota.
+func (m *Member) ensureTenant(name string, t raft.TenantSpec) error {
+	q := shardQuota(t, m.cfg.Shards)
+	err := m.cfg.Store.CreateTenantWithIndex(name, q, engine.IndexSpec{Dim: t.Dim, Metric: t.Metric, Index: t.Index})
+	if errors.Is(err, engine.ErrTenantExists) {
+		return m.cfg.Store.SetQuota(name, q)
+	}
+	return err
+}
+
+// follow streams name from addr until ctx ends, reconnecting after
+// errors.
+func (m *Member) follow(ctx context.Context, name, addr string) {
+	e, err := m.cfg.Store.Engine(name)
+	if err != nil {
+		log.Printf("member: %s: %v", name, err)
+		return
+	}
+	for ctx.Err() == nil {
+		if err := m.client.Follow(ctx, addr, name, e); err != nil && ctx.Err() == nil {
+			log.Printf("member: following %s at %s: %v", name, addr, err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(m.interval):
+		}
+	}
+}
+
+// ShardOf implements grpcapi.Cluster.
+func (m *Member) ShardOf(tenantID string) (string, bool) {
+	t, _, ok := router.ParseShardTenant(tenantID)
+	return t, ok
+}
+
+// BeforeWrite implements grpcapi.Cluster: only a shard's leader takes
+// writes, and not while the shard is being handed to another node.
+func (m *Member) BeforeWrite(tenantID string) error {
+	_, shard, ok := router.ParseShardTenant(tenantID)
+	if !ok {
+		return nil
+	}
+	st := m.state.Load()
+	if st == nil || st.ShardLeader[shard] != m.cfg.Self.ID {
+		return status.Errorf(codes.FailedPrecondition, "this node doesn't lead shard %d", shard)
+	}
+	if st.Moving[shard] != "" {
+		return status.Errorf(codes.Unavailable, "shard %d is moving to %s", shard, st.Moving[shard])
+	}
+	return nil
+}
+
+// AfterWrite implements grpcapi.Cluster: with AckReplica, it waits until
+// a replica has the write on disk.
+func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
+	_, shard, ok := router.ParseShardTenant(tenantID)
+	if !ok || m.cfg.WriteAck == AckLeader {
+		return nil
+	}
+	if st := m.state.Load(); st == nil || len(st.ShardReplicas[shard]) == 0 {
+		return nil // nothing to copy to, as with a replication factor of 1
+	}
+	e, err := m.cfg.Store.Engine(tenantID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
+	defer cancel()
+	if !m.acks.wait(ctx, tenantID, e.LastSeq()) {
+		return status.Errorf(codes.Unavailable, "the write is on shard %d's leader, but no replica confirmed it within %s; retrying it is safe", shard, m.cfg.AckTimeout)
+	}
+	return nil
+}
+
+// ackTracker holds the highest sequence any follower has confirmed, per
+// shard tenant.
+type ackTracker struct {
+	mu    sync.Mutex
+	acked map[string]uint64
+	wake  chan struct{}
+}
+
+func newAckTracker() *ackTracker {
+	return &ackTracker{acked: map[string]uint64{}, wake: make(chan struct{})}
+}
+
+func (a *ackTracker) ack(name string, seq uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if seq > a.acked[name] {
+		a.acked[name] = seq
+		close(a.wake)
+		a.wake = make(chan struct{})
+	}
+}
+
+// reset forgets acks from before this node led name: after a resync its
+// sequence numbers can restart below them.
+func (a *ackTracker) reset(name string) {
+	a.mu.Lock()
+	delete(a.acked, name)
+	a.mu.Unlock()
+}
+
+func (a *ackTracker) wait(ctx context.Context, name string, seq uint64) bool {
+	for {
+		a.mu.Lock()
+		done, wake := a.acked[name] >= seq, a.wake
+		a.mu.Unlock()
+		if done {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wake:
+		}
+	}
+}
+
+// keyStore keeps issued API keys in Raft (see auth.Store).
+type keyStore struct{ m *Member }
+
+func (k keyStore) Load() ([]byte, error) { return k.m.node.State().Keys, nil }
+
+func (k keyStore) Save(b []byte) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := k.m.toLeader(ctx, opSetKeys, b)
+	return err
+}
+
+// syncKeys reloads issued keys when another node changed them.
+func (m *Member) syncKeys(st raft.State) {
+	if m.cfg.Keys == nil || (m.keysSeen != nil && string(st.Keys) == string(m.keysSeen)) {
+		return
+	}
+	if err := m.cfg.Keys.IssuedIn(keyStore{m}); err != nil {
+		log.Printf("member: loading issued API keys: %v", err)
+		return
+	}
+	m.keysSeen = append([]byte{}, st.Keys...)
+	if m.keysSeen == nil {
+		m.keysSeen = []byte{}
+	}
+}

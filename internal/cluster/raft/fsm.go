@@ -15,6 +15,7 @@ package raft
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"sync"
 
 	"github.com/hashicorp/raft"
@@ -29,15 +30,45 @@ const (
 	OpSetShardLeader     Op = "set_shard_leader"
 	OpAddShardReplica    Op = "add_shard_replica"
 	OpRemoveShardReplica Op = "remove_shard_replica"
+	// OpSetPeer records a node's Raft and replication addresses.
+	OpSetPeer Op = "set_peer"
+	// OpSetDraining marks a node as leaving (Addr "1") or not ("").
+	OpSetDraining Op = "set_draining"
+	// OpSetMoving marks shardID as being handed to NodeID ("" clears it).
+	OpSetMoving Op = "set_moving"
+	// OpSetTenant creates or updates the tenant Tenant names.
+	OpSetTenant    Op = "set_tenant"
+	OpDeleteTenant Op = "delete_tenant"
+	// OpSetKeys replaces the issued API keys.
+	OpSetKeys Op = "set_keys"
 )
+
+// TenantSpec is a cluster tenant's settings, applied to every shard.
+type TenantSpec struct {
+	ID         string  `json:"id"`
+	Dim        int     `json:"dim"`
+	Metric     string  `json:"metric"`
+	Index      string  `json:"index"`
+	MaxVectors int64   `json:"max_vectors,omitempty"`
+	MaxQPS     float64 `json:"max_qps,omitempty"`
+}
+
+// Peer is a node's internal addresses.
+type Peer struct {
+	Raft string `json:"raft"`
+	Repl string `json:"repl"`
+}
 
 // Command is one topology change, serialized as the payload of a Raft
 // log entry.
 type Command struct {
-	Op      Op     `json:"op"`
-	NodeID  string `json:"node_id,omitempty"`
-	Addr    string `json:"addr,omitempty"`
-	ShardID int    `json:"shard_id,omitempty"`
+	Op      Op          `json:"op"`
+	NodeID  string      `json:"node_id,omitempty"`
+	Addr    string      `json:"addr,omitempty"`
+	ShardID int         `json:"shard_id,omitempty"`
+	Peer    Peer        `json:"peer,omitempty"`
+	Tenant  *TenantSpec `json:"tenant,omitempty"`
+	Keys    []byte      `json:"keys,omitempty"`
 }
 
 // State is the fully replicated cluster topology: every known node's
@@ -46,6 +77,12 @@ type State struct {
 	Nodes         map[string]string `json:"nodes"`          // node id -> address
 	ShardLeader   map[int]string    `json:"shard_leader"`   // shard id -> leader node id
 	ShardReplicas map[int][]string  `json:"shard_replicas"` // shard id -> replica node ids
+
+	Peers    map[string]Peer       `json:"peers,omitempty"`    // node id -> internal addresses
+	Draining map[string]bool       `json:"draining,omitempty"` // nodes being removed
+	Moving   map[int]string        `json:"moving,omitempty"`   // shard -> node it's being handed to
+	Tenants  map[string]TenantSpec `json:"tenants,omitempty"`
+	Keys     []byte                `json:"keys,omitempty"` // issued API keys, as auth stores them
 }
 
 func newState() State {
@@ -53,6 +90,10 @@ func newState() State {
 		Nodes:         make(map[string]string),
 		ShardLeader:   make(map[int]string),
 		ShardReplicas: make(map[int][]string),
+		Peers:         make(map[string]Peer),
+		Draining:      make(map[string]bool),
+		Moving:        make(map[int]string),
+		Tenants:       make(map[string]TenantSpec),
 	}
 }
 
@@ -67,6 +108,11 @@ func (s State) clone() State {
 	for k, v := range s.ShardReplicas {
 		out.ShardReplicas[k] = append([]string(nil), v...)
 	}
+	maps.Copy(out.Peers, s.Peers)
+	maps.Copy(out.Draining, s.Draining)
+	maps.Copy(out.Moving, s.Moving)
+	maps.Copy(out.Tenants, s.Tenants)
+	out.Keys = s.Keys
 	return out
 }
 
@@ -155,6 +201,28 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 			}
 		}
 		f.state.ShardReplicas[cmd.ShardID] = filtered
+	case OpSetPeer:
+		f.state.Peers[cmd.NodeID] = cmd.Peer
+	case OpSetDraining:
+		if cmd.Addr == "" {
+			delete(f.state.Draining, cmd.NodeID)
+		} else {
+			f.state.Draining[cmd.NodeID] = true
+		}
+	case OpSetMoving:
+		if cmd.NodeID == "" {
+			delete(f.state.Moving, cmd.ShardID)
+		} else {
+			f.state.Moving[cmd.ShardID] = cmd.NodeID
+		}
+	case OpSetTenant:
+		if cmd.Tenant != nil {
+			f.state.Tenants[cmd.Tenant.ID] = *cmd.Tenant
+		}
+	case OpDeleteTenant:
+		delete(f.state.Tenants, cmd.NodeID)
+	case OpSetKeys:
+		f.state.Keys = cmd.Keys
 	}
 	return nil
 }
@@ -182,6 +250,19 @@ func (f *FSM) Restore(rc io.ReadCloser) error {
 	}
 	if s.ShardReplicas == nil {
 		s.ShardReplicas = make(map[int][]string)
+	}
+	fresh := newState()
+	if s.Peers == nil {
+		s.Peers = fresh.Peers
+	}
+	if s.Draining == nil {
+		s.Draining = fresh.Draining
+	}
+	if s.Moving == nil {
+		s.Moving = fresh.Moving
+	}
+	if s.Tenants == nil {
+		s.Tenants = fresh.Tenants
 	}
 	f.mu.Lock()
 	f.state = s

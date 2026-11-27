@@ -15,10 +15,14 @@ import (
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
 
-// fakeCluster records the key each routed call carried out.
+// fakeCluster records routed calls and treats "shard-0" as a local shard
+// of the default tenant that this node leads unless refuse is set.
 type fakeCluster struct {
 	pb.UnimplementedNuclaDBServer
-	keys []string
+	keys    []string
+	refuse  bool
+	after   int
+	created []string
 }
 
 func (f *fakeCluster) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertResponse, error) {
@@ -27,11 +31,27 @@ func (f *fakeCluster) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.In
 	return &pb.InsertResponse{Id: req.GetVector().GetId()}, nil
 }
 
-func (f *fakeCluster) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*pb.BatchUpsertResponse, error) {
+func (f *fakeCluster) BatchUpsert(_ context.Context, req *pb.BatchUpsertRequest) (*pb.BatchUpsertResponse, error) {
 	return &pb.BatchUpsertResponse{Upserted: int64(len(req.GetVectors()))}, nil
 }
 
-func TestRouteDefaultTenant(t *testing.T) {
+func (f *fakeCluster) CreateTenant(_ context.Context, req *pb.CreateTenantRequest) (*pb.CreateTenantResponse, error) {
+	f.created = append(f.created, req.GetTenantId())
+	return &pb.CreateTenantResponse{}, nil
+}
+
+func (f *fakeCluster) ShardOf(id string) (string, bool) { return "default", id == "shard-0" }
+
+func (f *fakeCluster) BeforeWrite(string) error {
+	if f.refuse {
+		return status.Error(codes.FailedPrecondition, "not the leader")
+	}
+	return nil
+}
+
+func (f *fakeCluster) AfterWrite(context.Context, string) error { f.after++; return nil }
+
+func TestServeCluster(t *testing.T) {
 	store, err := engine.OpenStore(t.TempDir(), hnsw.Config{Dim: 2, Metric: hnsw.L2(), Seed: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +70,7 @@ func TestRouteDefaultTenant(t *testing.T) {
 	svc := New(store)
 	svc.RequireKeys(keys)
 	fake := &fakeCluster{}
-	svc.RouteDefaultTenant(fake, func(id string) bool { return id == "shard-0" })
+	svc.ServeCluster(fake)
 
 	user := auth.WithKey(context.Background(), "default-only-key-0123456789")
 	admin := auth.WithKey(context.Background(), "admin-key-0123456789abcdef")
@@ -68,41 +88,39 @@ func TestRouteDefaultTenant(t *testing.T) {
 		t.Fatalf("routed call carried %q, want the caller's key", fake.keys)
 	}
 
-	// A shard tenant is served here, to a key for the default tenant.
+	// A shard tenant is served here, to a key for its cluster tenant, and
+	// goes through the write checks.
 	if _, err := svc.Insert(user, &pb.InsertRequest{Vector: vec("shard-0")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.Get("shard-0", 1); err != nil {
 		t.Fatalf("shard tenant write not stored locally: %v", err)
 	}
-	if len(fake.keys) != 1 {
-		t.Fatal("shard tenant write was routed")
+	if len(fake.keys) != 1 || fake.after != 1 {
+		t.Fatalf("shard write: routed %d, after-write checks %d", len(fake.keys)-1, fake.after)
 	}
+	fake.refuse = true
+	if _, err := svc.Insert(user, &pb.InsertRequest{Vector: vec("shard-0")}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("write to a shard this node doesn't lead: %v", err)
+	}
+	if _, err := svc.Delete(user, &pb.DeleteRequest{Id: "1", TenantId: "shard-0"}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("delete on a shard this node doesn't lead: %v", err)
+	}
+	fake.refuse = false
 
 	resp, err := svc.BatchUpsert(user, &pb.BatchUpsertRequest{Vectors: []*pb.Vector{vec(""), vec("shard-0"), vec("default")}})
 	if err != nil || resp.GetUpserted() != 3 {
 		t.Fatalf("mixed batch: %v, %v", resp, err)
 	}
 
-	for name, call := range map[string]func() error{
-		"create tenant": func() error {
-			_, err := svc.CreateTenant(admin, &pb.CreateTenantRequest{TenantId: "acme"})
-			return err
-		},
-		"delete tenant": func() error {
-			_, err := svc.DeleteTenant(admin, &pb.DeleteTenantRequest{TenantId: "shard-0"})
-			return err
-		},
-		"set quota": func() error {
-			_, err := svc.SetQuota(admin, &pb.SetQuotaRequest{TenantId: "default"})
-			return err
-		},
-	} {
-		if err := call(); status.Code(err) != codes.FailedPrecondition {
-			t.Errorf("%s in cluster mode: %v, want FailedPrecondition", name, err)
-		}
+	if _, err := svc.CreateTenant(user, &pb.CreateTenantRequest{TenantId: "acme"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("non-admin create tenant: %v", err)
 	}
+	if _, err := svc.CreateTenant(admin, &pb.CreateTenantRequest{TenantId: "acme"}); err != nil || len(fake.created) != 1 {
+		t.Fatalf("admin create tenant: %v, routed %v", err, fake.created)
+	}
+	// The fake has no List, so Unimplemented shows the call was routed.
 	if _, err := svc.List(user, &pb.ListRequest{}); status.Code(err) != codes.Unimplemented {
-		t.Errorf("list in cluster mode: %v, want Unimplemented", err)
+		t.Fatalf("list should go to the cluster: %v", err)
 	}
 }

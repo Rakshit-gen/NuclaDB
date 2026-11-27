@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"log"
 	"net"
@@ -30,8 +31,8 @@ import (
 	"github.com/Rakshit-gen/nucladb/internal/api/gateway"
 	grpcapi "github.com/Rakshit-gen/nucladb/internal/api/grpc"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
+	"github.com/Rakshit-gen/nucladb/internal/cluster/clustertls"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/member"
-	"github.com/Rakshit-gen/nucladb/internal/cluster/router"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
 	"github.com/Rakshit-gen/nucladb/internal/telemetry"
@@ -57,32 +58,76 @@ func main() {
 		tlsCert        = flag.String("tls-cert", "", "TLS certificate file; with -tls-key, serves gRPC and REST over TLS")
 		tlsKey         = flag.String("tls-key", "", "TLS private key file")
 		metricsEvery   = flag.Duration("metrics-interval", 15*time.Second, "how often to refresh per-tenant usage gauges")
-		clusterNode    = flag.String("cluster-node-id", "", "this node's id in -cluster-peers; set to run as a cluster member")
-		clusterPeers   = flag.String("cluster-peers", "", "every cluster node, the same on each: id=raftAddr,grpcAddr,replAddr;... (loopback addresses only)")
-		shards         = flag.Int("shards", 8, "cluster mode: number of shards the default tenant is split into")
+		clusterNode    = flag.String("cluster-node-id", "", "this node's cluster id; set to run as a cluster member")
+		clusterPeers   = flag.String("cluster-peers", "", "starts a new cluster: every first node, the same on each: id=raftAddr,grpcAddr,replAddr;...")
+		clusterJoin    = flag.String("cluster-join", "", "joins a running cluster instead: comma-separated replication addresses of its members")
+		clusterRaft    = flag.String("cluster-raft-addr", "", "with -cluster-join: this node's Raft address")
+		clusterRepl    = flag.String("cluster-repl-addr", "", "with -cluster-join: this node's replication address")
+		clusterCert    = flag.String("cluster-cert", "", "node certificate signed by the cluster CA (see nucladbd cluster-certs); without it every cluster address must be loopback")
+		clusterKey     = flag.String("cluster-key", "", "the node certificate's private key")
+		clusterCA      = flag.String("cluster-ca", "", "the cluster CA certificate")
+		writeAck       = flag.String("write-ack", member.AckReplica, "cluster mode: confirm writes once a replica has them (replica) or once the shard leader has them (leader)")
+		shards         = flag.Int("shards", 8, "cluster mode: number of shards each tenant is split into; fixed when the cluster starts")
 		replication    = flag.Int("replication-factor", 2, "cluster mode: copies of each shard (leader plus replicas)")
 	)
-	flag.Parse()
-
-	var peers []member.Peer
-	if *clusterNode != "" || *clusterPeers != "" {
-		var err error
-		if peers, err = member.ParsePeers(*clusterPeers); err != nil {
+	if ok, err := clusterCommand(os.Args[1:]); ok {
+		if err != nil {
 			log.Fatalf("nucladbd: %v", err)
 		}
-		if *tlsCert != "" {
-			log.Fatalf("nucladbd: cluster mode runs on loopback only and doesn't support -tls-cert yet")
+		return
+	}
+	flag.Parse()
+
+	clustered := *clusterNode != "" || *clusterPeers != "" || *clusterJoin != ""
+	var (
+		peers   []member.Peer
+		self    member.Peer
+		join    []string
+		cluster *tls.Config
+	)
+	if clustered {
+		if *clusterNode == "" || (*clusterPeers == "") == (*clusterJoin == "") {
+			log.Fatalf("nucladbd: cluster mode needs -cluster-node-id and one of -cluster-peers or -cluster-join")
 		}
 		grpcSet := false
 		flag.Visit(func(f *flag.Flag) { grpcSet = grpcSet || f.Name == "grpc-addr" })
-		for _, p := range peers {
-			if p.ID != *clusterNode {
-				continue
+		if *clusterPeers != "" {
+			var err error
+			if peers, err = member.ParsePeers(*clusterPeers); err != nil {
+				log.Fatalf("nucladbd: %v", err)
 			}
-			if grpcSet && *grpcAddr != p.API {
-				log.Fatalf("nucladbd: -grpc-addr %s differs from this node's address %s in -cluster-peers", *grpcAddr, p.API)
+			for _, p := range peers {
+				if p.ID == *clusterNode {
+					self = p
+				}
 			}
-			*grpcAddr = p.API
+			if self.ID == "" {
+				log.Fatalf("nucladbd: %s is not in -cluster-peers", *clusterNode)
+			}
+			if grpcSet && *grpcAddr != self.API {
+				log.Fatalf("nucladbd: -grpc-addr %s differs from this node's address %s in -cluster-peers", *grpcAddr, self.API)
+			}
+			*grpcAddr = self.API
+		} else {
+			if *clusterRaft == "" || *clusterRepl == "" || !grpcSet {
+				log.Fatalf("nucladbd: -cluster-join needs -grpc-addr, -cluster-raft-addr and -cluster-repl-addr")
+			}
+			self = member.Peer{ID: *clusterNode, Raft: *clusterRaft, API: *grpcAddr, Repl: *clusterRepl}
+			join = strings.Split(*clusterJoin, ",")
+		}
+		if *clusterCert != "" {
+			if *tlsCert != "" {
+				log.Fatalf("nucladbd: in cluster mode the API is served with -cluster-cert; drop -tls-cert")
+			}
+			var err error
+			if cluster, err = clustertls.Load(*clusterCert, *clusterKey, *clusterCA); err != nil {
+				log.Fatalf("nucladbd: loading cluster certificates: %v", err)
+			}
+			// Clients reach the API over TLS with the node's certificate;
+			// they need no certificate of their own, only an API key.
+			*tlsCert, *tlsKey = *clusterCert, *clusterKey
+		} else if *tlsCert != "" {
+			log.Fatalf("nucladbd: cluster mode serves TLS with -cluster-cert, not -tls-cert")
 		}
 	}
 	if *dim <= 0 || *m <= 1 || *efConstruction <= 0 {
@@ -136,24 +181,6 @@ func main() {
 
 	svc := grpcapi.New(store)
 
-	var node *member.Member
-	if peers != nil {
-		node, err = member.Start(member.Config{
-			NodeID:            *clusterNode,
-			Peers:             peers,
-			Shards:            *shards,
-			ReplicationFactor: *replication,
-			DataDir:           *dataDir,
-			Store:             store,
-			DialOptions:       []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())},
-		})
-		if err != nil {
-			log.Fatalf("nucladbd: starting cluster member: %v", err)
-		}
-		svc.RouteDefaultTenant(node.Service, router.IsShardTenant)
-		log.Printf("nucladbd: cluster node %s of %d, %d shards, replication factor %d", *clusterNode, len(peers), *shards, *replication)
-	}
-
 	var configuredKeys *auth.Keys
 	if *apiKeys != "" || envAPIKey != "" {
 		if *apiKeys != "" {
@@ -180,13 +207,43 @@ func main() {
 			}
 			log.Printf("nucladbd: issued API keys are kept at %s", u)
 		}
-		if err := configuredKeys.IssuedIn(issued); err != nil {
-			log.Fatalf("nucladbd: loading issued API keys: %v", err)
+		// A cluster keeps issued keys in Raft, so every node takes them.
+		if !clustered {
+			if err := configuredKeys.IssuedIn(issued); err != nil {
+				log.Fatalf("nucladbd: loading issued API keys: %v", err)
+			}
 		}
 		svc.RequireKeys(configuredKeys)
 	} else {
 		log.Printf("nucladbd: no -api-keys file, so every request is allowed")
 	}
+	var node *member.Member
+	if clustered {
+		dial := []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
+		if cluster != nil {
+			dial = []grpc.DialOption{clustertls.DialOption(cluster)}
+		}
+		node, err = member.Start(member.Config{
+			Self:              self,
+			Peers:             peers,
+			Join:              join,
+			Shards:            *shards,
+			ReplicationFactor: *replication,
+			DataDir:           *dataDir,
+			Store:             store,
+			Default:           engine.IndexSpec{Dim: *dim, Metric: *metric, Index: *index},
+			Keys:              configuredKeys,
+			TLS:               cluster,
+			DialOptions:       dial,
+			WriteAck:          *writeAck,
+		})
+		if err != nil {
+			log.Fatalf("nucladbd: starting cluster member: %v", err)
+		}
+		svc.ServeCluster(node)
+		log.Printf("nucladbd: cluster node %s, %d shards, replication factor %d, writes confirmed by the %s, tls %v", *clusterNode, *shards, *replication, *writeAck, cluster != nil)
+	}
+
 	if (*tlsCert == "") != (*tlsKey == "") {
 		log.Fatalf("nucladbd: -tls-cert and -tls-key go together")
 	}

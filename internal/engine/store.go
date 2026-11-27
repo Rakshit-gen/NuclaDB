@@ -210,6 +210,9 @@ func isTenantDir(dir string) bool {
 	return false
 }
 
+// ValidTenantID reports whether id can name a tenant.
+func ValidTenantID(id string) bool { return validTenantID(id) }
+
 func validTenantID(id string) bool {
 	// A leading dot would collide with temp and .deleted- directories, "*"
 	// is the all-tenants wildcard in API keys, and api_keys.json is the

@@ -56,9 +56,6 @@ func ShardFor(id uint64, numShards int) int {
 type Router struct {
 	resolver ShardResolver
 	tenantID string
-	// shardTenants sends each shard's calls to tenant ShardTenant(shard)
-	// instead of tenantID; see NewService.
-	shardTenants bool
 
 	dialOpts []grpc.DialOption
 
@@ -111,12 +108,7 @@ func (r *Router) clientFor(addr string) (pb.NuclaDBClient, error) {
 }
 
 // tenantFor is the tenant a call to shard is scoped to.
-func (r *Router) tenantFor(shard int) string {
-	if r.shardTenants {
-		return ShardTenant(shard)
-	}
-	return r.tenantID
-}
+func (r *Router) tenantFor(int) string { return r.tenantID }
 
 func (r *Router) ownerClient(shard int) (pb.NuclaDBClient, error) {
 	_, addr, err := r.resolver.ShardOwner(shard)
@@ -277,12 +269,12 @@ func (r *Router) Search(ctx context.Context, query []float32, topK, efSearch int
 		TopK:     int32(topK),
 		EfSearch: int32(efSearch),
 		Filters:  pbFilters,
-	})
+	}, r.tenantFor)
 }
 
 // search is Search for a ready request. Each shard gets a copy scoped to
 // its own tenant.
-func (r *Router) search(ctx context.Context, req *pb.SearchRequest) ([]Match, error) {
+func (r *Router) search(ctx context.Context, req *pb.SearchRequest, tenantFor func(shard int) string) ([]Match, error) {
 	numShards := r.resolver.NumShards()
 	if numShards <= 0 {
 		return nil, fmt.Errorf("router: resolver returned invalid shard count %d", numShards)
@@ -307,7 +299,7 @@ func (r *Router) search(ctx context.Context, req *pb.SearchRequest) ([]Match, er
 					continue
 				}
 				shardReq := proto.Clone(req).(*pb.SearchRequest)
-				shardReq.TenantId = r.tenantFor(shard)
+				shardReq.TenantId = tenantFor(shard)
 				var resp *pb.SearchResponse
 				if resp, err = client.Search(ctx, shardReq); err == nil {
 					results[shard] = shardResult{matches: resp.GetMatches()}

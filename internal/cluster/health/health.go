@@ -9,6 +9,8 @@ package health
 
 import (
 	"context"
+	"maps"
+	"sync"
 	"time"
 
 	"github.com/Rakshit-gen/nucladb/internal/cluster"
@@ -40,8 +42,17 @@ type Checker struct {
 	failureThreshold int
 	evictThreshold   int
 
+	mu         sync.Mutex // guards failures for Failures
 	failures   map[string]int
 	failedOver map[string]bool
+}
+
+// Failures returns how many probes in a row each failing node has
+// missed. It's empty on a node that isn't the Raft leader.
+func (c *Checker) Failures() map[string]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.failures)
 }
 
 // New creates a Checker. FailureThreshold must be <= EvictThreshold.
@@ -81,6 +92,10 @@ func (c *Checker) Run(ctx context.Context) {
 
 func (c *Checker) tick(ctx context.Context) {
 	if !c.cluster.IsLeader() {
+		c.mu.Lock()
+		clear(c.failures)
+		clear(c.failedOver)
+		c.mu.Unlock()
 		return
 	}
 
@@ -108,20 +123,25 @@ func (c *Checker) tick(ctx context.Context) {
 	for ; probed > 0; probed-- {
 		r := <-results
 		id := r.id
+		c.mu.Lock()
 		if r.err == nil {
 			delete(c.failures, id)
 			delete(c.failedOver, id)
+			c.mu.Unlock()
 			continue
 		}
-
 		c.failures[id]++
+		n := c.failures[id]
+		c.mu.Unlock()
 		switch {
-		case c.failures[id] >= c.evictThreshold:
+		case n >= c.evictThreshold:
 			if err := c.cluster.Leave(id, c.probeTimeout); err == nil {
+				c.mu.Lock()
 				delete(c.failures, id)
 				delete(c.failedOver, id)
+				c.mu.Unlock()
 			}
-		case c.failures[id] >= c.failureThreshold && !c.failedOver[id]:
+		case n >= c.failureThreshold && !c.failedOver[id]:
 			if err := c.cluster.FailoverNode(id); err == nil {
 				c.failedOver[id] = true
 			}

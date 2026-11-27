@@ -2,6 +2,8 @@ package member
 
 import (
 	"context"
+	"crypto/tls"
+	"fmt"
 	"net"
 	"strconv"
 	"testing"
@@ -13,8 +15,9 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	grpcapi "github.com/Rakshit-gen/nucladb/internal/api/grpc"
+	"github.com/Rakshit-gen/nucladb/internal/auth"
+	"github.com/Rakshit-gen/nucladb/internal/cluster/clustertls"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/raft"
-	"github.com/Rakshit-gen/nucladb/internal/cluster/router"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
@@ -30,46 +33,56 @@ func freeAddr(t *testing.T) string {
 	return ln.Addr().String()
 }
 
+func newPeer(t *testing.T, id string) Peer {
+	return Peer{ID: id, Raft: freeAddr(t), API: freeAddr(t), Repl: freeAddr(t)}
+}
+
 type testNode struct {
 	m    *Member
-	srv  *grpc.Server
+	keys *auth.Keys
 	stop func()
 }
 
-func startNode(t *testing.T, id string, peers []Peer, dir string) *testNode {
+const adminKey = "admin-key-for-member-tests-0123"
+
+func startNode(t *testing.T, self Peer, peers []Peer, join []string, tlsCfg *tls.Config) *testNode {
 	t.Helper()
+	dir := t.TempDir()
 	store, err := engine.OpenStore(dir, hnsw.Config{Dim: 2, Metric: hnsw.L2(), Seed: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
+	keys, err := auth.New([]auth.Key{{Key: adminKey, Tenants: []string{"*"}, Admin: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	m, err := Start(Config{
-		NodeID: id, Peers: peers, Shards: 4, ReplicationFactor: 2, DataDir: dir, Store: store,
+		Self: self, Peers: peers, Join: join,
+		Shards: 4, ReplicationFactor: 2, DataDir: dir, Store: store,
+		Default:        engine.IndexSpec{Dim: 2, Metric: "l2", Index: "hnsw"},
+		Keys:           keys,
+		TLS:            tlsCfg,
+		DownAfter:      time.Second,
+		AckTimeout:     2 * time.Second,
 		Timeouts:       raft.Timeouts{Heartbeat: 100 * time.Millisecond, Election: 100 * time.Millisecond, LeaderLease: 50 * time.Millisecond, Commit: 10 * time.Millisecond},
 		HealthInterval: 100 * time.Millisecond,
-		DialOptions:    []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var api string
-	for _, p := range peers {
-		if p.ID == id {
-			api = p.API
-		}
-	}
-	ln, err := net.Listen("tcp", api)
+	ln, err := net.Listen("tcp", self.API)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc := grpcapi.New(store)
-	svc.RouteDefaultTenant(m.Service, router.IsShardTenant)
-	srv := grpc.NewServer()
+	svc.RequireKeys(keys)
+	svc.ServeCluster(m)
+	srv := grpc.NewServer(grpc.UnaryInterceptor(auth.UnaryServerInterceptor()))
 	pb.RegisterNuclaDBServer(srv, svc)
-	hs := health.NewServer()
-	healthpb.RegisterHealthServer(srv, hs)
+	healthpb.RegisterHealthServer(srv, health.NewServer())
 	go func() { _ = srv.Serve(ln) }()
-	n := &testNode{m: m, srv: srv}
 	stopped := false
+	n := &testNode{m: m, keys: keys}
 	n.stop = func() {
 		if stopped {
 			return
@@ -85,7 +98,7 @@ func startNode(t *testing.T, id string, peers []Peer, dir string) *testNode {
 
 func eventually(t *testing.T, what string, fn func() error) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		err := fn()
 		if err == nil {
@@ -98,106 +111,159 @@ func eventually(t *testing.T, what string, fn func() error) {
 	}
 }
 
-// Three nodes form a cluster, serve the default tenant across shards from
-// any node, and keep every vector readable after one node dies.
-func TestThreeNodesSurviveOneLoss(t *testing.T) {
-	var peers []Peer
-	for i := 0; i < 3; i++ {
-		peers = append(peers, Peer{ID: "n" + strconv.Itoa(i), Raft: freeAddr(t), API: freeAddr(t), Repl: freeAddr(t)})
+// client talks to a node's API the way a user does, with an API key.
+func client(t *testing.T, addr string, key string) pb.NuclaDBClient {
+	t.Helper()
+	opts := []grpc.DialOption{
+		grpc.WithPerRPCCredentials(auth.Bearer(key)),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	}
-	nodes := make([]*testNode, 3)
-	for i, p := range peers {
-		nodes[i] = startNode(t, p.ID, peers, t.TempDir())
+	conn, err := grpc.NewClient(addr, opts...)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { conn.Close() })
+	return pb.NewNuclaDBClient(conn)
+}
 
-	client := func(i int) pb.NuclaDBClient {
-		conn, err := grpc.NewClient(peers[i].API, grpc.WithTransportCredentials(insecure.NewCredentials()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { conn.Close() })
-		return pb.NewNuclaDBClient(conn)
+func countIs(ctx context.Context, c pb.NuclaDBClient, tenant string, want int64) error {
+	resp, err := c.Count(ctx, &pb.CountRequest{TenantId: tenant})
+	if err != nil {
+		return err
 	}
+	if resp.GetCount() != want {
+		return fmt.Errorf("count %d, want %d", resp.GetCount(), want)
+	}
+	return nil
+}
+
+func assigned(m *Member, shards int) error {
+	st := m.State()
+	for s := range shards {
+		if st.ShardLeader[s] == "" || len(st.ShardReplicas[s]) == 0 {
+			return fmt.Errorf("shard %d not assigned: %+v", s, st)
+		}
+	}
+	return nil
+}
+
+func TestClusterLifecycle(t *testing.T) {
+	ca, err := clustertls.NewCA(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _, _, err := ca.Issue("node", []string{"127.0.0.1"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg := clustertls.Config(cert, ca.Pool())
 	ctx := context.Background()
-	c0 := client(0)
-	eventually(t, "shards assigned", func() error {
-		st := nodes[0].m.node.State()
-		for shard := 0; shard < 4; shard++ {
-			if st.ShardLeader[shard] == "" || len(st.ShardReplicas[shard]) != 1 {
-				return context.DeadlineExceeded
-			}
-		}
-		return nil
-	})
 
-	var vecs []*pb.Vector
-	for i := 0; i < 40; i++ {
-		vecs = append(vecs, &pb.Vector{Id: strconv.Itoa(i), Values: []float32{float32(i), 1}})
+	peers := []Peer{newPeer(t, "n0"), newPeer(t, "n1"), newPeer(t, "n2")}
+	nodes := map[string]*testNode{}
+	for _, p := range peers {
+		nodes[p.ID] = startNode(t, p, peers, nil, tlsCfg)
 	}
-	eventually(t, "batch upsert once shards are assigned", func() error {
-		_, err := c0.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: vecs})
+	eventually(t, "shards assigned", func() error { return assigned(nodes["n0"].m, 4) })
+
+	api := map[string]pb.NuclaDBClient{}
+	for _, p := range peers {
+		api[p.ID] = client(t, p.API, adminKey)
+	}
+	vec := func(i int, tenant string) *pb.Vector {
+		return &pb.Vector{Id: strconv.Itoa(i), Values: []float32{float32(i), 1}, TenantId: tenant}
+	}
+
+	// Tenants and data, written through one node and read through another.
+	if _, err := api["n1"].CreateTenant(ctx, &pb.CreateTenantRequest{TenantId: "acme", Dim: 2, Metric: pb.DistanceMetric_DISTANCE_METRIC_L2}); err != nil {
+		t.Fatal(err)
+	}
+	var batch []*pb.Vector
+	for i := range 40 {
+		batch = append(batch, vec(i, ""), vec(i, "acme"))
+	}
+	eventually(t, "first batch", func() error {
+		_, err := api["n0"].BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: batch})
 		return err
 	})
+	if err := countIs(ctx, api["n2"], "acme", 40); err != nil {
+		t.Fatal(err)
+	}
+	list, err := api["n2"].List(ctx, &pb.ListRequest{TenantId: "acme", PageSize: 30})
+	if err != nil || len(list.GetIds()) != 30 || list.GetIds()[0] != "0" || list.GetNextPageToken() == "" {
+		t.Fatalf("list: %v, %v", list, err)
+	}
+	rest, err := api["n1"].List(ctx, &pb.ListRequest{TenantId: "acme", PageSize: 30, PageToken: list.GetNextPageToken()})
+	if err != nil || len(rest.GetIds()) != 10 || rest.GetNextPageToken() != "" {
+		t.Fatalf("second page: %v, %v", rest, err)
+	}
+	tenants, err := api["n0"].ListTenants(ctx, &pb.ListTenantsRequest{})
+	if err != nil || len(tenants.GetTenants()) != 2 || tenants.GetTenants()[0].GetVectorCount() != 40 {
+		t.Fatalf("list tenants: %v, %v", tenants, err)
+	}
+	if _, err := api["n0"].CreateTenant(ctx, &pb.CreateTenantRequest{TenantId: "acme"}); err == nil {
+		t.Fatal("created acme twice")
+	}
 
-	// Kill the leader of shard 0 (not node 0, which the test talks to,
-	// unless it is the only choice).
-	st := nodes[0].m.node.State()
-	victim := -1
-	for i, p := range peers {
-		if p.ID == st.ShardLeader[0] {
-			victim = i
-		}
+	// A key issued on one node works on another.
+	key, _, err := nodes["n0"].keys.Issue("app", []string{"acme"}, false, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if victim == 0 {
-		c0 = client(1)
+	appOnN2 := client(t, peers[2].API, key)
+	eventually(t, "issued key reaches n2", func() error { return countIs(ctx, appOnN2, "acme", 40) })
+	if _, err := appOnN2.Count(ctx, &pb.CountRequest{}); err == nil {
+		t.Fatal("acme's key read the default tenant")
 	}
-	// Give replicas time to catch up before the kill.
-	eventually(t, "replicas caught up", func() error {
-		for shard := 0; shard < 4; shard++ {
-			want := -1
-			for _, id := range append([]string{st.ShardLeader[shard]}, st.ShardReplicas[shard]...) {
-				for i, p := range peers {
-					if p.ID != id {
-						continue
-					}
-					e, err := nodes[i].m.cfg.Store.Engine(router.ShardTenant(shard))
-					if err != nil {
-						return err
-					}
-					if want == -1 {
-						want = e.Len()
-					} else if e.Len() != want {
-						return context.DeadlineExceeded
-					}
-				}
+
+	// Kill the node leading shard 0. Everything stays readable, and once
+	// its shards have new copies, writes are confirmed again.
+	victim := nodes["n0"].m.State().ShardLeader[0]
+	nodes[victim].stop()
+	delete(nodes, victim)
+	var alive []string
+	for id := range nodes {
+		alive = append(alive, id)
+	}
+	c := api[alive[0]]
+	eventually(t, "reads after the kill", func() error { return countIs(ctx, c, "acme", 40) })
+	eventually(t, "confirmed write after the kill", func() error {
+		_, err := c.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: []*pb.Vector{vec(100, ""), vec(100, "acme")}})
+		return err
+	})
+	eventually(t, "count after the kill", func() error { return countIs(ctx, c, "", 41) })
+
+	// A new node joins; shards move to it without losing anything.
+	n3 := newPeer(t, "n3")
+	nodes["n3"] = startNode(t, n3, nil, []string{peers[0].Repl, peers[1].Repl, peers[2].Repl}, tlsCfg)
+	eventually(t, "n3 leads a shard", func() error {
+		st := nodes[alive[0]].m.State()
+		for s := range 4 {
+			if st.ShardLeader[s] == "n3" {
+				return nil
 			}
 		}
-		return nil
+		return fmt.Errorf("n3 leads nothing yet: %v", st.ShardLeader)
 	})
-	nodes[victim].stop()
+	api["n3"] = client(t, n3.API, adminKey)
+	eventually(t, "count through n3", func() error { return countIs(ctx, api["n3"], "acme", 41) })
 
-	eventually(t, "every vector readable after the kill", func() error {
-		resp, err := c0.Count(ctx, &pb.CountRequest{})
-		if err != nil {
-			return err
-		}
-		if resp.GetCount() != 40 {
-			return context.DeadlineExceeded
-		}
-		res, err := c0.Search(ctx, &pb.SearchRequest{Query: []float32{39, 1}, TopK: 1})
-		if err != nil {
-			return err
-		}
-		if len(res.GetMatches()) != 1 || res.GetMatches()[0].GetId() != "39" {
-			return context.DeadlineExceeded
+	// One of the original nodes leaves; its shards move first.
+	leaving := alive[1]
+	if err := nodes[alive[0]].m.Leave(ctx, leaving); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "leaving node removed", func() error {
+		if st := nodes["n3"].m.State(); st.Nodes[leaving] != "" {
+			return fmt.Errorf("%s still in the cluster: leaders %v replicas %v moving %v draining %v nodes %v raft leader %s", leaving, st.ShardLeader, st.ShardReplicas, st.Moving, st.Draining, st.Nodes, nodes["n3"].m.node.Leader())
 		}
 		return nil
 	})
-	if _, err := c0.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: "100", Values: []float32{100, 1}}}); err != nil {
-		t.Fatalf("write after failover: %v", err)
-	}
-	if got, err := c0.Get(ctx, &pb.GetRequest{Id: "100"}); err != nil || got.GetVector().GetId() != "100" {
-		t.Fatalf("read back after failover: %v, %v", got, err)
+	nodes[leaving].stop()
+	eventually(t, "count after the leave", func() error { return countIs(ctx, api["n3"], "acme", 41) })
+	res, err := api["n3"].Search(ctx, &pb.SearchRequest{TenantId: "acme", Query: []float32{100, 1}, TopK: 1})
+	if err != nil || len(res.GetMatches()) != 1 || res.GetMatches()[0].GetId() != "100" {
+		t.Fatalf("search after the leave: %v, %v", res, err)
 	}
 }
 
