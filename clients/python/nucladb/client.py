@@ -117,10 +117,17 @@ class Client:
         api_key: str = "",
         tls: bool = False,
         timeout: float | None = 30,
+        ca_file: str = "",
     ):
-        """timeout is each call's deadline in seconds; None waits forever."""
+        """timeout is each call's deadline in seconds; None waits forever.
+        ca_file trusts that CA certificate instead of the system's, such as a
+        cluster's ca.pem, and turns TLS on."""
         self.tenant_id = tenant_id
-        if tls:
+        if ca_file:
+            with open(ca_file, "rb") as f:
+                creds = grpc.ssl_channel_credentials(root_certificates=f.read())
+            self.channel = grpc.secure_channel(address, creds)
+        elif tls:
             self.channel = grpc.secure_channel(address, grpc.ssl_channel_credentials())
         else:
             if api_key and not _is_local(address):

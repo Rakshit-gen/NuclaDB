@@ -209,6 +209,7 @@ def main() -> None:
             tenant_id=tenant,
             api_key=key,
             tls=os.environ.get("NUCLADB_TLS") == "1",
+            ca_file=os.environ.get("NUCLADB_CA", ""),
         )
     with db:
         check_tenant(db, len(embed(["dimension probe"])[0]))

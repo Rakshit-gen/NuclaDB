@@ -158,7 +158,7 @@ with a message to split it, since the server caps a vector's metadata at
 ### Settings
 
 All environment variables. `NUCLADB_ADDR`, `NUCLADB_TENANT`,
-`NUCLADB_API_KEY` and `NUCLADB_TLS` are shared with the `nucladb` CLI:
+`NUCLADB_API_KEY`, `NUCLADB_TLS` and `NUCLADB_CA` are shared with the `nucladb` CLI:
 
 | Variable | Default | |
 |---|---|---|
@@ -167,6 +167,7 @@ All environment variables. `NUCLADB_ADDR`, `NUCLADB_TENANT`,
 | `NUCLADB_TENANT` | the `default` tenant | Created on first start if missing (needs an admin key) |
 | `NUCLADB_API_KEY` | none | With a tenant-scoped key, the startup size check runs one search instead of listing tenants |
 | `NUCLADB_TLS` | off | `1` to connect over TLS (gRPC only; for REST use an `https://` URL) |
+| `NUCLADB_CA` | none | CA certificate file to trust instead of the system's, such as a cluster's `ca.pem`; turns TLS on (gRPC only) |
 | `NUCLADB_MCP_MODEL` | `all-MiniLM-L6-v2` | Any sentence-transformers model. A different size needs a tenant made for it |
 
 The `default` tenant takes the server's `-dim`, which is 128 unless you

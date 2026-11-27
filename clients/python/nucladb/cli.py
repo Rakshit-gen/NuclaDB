@@ -133,6 +133,7 @@ def main() -> None:
         tenant_id=args.tenant,
         api_key=os.environ.get("NUCLADB_API_KEY", ""),
         tls=os.environ.get("NUCLADB_TLS") == "1",
+        ca_file=os.environ.get("NUCLADB_CA", ""),
     ) as client:
         try:
             args.func(client, args)

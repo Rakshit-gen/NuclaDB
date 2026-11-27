@@ -167,6 +167,8 @@
       <a href="#errors">Errors you'll hit</a>
       <a href="#rest">REST equivalent</a>
       <a href="#python-lib">Using it as a library</a>
+      <a href="#cluster">Running a cluster</a>
+      <a href="#backups">Backups</a>
       <a href="#limitations">Known limitations</a>
     </nav>
     <div class="ext">
@@ -199,8 +201,8 @@
       <p>
         If you haven't met NuclaDB yet: it's a vector search engine written
         from scratch, with HNSW indexing, a write-ahead log, mmap snapshots,
-        tenant isolation, and (for the distributed build) Raft-replicated
-        sharding. None of that is very useful if the only way to poke at it
+        tenant isolation, and a cluster mode that shards every tenant over
+        several servers with Raft and replication over mutual TLS. None of that is very useful if the only way to poke at it
         is writing a gRPC client by hand, which is the whole reason these
         CLIs exist. You should be able to bring up a server and start
         inserting and searching vectors in under a minute, without opening
@@ -277,6 +279,12 @@
       </p>
       <pre><code><span class="kw">export</span> NUCLADB_API_KEY=your-key
 <span class="kw">export</span> NUCLADB_TLS=1</code></pre>
+      <p>
+        If the server's certificate comes from your own CA, as a cluster's
+        does, point <code>NUCLADB_CA</code> at the CA file instead. It turns
+        TLS on and trusts that CA rather than the system's:
+      </p>
+      <pre><code><span class="kw">export</span> NUCLADB_CA=certs/ca.pem</code></pre>
       <p>
         A key lists the tenants it may touch (or <code>*</code> for all).
         Creating, listing, deleting and re-quota'ing tenants needs an admin
@@ -532,7 +540,8 @@ PATCH  /v1/vectors/{id}          (UpdateMetadata)
 DELETE /v1/vectors/{id}          (Delete)
 GET    /v1/vectors               (List)
 GET    /v1/vectors:count         (Count)
-POST   /v1/search                (Search, filters in "where")</code></pre>
+POST   /v1/search                (Search, filters in "where")
+GET    /backup                   (tar of every tenant, admin key)</code></pre>
       <p>
         Send an API key as <code>Authorization: Bearer &lt;key&gt;</code> or
         <code>X-API-Key: &lt;key&gt;</code>.
@@ -563,6 +572,64 @@ POST   /v1/search                (Search, filters in "where")</code></pre>
         <code>Client</code> for a server that uses keys and TLS.
       </p>
       <p>Full API and protobuf-regeneration notes live in <code>clients/python/README.md</code>.</p>
+    </section>
+
+    <section id="cluster">
+      <h2>Running a cluster</h2>
+      <p>
+        A cluster splits every tenant into shards and keeps two copies of
+        each on different servers, so losing one server loses nothing that
+        was confirmed. Use at least three: changes to the cluster need a
+        majority. Servers talk to each other over mutual TLS, so each one
+        needs a certificate from a cluster CA first:
+      </p>
+      <pre><code>$ nucladbd cluster-certs -dir certs -name n0 -hosts 10.0.0.10
+$ nucladbd cluster-certs -dir certs -name n1 -hosts 10.0.0.11
+$ nucladbd cluster-certs -dir certs -name n2 -hosts 10.0.0.12</code></pre>
+      <p>
+        Every server gets the same peer list, one
+        <code>id=raft,grpc,replication</code> entry each, plus its own
+        certificate:
+      </p>
+      <pre><code>$ PEERS="n0=10.0.0.10:7000,10.0.0.10:9090,10.0.0.10:7100;n1=10.0.0.11:7000,10.0.0.11:9090,10.0.0.11:7100;n2=10.0.0.12:7000,10.0.0.12:9090,10.0.0.12:7100"
+$ nucladbd -data-dir /var/lib/nucladb -dim 768 -metric cosine \
+    -cluster-node-id n0 -cluster-peers "$PEERS" \
+    -cluster-cert certs/n0.pem -cluster-key certs/n0-key.pem -cluster-ca certs/ca.pem</code></pre>
+      <p>
+        Clients talk to any server with an API key and
+        <code>NUCLADB_CA</code>; whichever one they reach passes the call to
+        the servers holding the data. A write is confirmed once a second copy
+        has it on disk (<code>-write-ack=replica</code>, the default). If a
+        server stops answering, the copy with the most of its log takes over
+        within a few seconds.
+      </p>
+      <p>To add a server, start it with <code>-cluster-join</code> pointing at
+        any running one. To remove one, ask the cluster to move its shards
+        off first:</p>
+      <pre><code>$ nucladbd cluster-leave -node n1 -addr 10.0.0.10:7100 \
+    -cluster-cert certs/n0.pem -cluster-key certs/n0-key.pem -cluster-ca certs/ca.pem</code></pre>
+      <p>
+        Stop it once it logs that it has left. The full walkthrough, with
+        failures, restarts and upgrades, is in
+        <a href="https://github.com/Rakshit-gen/NuclaDB/blob/main/docs/deploy.md"><code>docs/deploy.md</code></a>.
+      </p>
+    </section>
+
+    <section id="backups">
+      <h2>Backups</h2>
+      <p>
+        <code>GET /backup</code> on the REST port streams a tar of every
+        tenant while the server keeps serving. Each tenant is snapshotted as
+        the archive reaches it, so it holds every write confirmed before
+        then.
+      </p>
+      <pre><code>$ curl -H "Authorization: Bearer $NUCLADB_API_KEY" localhost:8080/backup -o backup.tar
+$ mkdir restored &amp;&amp; tar xf backup.tar -C restored
+$ nucladbd -data-dir restored -dim 768 -metric cosine</code></pre>
+      <p>
+        In a cluster, each server's backup holds only the shard copies it
+        has, so back up every server and restore each from its own.
+      </p>
     </section>
 
     <section id="limitations">
