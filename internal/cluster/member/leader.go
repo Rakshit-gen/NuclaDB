@@ -346,15 +346,21 @@ func (m *Member) removeDrained(st raft.State) error {
 			// leadership away first and let the next leader do it.
 			return m.node.TransferLeadership()
 		}
-		if err := m.node.RemoveServer(id, 10*time.Second); err != nil {
-			return err
+		// The node list first, while the node still gets Raft's log and so
+		// learns it has left; Raft membership after. Draining stays set
+		// until both are done, so a failed step is tried again.
+		if _, ok := st.Nodes[id]; ok {
+			if err := m.node.RemoveNode(id); err != nil {
+				return err
+			}
 		}
-		if err := m.node.RemoveNode(id); err != nil {
+		if err := m.node.RemoveServer(id, 10*time.Second); err != nil {
 			return err
 		}
 		if err := m.node.SetDraining(id, false); err != nil {
 			return err
 		}
+		log.Printf("member: %s left the cluster", id)
 	}
 	return nil
 }

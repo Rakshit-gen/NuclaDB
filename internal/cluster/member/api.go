@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -85,7 +86,21 @@ func (m *Member) CreateTenant(ctx context.Context, req *pb.CreateTenantRequest) 
 	if _, err := m.toLeader(ctx, opSetTenant, tenantRequest{Spec: spec, Create: true}); err != nil {
 		return nil, leaderError(err)
 	}
-	return &pb.CreateTenantResponse{}, nil
+	// Return once every shard's leader has made its copy, so writes
+	// straight after don't find the tenant missing.
+	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		_, err := m.Service.Count(wait, &pb.CountRequest{TenantId: id})
+		if err == nil {
+			return &pb.CreateTenantResponse{}, nil
+		}
+		select {
+		case <-wait.Done():
+			return nil, status.Errorf(codes.Unavailable, "tenant %s is created, but not every shard has it yet: %v", id, err)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // DeleteTenant removes a tenant from every shard.

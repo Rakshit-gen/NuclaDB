@@ -182,10 +182,10 @@ func TestClusterLifecycle(t *testing.T) {
 	for i := range 40 {
 		batch = append(batch, vec(i, ""), vec(i, "acme"))
 	}
-	eventually(t, "first batch", func() error {
-		_, err := api["n0"].BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: batch})
-		return err
-	})
+	// No retry: CreateTenant returns once every shard can take writes.
+	if _, err := api["n0"].BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: batch}); err != nil {
+		t.Fatal(err)
+	}
 	if err := countIs(ctx, api["n2"], "acme", 40); err != nil {
 		t.Fatal(err)
 	}
