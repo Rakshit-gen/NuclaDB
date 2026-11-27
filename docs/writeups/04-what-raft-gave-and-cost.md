@@ -1,8 +1,8 @@
 # What Raft gave the system and what it cost
 
 `internal/cluster/raft` runs hashicorp/raft over exactly one kind of
-data: cluster *metadata* — which nodes exist, which node currently leads
-each shard (`internal/cluster/raft/fsm.go`). It does not touch a single
+data: cluster *metadata*: which nodes exist, which node currently leads
+each shard, and the tenants and API keys (`internal/cluster/raft/fsm.go`). It does not touch a single
 vector write. Every insert, delete, and search stays on the fast path
 documented in `internal/engine` and streamed leader-to-replica by
 `internal/cluster/replication` — a plain TCP WAL tail, no consensus round
@@ -51,6 +51,17 @@ theoretical:
   async replication for the fast path: better write latency, at the
   price of a failover window where an acknowledged write can be lost.
 
+**Closing that window costs a round trip per write.** `nucladbd`'s
+cluster mode (`internal/cluster/member`) confirms a write only once a
+replica has it on disk (`-write-ack=replica`, the default), and failover
+promotes the replica that has applied the most WAL.
+`TestNoConfirmedWriteLostOnKill` kills the busiest node while eight
+writers stream inserts and checks every confirmed id afterwards: none
+lost, every run. With `-write-ack=leader`, which confirms as soon as the
+leader has the write, the same test lost writes in 2 of 4 runs. The
+Jepsen-style tests above still drive the replication packages directly,
+without replica acks, so they keep measuring the async mode.
+
 **Sharded routing has a real, measured throughput cost.**
 `bench/results-cluster.md` (4 shards vs. single-node, same SIFT-small
 dataset, same recall target) shows QPS dropping between **38% (ef=100)
@@ -68,10 +79,11 @@ hand-configured shard map.
 ## The honest takeaway
 
 Raft bought correctness for the one thing that's genuinely hard to get
-right without it — a cluster-wide, partition-tolerant, always-agreed-upon
-answer to "who owns this shard right now" — and nothing more. It doesn't
-make writes linearizable across a failover (that's a property of the
-replication mechanism, which is deliberately not Raft, for latency), and
+right without it: a cluster-wide, partition-tolerant, always-agreed-upon
+answer to "who owns this shard right now", and nothing more. It doesn't
+make writes survive a failover (that's a property of the replication
+mechanism, which is deliberately not Raft, and which now waits for one
+replica by default), and
 it doesn't make the query path faster (that's a property of sharding
 itself, not of how shard ownership is tracked). Reporting the async
 failover window as a real, sometimes-triggered outcome rather than a
