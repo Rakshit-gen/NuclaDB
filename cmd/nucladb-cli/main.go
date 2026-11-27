@@ -28,6 +28,9 @@ import (
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
 
+// version is set at release time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
 	if len(os.Args) < 2 {
 		printUsage()
@@ -78,6 +81,8 @@ func main() {
 		err = runPing(addr, args)
 	case "quickstart":
 		err = runQuickstart(args)
+	case "version":
+		fmt.Println("nucladb-cli", version)
 	case "completion":
 		err = runCompletion(args)
 	case "-h", "--help", "help":
@@ -125,6 +130,7 @@ Commands:
   search           Find the nearest neighbors of a query vector
   delete           Delete a vector by id
   ping           Check that the server is reachable
+  version        Print the version
   completion     Print a shell completion script (bash, zsh, or fish)
 
 All data commands accept -tenant to scope the operation to a tenant other

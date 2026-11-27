@@ -219,14 +219,13 @@
 
     <section id="install">
       <h2>Install</h2>
-      <p>Fastest path: pipes into <code>go install</code>, so it needs the Go toolchain but nothing else:</p>
+      <p>Fastest path: downloads both binaries from the latest release into <code>~/.local/bin</code>:</p>
       <pre><code>$ curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/main/install.sh | sh</code></pre>
       <p style="font-size:14px;color:var(--text-dim); max-width:720px">
-        No prebuilt-binary pipeline to maintain and no stale releases to go
-        stale: it resolves straight to the latest commit on <code>main</code>
-        the same way <code>go install pkg@latest</code> always does. Don't
-        have Go? The script says so and points at
-        <a href="https://go.dev/dl/">go.dev/dl</a> instead of failing silently.
+        It picks the build for your system (Linux or macOS, amd64 or arm64)
+        and checks its SHA256 before installing. If there's no release to
+        download yet, it builds from source with <code>go install</code>
+        instead, which needs Go.
       </p>
 
       <p>Or build from source, or reach for the Python client instead:</p>

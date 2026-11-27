@@ -73,7 +73,9 @@ curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/main/install.sh
 nucladb-cli quickstart
 ```
 
-That installs both binaries and runs a scripted insert/search demo against
+That installs `nucladbd` and `nucladb-cli` into `~/.local/bin` from the
+latest GitHub release (checksum verified; Linux and macOS, amd64 and
+arm64), falling back to `go install` if there's no release. Then it runs a scripted insert/search demo against
 a throwaway local server, which it then leaves running (until you hit
 Ctrl+C) so you can try more commands against it in another terminal, per
 the address it prints:
@@ -444,3 +446,7 @@ Not done: changing a cluster's shard count after it starts, and testing
 a cluster across real machines rather than processes on one. Backups
 are `GET /backup` (see [`docs/deploy.md`](docs/deploy.md#backups)).
 Test suite: `go test ./... -race`.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE).

@@ -1,0 +1,54 @@
+# Builds nucladbd and nucladb-cli for each release tag (v*).
+# Docs: https://goreleaser.com
+version: 2
+
+project_name: nucladb
+
+builds:
+  - id: nucladbd
+    main: ./cmd/nucladbd
+    binary: nucladbd
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+  - id: nucladb-cli
+    main: ./cmd/nucladb-cli
+    binary: nucladb-cli
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+      - docs/deploy.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  use: github
+
+release:
+  github:
+    owner: Rakshit-gen
+    name: nucladb
+  prerelease: auto
+  footer: |
+    Install:
+
+    ```
+    curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/main/install.sh | sh
+    ```
