@@ -1,28 +1,21 @@
-# NuclaDB single-node vs 4-shard cluster: SIFT-small benchmark
+# One nucladbd vs a 3-node cluster
 
-Real measurements from running a single nucladbd process against a real 4-shard cluster (independent nucladbd processes behind the real scatter-gather router in internal/cluster/router), same dataset, same recall@10 target — not estimates.
+10000 base vectors, 100 queries, dim=128. Single connection, sequential queries, all processes on one machine.
 
-10000 base vectors, 100 queries, dim=128.
-
-## Build
-
-| Topology | Build time | Total RSS after build |
+| Setup | Build time | RSS after build, all processes |
 |---|---|---|
-| NuclaDB | 2.897076375s | 45.1 MB |
-| NuclaDB-cluster(4 shards) | 814.45225ms | 124.7 MB |
+| NuclaDB | 415ms | 41.4 MB |
+| NuclaDB cluster (3 nodes, 4 shards, rf 2, ack replica) | 1.039s | 141.1 MB |
 
-## Recall / QPS / memory vs ef
-
-| ef | NuclaDB recall@10 | NuclaDB-cluster(4 shards) recall@10 | NuclaDB QPS | NuclaDB-cluster(4 shards) QPS | NuclaDB RSS | NuclaDB-cluster(4 shards) RSS |
+| ef | one node recall@10 | cluster recall@10 | one node QPS | cluster QPS | one node p50 / p95 | cluster p50 / p95 |
 |---|---|---|---|---|---|---|
-| 10 | 0.9100 | 0.9780 | 7740.8 | 4440.3 | 45.2 MB | 124.9 MB |
-| 20 | 0.9590 | 0.9890 | 6987.0 | 3897.3 | 45.2 MB | 125.0 MB |
-| 50 | 0.9960 | 0.9940 | 5648.2 | 3131.3 | 45.2 MB | 125.2 MB |
-| 100 | 0.9990 | 0.9950 | 4164.1 | 2562.9 | 45.2 MB | 125.2 MB |
-| 200 | 0.9990 | 0.9950 | 2744.3 | 1650.7 | 45.5 MB | 125.2 MB |
+| 10 | 0.927 | 0.973 | 9619 (7200-9783) | 2617 (2599-2699) | 0.11 / 0.16 ms | 0.36 / 0.55 ms |
+| 20 | 0.976 | 0.995 | 9768 (8851-9894) | 2490 (2447-2558) | 0.10 / 0.13 ms | 0.38 / 0.55 ms |
+| 50 | 0.996 | 1.000 | 7855 (7631-8200) | 2319 (2213-2371) | 0.12 / 0.15 ms | 0.42 / 0.61 ms |
+| 100 | 0.998 | 1.000 | 6054 (6026-6174) | 1997 (1817-2063) | 0.16 / 0.19 ms | 0.49 / 0.66 ms |
+| 200 | 1.000 | 1.000 | 4212 (3931-4303) | 1697 (1606-1759) | 0.24 / 0.28 ms | 0.57 / 0.77 ms |
 
-## Notes
-
-- **Build uses batches on both paths.** The single node gets `BatchUpsert` calls of 500 vectors; the cluster gets the same batches through `Router.InsertBatch`, which splits each one by shard and sends every shard its part as one `BatchUpsert`, all shards in parallel.
-- **Search fans out to every shard and merges.** `Router.Search` queries all 4 shards concurrently per request and merges each shard's own top-k into one globally-ranked top-k — recall should track the single-node numbers closely (sharding by id doesn't change which vectors exist, only where), while QPS reflects added network hops (client -> router -> N shards) and per-shard candidate lists shrinking as vectors spread across more processes.
-- **RSS is summed across all shard processes**, so it's the cluster's total memory footprint, not comparable 1:1 to a single process's number without accounting for 4 processes' worth of fixed overhead (goroutine stacks, gRPC server state, OS-level per-process baseline) on top of the actual vector data.
+- The cluster is 3 nucladbd processes in cluster mode, each tenant split into 4 shards with 2 copies of each. Writes go in as batches of 500 through one node, which sends each shard leader its part; with replica acks a batch returns once a replica has it on disk too.
+- Searches take turns across the nodes. Each search asks every shard's leader and merges their top 10.
+- RSS is summed over all processes. With 2 copies of every shard the cluster holds the data 2 times.
+- Everything ran on one machine, so the cluster's extra hops are loopback calls, and its nodes share the same cores.
