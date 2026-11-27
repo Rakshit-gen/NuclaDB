@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -38,6 +39,9 @@ import (
 	"github.com/Rakshit-gen/nucladb/internal/telemetry"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
+
+// version is set at release time with -ldflags "-X main.version=...".
+var version = "dev"
 
 func main() {
 	var (
@@ -70,6 +74,10 @@ func main() {
 		shards         = flag.Int("shards", 8, "cluster mode: number of shards each tenant is split into; fixed when the cluster starts")
 		replication    = flag.Int("replication-factor", 2, "cluster mode: copies of each shard (leader plus replicas)")
 	)
+	if len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "-version") {
+		fmt.Println("nucladbd", version)
+		return
+	}
 	if ok, err := clusterCommand(os.Args[1:]); ok {
 		if err != nil {
 			log.Fatalf("nucladbd: %v", err)
@@ -241,6 +249,7 @@ func main() {
 			log.Fatalf("nucladbd: starting cluster member: %v", err)
 		}
 		svc.ServeCluster(node)
+		registry.MustRegister(node.Collector())
 		log.Printf("nucladbd: cluster node %s, %d shards, replication factor %d, writes confirmed by the %s, tls %v", *clusterNode, *shards, *replication, *writeAck, cluster != nil)
 	}
 
