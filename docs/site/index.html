@@ -574,8 +574,9 @@ POST   /v1/search                (Search, filters in "where")</code></pre>
         <li>The PQ index (<code>-index pq</code>) saves the graph's memory but
           still keeps full vectors in memory, and searches 5 to 12 times
           slower than HNSW.</li>
-        <li>Cluster mode runs several <code>nucladbd</code> processes on one
-          host only: Raft and replication have no authentication yet.</li>
+        <li>Cluster mode is tested with real processes on one machine, not
+          yet across a real network, and its shard count is fixed when it
+          first starts.</li>
         <li>IVF codes encode the raw vector rather than its residual from the
           list centroid, which leaves some recall per byte on the table.</li>
       </ul>

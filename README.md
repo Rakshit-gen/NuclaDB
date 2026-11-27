@@ -12,9 +12,9 @@ Two newer parts come with limits worth knowing up front:
 - a PQ index (`-index pq`) that searches compressed codes instead of a
   graph: about half the memory at 1M vectors, but around 10 times slower
   searches, and full vectors still stay in memory
-- a cluster mode (`-cluster-peers`) that shards the default tenant over
-  several `nucladbd` processes with Raft and WAL replication, on one host
-  only until the Raft and replication transports get authentication
+- a cluster mode (`-cluster-peers`) that shards every tenant over
+  several servers with Raft and WAL replication over mutual TLS. It's
+  tested with real processes on one machine, not yet on a real network
 
 See [Status](#status).
 
@@ -385,6 +385,9 @@ stdout for local inspection.
 
 ## Deploying
 
+Running your own server or cluster, backups and limits:
+[`docs/deploy.md`](docs/deploy.md).
+
 **Live demo**: https://nucladb-demo.onrender.com/ (authenticated REST API;
 free tier, so the first request after idle may take ~30s to spin up).
 
@@ -426,16 +429,18 @@ Also run by the server, with limits:
   HNSW graph. On SIFT-1M it used 495 MB against HNSW's 1,030 MB and built
   in 1m23s against 2m11s, but searched 5 to 12 times slower. Full vectors
   stay in memory for the exact re-check.
-- cluster mode (`-cluster-node-id`, `-cluster-peers`): a static set of
-  nodes on one host. The Raft leader assigns shards, each node follows
-  the leaders of the shards it holds copies of, and when a node stops
-  answering its shards fail over to a replica. Membership is fixed at
-  start, so no data ever has to move between nodes. See
-  [`docs/features/cluster.md`](docs/features/cluster.md) for what it
-  doesn't do.
+- cluster mode (`-cluster-node-id`, `-cluster-peers`): every tenant is
+  split into shards, each with copies on more than one server, over
+  mutual TLS. Writes are confirmed once a second copy has them on disk,
+  a failed shard leader is replaced by its most caught-up copy, and
+  servers join (`-cluster-join`) and leave (`nucladbd cluster-leave`)
+  while running, with shard data copied before ownership moves. See
+  [`docs/features/cluster.md`](docs/features/cluster.md) for what's
+  tested and its limits, and [`docs/deploy.md`](docs/deploy.md) to run one.
 - Jepsen-style linearizability tests in `test/jepsen`, which run a real
   in-process 2-node cluster through `porcupine`.
 
-Not done: secured Raft and replication transports (so clusters across
-machines), adding or removing nodes while running, and moving shard data
-when ownership changes. Test suite: `go test ./... -race`.
+Not done: changing a cluster's shard count after it starts, and testing
+a cluster across real machines rather than processes on one. Backups
+are `GET /backup` (see [`docs/deploy.md`](docs/deploy.md#backups)).
+Test suite: `go test ./... -race`.

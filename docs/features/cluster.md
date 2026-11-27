@@ -3,23 +3,29 @@
 Source: [`internal/cluster`](../../internal/cluster),
 [`internal/cluster/member`](../../internal/cluster/member)
 
-`nucladbd` has a cluster mode, for now limited to several processes on
-one host: Raft and replication send everything unauthenticated and in the
-clear, so both refuse non-loopback addresses until they're secured.
+`nucladbd` has a cluster mode that spreads every tenant over several
+servers and keeps more than one copy of each part. Servers talk to each
+other over mutual TLS. To set one up, see [Running NuclaDB](../deploy.md).
 
 ## The idea
 
-One collection is split into shards, and each shard lives on a different
-server. Every vector belongs to exactly one shard, chosen from its id with
-consistent hashing, so adding a server only moves a small part of the data.
+Each tenant is split into shards, and each shard lives on more than one
+server. Every vector belongs to exactly one shard, chosen from its id.
 
-- **Writes** go to the server that owns the shard. It streams its log to a
-  replica server, which keeps a copy.
-- **Searches** go to every shard at once. Each returns its own top 10, and
-  a router merges them into one final top 10.
-- **Who owns which shard** is agreed with Raft, so two servers can never
-  disagree about it, even during a network split. If a shard's server stops
-  answering, its replica is promoted in its place.
+- **Writes** go to the server leading the shard. It streams its log to
+  the shard's other copies, and by default (`-write-ack=replica`) only
+  confirms the write once one of them has it on disk.
+- **Searches** go to every shard at once. Each returns its own top 10,
+  and the server that took the call merges them into one top 10.
+- **Who holds which shard** is agreed with Raft, along with the tenants
+  and issued API keys, so servers never disagree about it. A consistent
+  hash ring over the live servers picks each shard's copies.
+- **When a server stops answering**, the copy that has the most of its
+  log takes over each shard it led. If it stays down, its shards are
+  copied to other servers.
+- **Servers join and leave while running.** The Raft leader copies each
+  shard to its new server before handing over leadership or dropping an
+  old copy, and holds writes to a shard for the moment leadership moves.
 
 ## Measured
 
@@ -39,53 +45,36 @@ This comparison was run on an older build than the one in
 [Fast similarity search](search.md), so compare the two columns with each
 other, not with the numbers on that page.
 
-## The known gap
+## Tested
 
-Replication to the replica is asynchronous: the leader answers OK before
-the replica has the write. If the leader dies in that moment, the replica
-takes over without that write. The Jepsen-style test
-`TestFailoverLinearizability` checks for exactly this and reports whether
-it happened, because depending on timing, it can.
+`internal/cluster/member`'s tests run real nodes over mutual TLS in one
+process:
 
-## Running it
+- Tenants created on one node, written through a second and listed and
+  counted through a third; a key issued on one node accepted by another.
+- Killing the node that leads a shard: reads carry on, writes are
+  confirmed again once another copy leads.
+- Eight writers streaming inserts while the busiest node is killed:
+  every insert a client saw succeed was readable afterwards, in every
+  run. The same test with `-write-ack=leader` lost writes in 2 of 4 runs.
+- A node joining and taking over shards, a node leaving, and removing a
+  node that was already dead, with no vector lost.
 
-Start every node with the same peer list. Each entry is
-`id=raftAddr,grpcAddr,replicationAddr`:
+By hand with real `nucladbd` processes over TLS on one machine: 3 nodes,
+50 vectors in a new tenant, a node killed, a write confirmed on the
+first try after, a fourth node joined, one of the first three removed
+with `nucladbd cluster-leave`, and every vector still counted and
+searchable.
 
-```
-PEERS="a=127.0.0.1:7001,127.0.0.1:9091,127.0.0.1:7101;b=127.0.0.1:7002,127.0.0.1:9092,127.0.0.1:7102;c=127.0.0.1:7003,127.0.0.1:9093,127.0.0.1:7103"
-nucladbd -data-dir a -http-addr 127.0.0.1:8081 -cluster-node-id a -cluster-peers "$PEERS"
-nucladbd -data-dir b -http-addr 127.0.0.1:8082 -cluster-node-id b -cluster-peers "$PEERS"
-nucladbd -data-dir c -http-addr 127.0.0.1:8083 -cluster-node-id c -cluster-peers "$PEERS"
-```
+## Limits
 
-`-shards` (default 8) and `-replication-factor` (default 2) set how the
-default tenant is split. Any node takes any default-tenant call and sends
-it to the shard leaders; shard `N` is kept in a local tenant `shard-N`.
-Use at least 3 nodes: Raft needs a majority to fail a shard over.
-
-Checked by `internal/cluster/member`'s test and by hand with three real
-processes: 30 vectors written to one node stayed countable and searchable
-from the others after killing one of them, a write landed while it
-was down, and the restarted node and a full restart of all three kept
-every vector.
-
-## What it doesn't do yet
-
-- **One host only**, as above.
-- **Membership is fixed.** The peer list is read at start; there's no
-  join or leave while running. Shards are assigned once, so no data ever
-  has to move, and a rebalance that moved data isn't built.
-- **Failover picks the first replica**, not the most caught-up one, since
-  the server doesn't report replica progress yet. With the default
-  replication factor of 2 there's only one replica to pick.
-- **Only the default tenant** is sharded. Creating, deleting or changing
-  tenants is refused, and listing vectors isn't available (count, get
-  and search are).
-- **API keys** must come from `-api-keys` or `NUCLADB_API_KEY`, the same
-  on every node. Keys issued through the API live on the node that
-  issued them.
-- **A search fails if any shard can't answer**, rather than returning
+- **The shard count is fixed** when the cluster first starts.
+- **A search fails if a shard can't answer**, rather than returning
   results missing that shard.
+- **A dead node keeps its Raft vote** until it's removed with
+  `cluster-leave`, so with 3 nodes, a second failure before then stops
+  changes to the cluster.
+- **Keys issued at the same moment** on two nodes: the later one wins.
+- **No online backup.** See [Running NuclaDB](../deploy.md#backups).
 
 More detail: [What Raft gave the system, and what it cost](../writeups/04-what-raft-gave-and-cost.md).
