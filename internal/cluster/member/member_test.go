@@ -266,6 +266,19 @@ func TestClusterLifecycle(t *testing.T) {
 	if err != nil || len(res.GetMatches()) != 1 || res.GetMatches()[0].GetId() != "100" {
 		t.Fatalf("search after the leave: %v, %v", res, err)
 	}
+
+	// The killed node is still a Raft voter; removing it works without it.
+	if err := nodes["n3"].m.Leave(ctx, victim); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "dead node removed", func() error {
+		st := nodes["n3"].m.State()
+		if st.Nodes[victim] != "" || st.Draining[victim] {
+			return fmt.Errorf("%s still listed: nodes %v draining %v", victim, st.Nodes, st.Draining)
+		}
+		return nil
+	})
+	eventually(t, "count after removing the dead node", func() error { return countIs(ctx, api["n3"], "acme", 41) })
 }
 
 func TestParsePeers(t *testing.T) {
