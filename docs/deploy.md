@@ -1,0 +1,160 @@
+# Running NuclaDB
+
+How to run `nucladbd` on one machine or as a cluster, and how to look
+after it. Every flag is listed by `nucladbd -h`.
+
+## One server
+
+```
+NUCLADB_API_KEY=$(openssl rand -hex 32) \
+nucladbd -data-dir /var/lib/nucladb \
+  -grpc-addr 0.0.0.0:9090 -http-addr 0.0.0.0:8080 \
+  -tls-cert server.pem -tls-key server-key.pem \
+  -dim 768 -metric cosine
+```
+
+- **Data.** Everything lives in `-data-dir`: one directory per tenant
+  with its write-ahead log and snapshot. Put it on a disk that outlives
+  the machine or container. Every write is on disk (fsync) before the
+  server answers it.
+- **Keys.** `NUCLADB_API_KEY` is an admin key. For more than one key,
+  write them to a file and pass `-api-keys` (see
+  [API keys](features/api.md)). Without any key the server only listens
+  on loopback, unless you pass `-allow-unauthenticated`.
+- **TLS.** `-tls-cert` and `-tls-key` serve gRPC and REST over TLS.
+  Without them, keys travel in the clear, so put the server behind
+  something that terminates TLS.
+- **Health.** `GET /healthz` on the REST port answers 204, and the gRPC
+  port serves the standard health service.
+- **Metrics.** `GET /metrics` on the REST port, in Prometheus format,
+  admin key required when keys are on.
+- **Stopping.** SIGTERM or SIGINT finishes in-flight calls and writes a
+  final snapshot, so the next start doesn't replay the log.
+
+Docker: `docker compose up` runs the same thing from the repo's
+`Dockerfile`, with data in a volume.
+
+## A cluster
+
+A cluster spreads every tenant over several servers and keeps a second
+copy of each part, so it survives losing a server. Use at least 3
+servers: changes to the cluster need a majority of them.
+
+### 1. Certificates
+
+The servers talk to each other over mutual TLS, so each needs a
+certificate from a cluster CA:
+
+```
+nucladbd cluster-certs -dir certs -name n0 -hosts 10.0.0.10,n0.internal
+nucladbd cluster-certs -dir certs -name n1 -hosts 10.0.0.11,n1.internal
+nucladbd cluster-certs -dir certs -name n2 -hosts 10.0.0.12,n2.internal
+```
+
+The first run creates `certs/ca.pem` and `certs/ca-key.pem`. Give each
+server `ca.pem` and its own pair, and keep `ca-key.pem` somewhere safe and
+off the servers: whoever has it can join the cluster. List every address
+other servers and clients use to reach that server in `-hosts`.
+
+Without certificates, cluster mode refuses any address that isn't
+loopback, which is only useful for trying it out on one machine.
+
+### 2. Start
+
+Each server gets the same peer list, `id=raft,grpc,replication` per
+server:
+
+```
+PEERS="n0=10.0.0.10:7000,10.0.0.10:9090,10.0.0.10:7100;n1=10.0.0.11:7000,10.0.0.11:9090,10.0.0.11:7100;n2=10.0.0.12:7000,10.0.0.12:9090,10.0.0.12:7100"
+
+nucladbd -data-dir /var/lib/nucladb -http-addr 0.0.0.0:8080 \
+  -cluster-node-id n0 -cluster-peers "$PEERS" \
+  -cluster-cert certs/n0.pem -cluster-key certs/n0-key.pem -cluster-ca certs/ca.pem \
+  -dim 768 -metric cosine
+```
+
+Start the other two the same way, with their own id and certificate.
+Every server needs the same API keys (`-api-keys` or
+`NUCLADB_API_KEY`); keys issued through the API afterwards reach every
+server by themselves.
+
+Settings fixed when the cluster first starts:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-shards` | 8 | parts each tenant is split into; more shards spread load over more servers later |
+| `-replication-factor` | 2 | copies of each shard |
+
+`-write-ack` (default `replica`) can differ per start. With `replica` a
+write is confirmed once a second server has it on disk, so losing one
+server loses nothing that was confirmed. With `leader` writes are
+faster but a server that dies can take its last writes with it.
+
+### 3. Clients
+
+Clients talk to any server, over TLS with the node's certificate; trust
+`ca.pem`, or put a load balancer in front. They need an API key, not a
+certificate. Every server answers every call by passing it to the
+servers that hold the data.
+
+### Adding a server
+
+Give it a certificate, then start it with `-cluster-join` instead of a
+peer list, pointing at the replication address of any running server:
+
+```
+nucladbd -data-dir /var/lib/nucladb -http-addr 0.0.0.0:8080 \
+  -grpc-addr 10.0.0.13:9090 -cluster-raft-addr 10.0.0.13:7000 -cluster-repl-addr 10.0.0.13:7100 \
+  -cluster-node-id n3 -cluster-join 10.0.0.10:7100,10.0.0.11:7100 \
+  -cluster-cert certs/n3.pem -cluster-key certs/n3-key.pem -cluster-ca certs/ca.pem \
+  -dim 768 -metric cosine
+```
+
+The cluster copies some shards to it, then moves their leadership over.
+Writes to a shard pause for a moment while it changes hands.
+
+### Removing a server
+
+```
+nucladbd cluster-leave -node n1 -addr 10.0.0.10:7100 \
+  -cluster-cert certs/n0.pem -cluster-key certs/n0-key.pem -cluster-ca certs/ca.pem
+```
+
+Its shards are copied to the other servers first. Stop it once it logs
+`has left the cluster and can be stopped`.
+
+### When a server dies
+
+Reads and writes carry on. After 3 missed health checks (about 3
+seconds) another copy takes over the shards it led; after 30 seconds
+down its shards are copied to the remaining servers so
+there are two copies again. If it comes back, it catches up and takes
+its share back.
+
+If it isn't coming back, remove it with `cluster-leave` as above. Until
+then it still counts toward the majority the cluster needs, so with 3
+servers a second failure would stop changes to the cluster.
+
+### Restarting and upgrading
+
+Restart one server at a time and wait for it to catch up (its `/healthz`
+answers and the cluster's counts match) before the next. A restarted
+server keeps its data and its place.
+
+## Backups
+
+There's no online backup command yet. For one server, stop it, copy its
+`-data-dir`, and start it again; starting a server on the copy restores
+it. In a cluster with 2 copies of every shard you can stop one server at
+a time for its copy without stopping service, but restoring a whole
+cluster from those copies isn't something NuclaDB does for you yet.
+
+## Limits
+
+- The shard count can't change after the cluster starts.
+- A search needs every shard to answer; if a shard has no reachable copy
+  the search fails rather than returning partial results.
+- Keys issued at the same moment on two servers: the later one wins and
+  the other is lost. Issue keys from one place.
+- Each server's API is served with its cluster certificate; there's no
+  separate public certificate in cluster mode.

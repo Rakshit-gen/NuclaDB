@@ -21,6 +21,14 @@ export NUCLADB_API_KEY=your-key
 export NUCLADB_TLS=1
 ```
 
+For a server whose certificate comes from your own CA, such as a
+cluster's (see [Running NuclaDB](deploy.md)), point `NUCLADB_CA` at the
+CA file instead; it turns TLS on:
+
+```
+export NUCLADB_CA=certs/ca.pem
+```
+
 Without a key, such a server answers `Unauthenticated`; with a key that
 doesn't cover the tenant, `PermissionDenied`. Creating, listing,
 deleting and re-quota'ing tenants needs an admin key.

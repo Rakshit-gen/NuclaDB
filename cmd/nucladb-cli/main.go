@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -134,6 +135,7 @@ Environment:
   NUCLADB_ADDR     Server address (default localhost:9090)
   NUCLADB_API_KEY  API key sent with every call, for a server run with -api-keys
   NUCLADB_TLS      Set to 1 to connect over TLS
+  NUCLADB_CA       CA certificate file to trust (implies TLS), such as a cluster's ca.pem
 
 New here? Run "nucladb-cli quickstart", no server or flags needed.
 Run "nucladb-cli <command> -h" for command-specific flags.
@@ -142,10 +144,21 @@ Full reference: docs/cli.md
 }
 
 // dial connects to addr. NUCLADB_API_KEY, if set, is sent with every call;
-// NUCLADB_TLS=1 connects over TLS using the system's root certificates.
+// NUCLADB_TLS=1 connects over TLS using the system's root certificates,
+// and NUCLADB_CA over TLS trusting that CA file instead.
 func dial(addr string) (*grpc.ClientConn, error) {
 	creds := insecure.NewCredentials()
-	if os.Getenv("NUCLADB_TLS") == "1" {
+	if ca := os.Getenv("NUCLADB_CA"); ca != "" {
+		pem, err := os.ReadFile(ca)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("NUCLADB_CA: no certificate in %s", ca)
+		}
+		creds = credentials.NewTLS(&tls.Config{RootCAs: pool})
+	} else if os.Getenv("NUCLADB_TLS") == "1" {
 		creds = credentials.NewTLS(&tls.Config{})
 	}
 	opts := []grpc.DialOption{grpc.WithTransportCredentials(creds)}
