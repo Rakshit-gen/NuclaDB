@@ -140,7 +140,7 @@ type Graph struct {
 	// idleRelease drops file-backed vectors from memory once writes stop
 	// for a moment; see appendVec.
 	idleRelease *time.Timer
-	dead       []bool
+	dead        []bool
 	// links0 holds every slot's layer-0 links in blocks of the same slot
 	// count as data: per slot, a count and then 2M slots. Layer 0 is where
 	// a search spends nearly all its time, and reading a neighbor list
