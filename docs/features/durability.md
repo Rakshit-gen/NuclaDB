@@ -24,10 +24,30 @@ leaves either a complete record (which is replayed on restart) or a
 half-written one at the very end, which was never acknowledged and is
 safely dropped.
 
-Each record carries a CRC32 checksum, so a torn or damaged record is
-always caught. If damage shows up in the middle of the log rather than at
-the end, NuclaDB refuses to start instead of quietly throwing away the
-writes after it, and leaves the file untouched for you to inspect.
+Each record carries a CRC32 checksum, and so does the snapshot, so a
+torn or damaged record is always caught. If damage shows up in the middle
+of the log rather than at the end, or the snapshot or `metadata.json`
+doesn't check out, NuclaDB won't open that tenant instead of quietly
+throwing away the writes after the damage. It leaves the files untouched
+for you to inspect.
+
+### When a tenant is damaged
+
+The server keeps serving every other tenant. Tenants open on first use,
+so the damage shows up the first time the tenant is used after a start:
+
+- every call to it fails with `FailedPrecondition` (HTTP 400) and a
+  message naming the file and the byte where the damage starts;
+- the server log has a line starting `nucladbd: can't open tenant`;
+- `GET /v1/tenants` lists the tenant with an `open_error`;
+- `GET /healthz` answers 200, instead of the usual 204, with a JSON body
+  naming the damaged tenants.
+
+To recover, stop the server and either restore the tenant's directory
+from a [backup](../deploy.md#backups), or, to keep everything before the
+damage, cut `wal.log` at the byte the message names
+(`truncate -s 675 data/p/wal.log`) and start again. The writes after that
+byte are lost.
 
 ## What it costs, and how that cost was cut
 

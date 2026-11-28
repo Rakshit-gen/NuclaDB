@@ -502,6 +502,7 @@ func (s *Server) ListTenants(ctx context.Context, req *pb.ListTenantsRequest) (*
 			Dim:         int32(st.Index.Dim),
 			Metric:      metricEnum(st.Index.Metric),
 			Index:       st.Index.Index,
+			OpenError:   st.OpenError,
 		})
 	}
 	return resp, nil
@@ -616,6 +617,10 @@ func toStatus(err error) error {
 		return status.Error(codes.ResourceExhausted, err.Error())
 	case errors.Is(err, engine.ErrNotFound), errors.Is(err, hnsw.ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, engine.ErrCorrupt):
+		// Already logged by the store when the open failed.
+		return status.Error(codes.FailedPrecondition, err.Error()+"; see the durability docs for recovery")
 	}
-	return status.Error(codes.Internal, "internal server error")
+	log.Printf("nucladbd: internal error: %v", err)
+	return status.Error(codes.Internal, "internal server error; the server log has the cause")
 }

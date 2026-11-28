@@ -780,3 +780,42 @@ func TestOpenStoreLocksDataDir(t *testing.T) {
 	}
 	_ = s2.Close()
 }
+
+func TestDamagedTenantIsReported(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir, testStoreConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := uint64(1); i <= 20; i++ {
+		if err := s.Insert("", i, []float32{float32(i), 1, 2, 3}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Close writes a final snapshot, so the snapshot holds every vector.
+	snapPath := filepath.Join(dir, DefaultTenant, snapshotFile)
+	b, err := os.ReadFile(snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[len(b)/2] ^= 0xff
+	if err := os.WriteFile(snapPath, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = OpenStore(dir, testStoreConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, err = s.Stats("")
+	if !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Stats on damaged tenant: got %v, want ErrCorrupt", err)
+	}
+	if got := s.AllStats()[DefaultTenant].OpenError; got == "" {
+		t.Fatal("AllStats doesn't report the damaged tenant")
+	}
+}

@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -320,7 +321,7 @@ func main() {
 		backupHandler = requireAdminKey(configuredKeys, backupHandler)
 	}
 	httpMux.Handle("GET /backup", backupHandler)
-	httpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	httpMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { healthz(w, store) })
 	httpServer := &http.Server{
 		Addr: *httpAddr, Handler: httpMux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -481,4 +482,23 @@ func returnIdleMemory() {
 			debug.FreeOSMemory()
 		}
 	}
+}
+
+// healthz answers 204 when every tenant opens. When some can't, it still
+// answers 2xx, since the server keeps serving every other tenant, but
+// with a 200 and a JSON body naming the damaged ones, so a monitor can
+// tell. Tenants open on first use, so damage shows up once one is used.
+func healthz(w http.ResponseWriter, store *engine.Store) {
+	broken := map[string]string{}
+	for id, st := range store.AllStats() {
+		if st.OpenError != "" {
+			broken[id] = st.OpenError
+		}
+	}
+	if len(broken) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "degraded", "damaged_tenants": broken})
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -59,6 +60,7 @@ type tenant struct {
 	lastUsed atomic.Int64 // unix nanos
 	pinned   atomic.Bool  // handed out by Store.Engine, never closed while idle
 	idleLen  int          // Len when CloseIdle closed it, for AllStats
+	openErr  string       // why the last open failed, "" if it didn't; guarded by Store.mu
 }
 
 // Store manages multiple tenant-isolated Engines under one root directory:
@@ -551,8 +553,14 @@ func (s *Store) acquire(tenantID string) (*tenant, error) {
 	if t.engine == nil {
 		eng, err := Open(filepath.Join(s.rootDir, tenantID), t.cfg)
 		if err != nil {
+			err = fmt.Errorf("tenant %s: %w", tenantID, err)
+			if t.openErr != err.Error() {
+				log.Printf("nucladbd: can't open %v", err)
+				t.openErr = err.Error()
+			}
 			return nil, err
 		}
+		t.openErr = ""
 		if s.exactFilterLimit > 0 {
 			eng.SetExactFilterLimit(s.exactFilterLimit)
 		}
@@ -850,6 +858,9 @@ type TenantStats struct {
 	VectorCount int
 	Quota       Quota
 	Index       IndexSpec
+	// OpenError is why the tenant's files couldn't be opened the last
+	// time it was used, or "" if they could (or it hasn't been used yet).
+	OpenError string
 }
 
 // Stats returns tenantID's current usage.
@@ -879,7 +890,7 @@ func (s *Store) AllStats() map[string]TenantStats {
 		if t.engine != nil {
 			count = t.engine.Len()
 		}
-		out[id] = TenantStats{VectorCount: count, Quota: t.quota(), Index: t.spec()}
+		out[id] = TenantStats{VectorCount: count, Quota: t.quota(), Index: t.spec(), OpenError: t.openErr}
 		t.use.RUnlock()
 	}
 	return out

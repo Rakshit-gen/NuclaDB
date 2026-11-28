@@ -205,6 +205,10 @@ message TenantInfo {
   int32 dim = 4;
   DistanceMetric metric = 5;
   string index = 6;
+  // Set when the tenant's files on disk couldn't be opened the last time
+  // it was used: what's wrong, naming the file. Calls to it fail until the
+  // damage is repaired.
+  string open_error = 7;
 }
 
 message ListTenantsResponse {

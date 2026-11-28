@@ -265,20 +265,22 @@ class ListTenantsRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class TenantInfo(_message.Message):
-    __slots__ = ("tenant_id", "vector_count", "quota", "dim", "metric", "index")
+    __slots__ = ("tenant_id", "vector_count", "quota", "dim", "metric", "index", "open_error")
     TENANT_ID_FIELD_NUMBER: _ClassVar[int]
     VECTOR_COUNT_FIELD_NUMBER: _ClassVar[int]
     QUOTA_FIELD_NUMBER: _ClassVar[int]
     DIM_FIELD_NUMBER: _ClassVar[int]
     METRIC_FIELD_NUMBER: _ClassVar[int]
     INDEX_FIELD_NUMBER: _ClassVar[int]
+    OPEN_ERROR_FIELD_NUMBER: _ClassVar[int]
     tenant_id: str
     vector_count: int
     quota: TenantQuota
     dim: int
     metric: DistanceMetric
     index: str
-    def __init__(self, tenant_id: _Optional[str] = ..., vector_count: _Optional[int] = ..., quota: _Optional[_Union[TenantQuota, _Mapping]] = ..., dim: _Optional[int] = ..., metric: _Optional[_Union[DistanceMetric, str]] = ..., index: _Optional[str] = ...) -> None: ...
+    open_error: str
+    def __init__(self, tenant_id: _Optional[str] = ..., vector_count: _Optional[int] = ..., quota: _Optional[_Union[TenantQuota, _Mapping]] = ..., dim: _Optional[int] = ..., metric: _Optional[_Union[DistanceMetric, str]] = ..., index: _Optional[str] = ..., open_error: _Optional[str] = ...) -> None: ...
 
 class ListTenantsResponse(_message.Message):
     __slots__ = ("tenants",)

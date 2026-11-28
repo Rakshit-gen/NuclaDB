@@ -108,11 +108,16 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 
 	g, snapshotSeq, err := segment.Load(snapshotPath, cfg)
 	if err != nil {
-		return nil, err
+		return nil, corrupt(snapshotFile, err)
 	}
 	metadata, err := loadMetadata(filepath.Join(dir, metadataFile))
+	if err == nil && snapshotSeq > 0 && !fileExists(filepath.Join(dir, metadataFile)) {
+		// Snapshot always writes metadata.json first, so a snapshot
+		// without one has lost every vector's metadata.
+		err = errors.New("missing, but the snapshot needs it")
+	}
 	if err != nil {
-		return nil, err
+		return nil, corrupt(metadataFile, err)
 	}
 
 	// Replayed inserts are queued and applied with InsertBatch, so a long
@@ -164,7 +169,7 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 		err = flush()
 	}
 	if err != nil {
-		return nil, err
+		return nil, corrupt(walFile, err)
 	}
 	// A metadata update logged just before a concurrent delete of the same
 	// id can leave metadata for an id the graph no longer has.
@@ -1300,6 +1305,25 @@ func (e *Engine) CountNew(ids []uint64) int {
 // Len returns the number of live (non-deleted) vectors.
 func (e *Engine) Len() int {
 	return e.graph.Load().Len()
+}
+
+// ErrCorrupt means a tenant's files on disk are damaged, so it can't be
+// opened. The error names the file and what's wrong with it.
+var ErrCorrupt = errors.New("engine: tenant data is damaged")
+
+// corrupt wraps a load error from one of a tenant's files as ErrCorrupt.
+// I/O errors such as permission problems are passed through unchanged.
+func corrupt(file string, err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return err
+	}
+	return fmt.Errorf("%w: %s: %w", ErrCorrupt, file, err)
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func loadMetadata(path string) (map[uint64]map[string]string, error) {

@@ -150,6 +150,12 @@ func (m *Member) ListTenants(ctx context.Context, _ *pb.ListTenantsRequest) (*pb
 	for _, id := range ids {
 		t := tenants[id]
 		count, err := m.Service.Count(ctx, &pb.CountRequest{TenantId: id})
+		openErr := ""
+		if status.Code(err) == codes.FailedPrecondition {
+			// A damaged shard copy: list the tenant with why, rather than
+			// failing the whole listing over one tenant.
+			openErr, err = status.Convert(err).Message(), nil
+		}
 		errs = append(errs, err)
 		metric := pb.DistanceMetric_DISTANCE_METRIC_UNSPECIFIED
 		for e, n := range metricNames {
@@ -164,6 +170,7 @@ func (m *Member) ListTenants(ctx context.Context, _ *pb.ListTenantsRequest) (*pb
 			Dim:         int32(t.Dim),
 			Metric:      metric,
 			Index:       t.Index,
+			OpenError:   openErr,
 		})
 	}
 	if err := errors.Join(errs...); err != nil {
