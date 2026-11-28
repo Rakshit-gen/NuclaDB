@@ -26,6 +26,8 @@ import (
 var (
 	ErrNoKey     = errors.New("auth: missing or unknown API key")
 	ErrForbidden = errors.New("auth: API key not allowed here")
+	// ErrKeyExpired wraps ErrNoKey, so it is still Unauthenticated.
+	ErrKeyExpired = fmt.Errorf("%w: this one expired", ErrNoKey)
 )
 
 // Key is one entry in the keys file.
@@ -70,10 +72,10 @@ func New(keys []Key) (*Keys, error) {
 	cloned := make([]Key, len(keys))
 	for i, k := range keys {
 		if len(k.Key) < 16 {
-			return nil, fmt.Errorf("key %d is shorter than 16 characters", i)
+			return nil, fmt.Errorf("key number %d (counting from 1) is shorter than 16 characters", i+1)
 		}
 		if _, duplicate := seen[k.Key]; duplicate {
-			return nil, fmt.Errorf("duplicate key at entry %d", i)
+			return nil, fmt.Errorf("key number %d (counting from 1) repeats an earlier key", i+1)
 		}
 		seen[k.Key] = struct{}{}
 		cloned[i] = k
@@ -85,18 +87,18 @@ func New(keys []Key) (*Keys, error) {
 // Allow reports whether the key in ctx may use tenant, and admin calls if
 // admin is set. An empty tenant is the default tenant.
 func (k *Keys) Allow(ctx context.Context, tenant string, admin bool) error {
-	found := k.lookup(ctx)
-	if found == nil {
-		return ErrNoKey
+	found, err := k.lookup(ctx)
+	if err != nil {
+		return err
 	}
 	if admin && !found.Admin {
-		return ErrForbidden
+		return fmt.Errorf("%w: this call needs an admin key", ErrForbidden)
 	}
 	if tenant == "" {
 		tenant = "default"
 	}
 	if !admin && !slices.Contains(found.Tenants, "*") && !slices.Contains(found.Tenants, tenant) {
-		return ErrForbidden
+		return fmt.Errorf("%w: it covers tenants %s, not %q", ErrForbidden, strings.Join(found.Tenants, ", "), tenant)
 	}
 	return nil
 }
@@ -105,16 +107,16 @@ func (k *Keys) Allow(ctx context.Context, tenant string, admin bool) error {
 // before reading a request body, so a caller without a key can't make the
 // server buffer or decode anything.
 func (k *Keys) Known(ctx context.Context) error {
-	if k.lookup(ctx) == nil {
-		return ErrNoKey
-	}
-	return nil
+	_, err := k.lookup(ctx)
+	return err
 }
 
-func (k *Keys) lookup(ctx context.Context) *Key {
+// lookup returns ctx's key, ErrKeyExpired for an issued key past its
+// expiry, or ErrNoKey.
+func (k *Keys) lookup(ctx context.Context) (*Key, error) {
 	given, _ := ctx.Value(ctxKey{}).(string)
 	if given == "" {
-		return nil
+		return nil, ErrNoKey
 	}
 	var found *Key
 	for i := range k.keys {
@@ -130,11 +132,17 @@ func (k *Keys) lookup(ctx context.Context) *Key {
 		k.mu.RLock()
 		is, ok := k.issued[hashKey(given)]
 		k.mu.RUnlock()
-		if ok && !is.expired(time.Now()) {
+		if ok && is.expired(time.Now()) {
+			return nil, ErrKeyExpired
+		}
+		if ok {
 			found = &Key{Tenants: is.Tenants, Admin: is.Admin}
 		}
 	}
-	return found
+	if found == nil {
+		return nil, ErrNoKey
+	}
+	return found, nil
 }
 
 type ctxKey struct{}
@@ -187,8 +195,8 @@ func TapHandle(keys *Keys) tap.ServerInHandle {
 			}
 			return ""
 		}
-		if keys.Known(WithKey(ctx, FromHeader(first("authorization"), first("x-api-key")))) != nil {
-			return nil, status.Error(codes.Unauthenticated, ErrNoKey.Error())
+		if err := keys.Known(WithKey(ctx, FromHeader(first("authorization"), first("x-api-key")))); err != nil {
+			return nil, status.Error(codes.Unauthenticated, strings.TrimPrefix(err.Error(), "auth: "))
 		}
 		return ctx, nil
 	}

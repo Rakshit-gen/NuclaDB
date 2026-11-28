@@ -58,6 +58,9 @@ func runKeys(addr string, args []string) error {
 			expires := "never"
 			if k.GetExpiresUnix() != 0 {
 				expires = time.Unix(k.GetExpiresUnix(), 0).UTC().Format(time.RFC3339)
+				if k.GetExpiresUnix() <= time.Now().Unix() {
+					expires += " (EXPIRED; revoke it to remove it)"
+				}
 			}
 			fmt.Printf("%s\tname=%q\ttenants=%s\tadmin=%v\tcreated=%s\texpires=%s\n",
 				k.GetId(), k.GetName(), strings.Join(k.GetTenants(), ","), k.GetAdmin(),

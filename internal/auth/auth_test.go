@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,7 +38,7 @@ func TestAllow(t *testing.T) {
 		{"admin-key-0123456789", "", true, nil},
 	}
 	for _, c := range cases {
-		if got := k.Allow(ctx(c.key), c.tenant, c.admin); got != c.want {
+		if got := k.Allow(ctx(c.key), c.tenant, c.admin); !errors.Is(got, c.want) || (got == nil) != (c.want == nil) {
 			t.Errorf("key %q tenant %q admin %v: got %v, want %v", c.key, c.tenant, c.admin, got, c.want)
 		}
 	}
@@ -74,7 +75,7 @@ func TestIssuedKeys(t *testing.T) {
 	ctx := func(key string) context.Context { return WithKey(context.Background(), key) }
 	allow := func(k *Keys, key, tenant string, admin bool, want error) {
 		t.Helper()
-		if got := k.Allow(ctx(key), tenant, admin); got != want {
+		if got := k.Allow(ctx(key), tenant, admin); !errors.Is(got, want) || (got == nil) != (want == nil) {
 			t.Errorf("key %q tenant %q admin %v: got %v, want %v", key, tenant, admin, got, want)
 		}
 	}
@@ -128,11 +129,28 @@ func TestIssuedKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	allow(k3, short, "globex", false, ErrNoKey)
+	allow(k3, short, "globex", false, ErrKeyExpired) // still ErrNoKey too, so Unauthenticated
 	if _, _, err := k3.Issue("", []string{"globex"}, false, -time.Second); err == nil {
 		t.Fatal("negative ttl accepted")
 	}
 	if _, _, err := k3.Issue(strings.Repeat("n", MaxKeyNameLen+1), []string{"globex"}, false, 0); err == nil {
 		t.Fatal("over-long name accepted")
+	}
+}
+
+func TestRefusalsSayWhy(t *testing.T) {
+	k, err := New([]Key{{Key: "acme-key-0123456789", Tenants: []string{"acme"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithKey(context.Background(), "acme-key-0123456789")
+	if err := k.Allow(ctx, "globex", false); err == nil || !strings.Contains(err.Error(), `covers tenants acme, not "globex"`) {
+		t.Fatalf("tenant refusal: %v", err)
+	}
+	if err := k.Allow(ctx, "", true); err == nil || !strings.Contains(err.Error(), "needs an admin key") {
+		t.Fatalf("admin refusal: %v", err)
+	}
+	if _, err := New([]Key{{Key: "ok-key-0123456789"}, {Key: "short"}}); err == nil || !strings.Contains(err.Error(), "key number 2") {
+		t.Fatalf("short key: %v", err)
 	}
 }

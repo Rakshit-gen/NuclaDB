@@ -102,9 +102,9 @@ func (s *Server) allow(ctx context.Context, tenantID string, admin bool) error {
 	}
 	switch err := s.keys.Allow(ctx, tenantID, admin); {
 	case errors.Is(err, auth.ErrNoKey):
-		return status.Error(codes.Unauthenticated, err.Error())
+		return status.Error(codes.Unauthenticated, strings.TrimPrefix(err.Error(), "auth: "))
 	case err != nil:
-		return status.Error(codes.PermissionDenied, err.Error())
+		return status.Error(codes.PermissionDenied, strings.TrimPrefix(err.Error(), "auth: "))
 	}
 	return nil
 }
@@ -116,7 +116,7 @@ func (s *Server) KnownKey(ctx context.Context) error {
 		return nil
 	}
 	if err := s.keys.Known(ctx); err != nil {
-		return status.Error(codes.Unauthenticated, err.Error())
+		return status.Error(codes.Unauthenticated, strings.TrimPrefix(err.Error(), "auth: "))
 	}
 	return nil
 }
