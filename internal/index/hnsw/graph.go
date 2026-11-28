@@ -7,6 +7,7 @@ package hnsw
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/bits"
 	"math/rand"
@@ -79,7 +80,7 @@ func (c Config) withDefaults() Config {
 
 func validateVector(v []float32, dim int) error {
 	if len(v) != dim {
-		return ErrDimensionMismatch
+		return fmt.Errorf("%w: want %d numbers, got %d", ErrDimensionMismatch, dim, len(v))
 	}
 	for _, x := range v {
 		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {

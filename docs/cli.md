@@ -33,15 +33,42 @@ Without a key, such a server answers `Unauthenticated`; with a key that
 doesn't cover the tenant, `PermissionDenied`. Creating, listing,
 deleting and re-quota'ing tenants needs an admin key.
 
-## Multi-tenancy
+## In five commands
 
-Every data command (`insert`, `batch-upsert`, `search`, `delete`) accepts
-`-tenant`, scoping the call to a tenant-isolated index: its own graph, WAL,
-and snapshot files on disk, invisible to every other tenant. Omitting
-`-tenant` uses the reserved `default` tenant, which has no quota, so
-single-tenant usage needs no flags at all.
+```
+$ nucladbd &                      # data goes to ./data, no flags needed
+$ nucladb-cli insert 1 0.1,0.2,0.3 title=hello -tenant docs
+created tenant "docs" for 3-number vectors (server's default metric and index)
+inserted id=1
+$ nucladb-cli insert 2 "[0.9, -0.1, 0.3]" title=world year=2025 -tenant docs
+inserted id=2
+$ nucladb-cli import more.jsonl -tenant docs
+upserted 2 vectors
+$ nucladb-cli search 0.1,0.2,0.3 -tenant docs -k 3
+#  ID  SCORE     METADATA
+1  1   0.000000  title=hello
+2  3   0.074180
+3  4   0.379909  title=four
+```
 
-A tenant other than `default` must be created first via `create-tenant`.
+Ids, vectors, names and metadata can go as plain arguments, and flags can
+come anywhere on the line. The flag forms (`-id`, `-vector`, `-meta`,
+`-file`) still work, so older scripts keep running. A vector is numbers
+separated by commas or spaces, with or without brackets; quote it if it
+has spaces or brackets. `-addr host:port` before the command overrides
+`NUCLADB_ADDR` for one call.
+
+## Tenants
+
+A tenant is a separate collection: its own graph, log and snapshot files,
+vector length, metric and index, invisible to every other tenant. Without
+`-tenant`, commands use the reserved `default` tenant, whose vector length
+is the server's `-dim` (128 unless set).
+
+`insert` and `import` create a tenant that doesn't exist yet, sized for
+the vector they're given, with the server's default metric and index. Use
+`create-tenant` first when you want a different metric or index, or a
+quota.
 
 ## `ping`
 
@@ -53,147 +80,140 @@ $ nucladb-cli ping
 ok
 ```
 
-## `create-tenant`
+## `create-tenant <name>`
 
-Provisions a new, isolated tenant with an optional storage quota and
-request-rate limit. Creating a tenant id that already exists is an error.
+| Flag           | Description                                             |
+|----------------|------------------------------------------------------------|
+| `-dim`         | Vector length (default: the server's `-dim`)               |
+| `-metric`      | `cosine`, `l2` or `dot` (default: the server's `-metric`)  |
+| `-index`       | `hnsw`, `sq8` or `pq` (default: the server's `-index`; `sq8` and `pq` need cosine or l2) |
+| `-max-vectors` | Storage quota: max vectors this tenant may hold (default: unlimited) |
+| `-max-qps`     | Rate limit: max requests/sec for this tenant (default: unlimited)    |
 
-| Flag           | Required | Description                                             |
-|----------------|----------|------------------------------------------------------------|
-| `-id`          | yes      | Tenant id                                                   |
-| `-max-vectors` | no       | Storage quota: max vectors this tenant may hold (default: unlimited) |
-| `-max-qps`     | no       | Rate limit: max requests/sec for this tenant (default: unlimited)    |
-| `-dim`         | no       | Vector dimension (default: the server's `-dim`)            |
-| `-metric`      | no       | `cosine`, `l2` or `dot` (default: the server's `-metric`)  |
-| `-index`       | no       | `hnsw` or `pq` (default: the server's `-index`; `pq` needs cosine or l2) |
+Creating a name that already exists is an error.
 
 ```
-$ nucladb-cli create-tenant -id=acme -max-vectors=1000000
-created tenant "acme"
+$ nucladb-cli create-tenant images -dim 512 -metric l2 -index sq8 -max-vectors 1000000
+created tenant "images"
 ```
 
-## `insert`
+## `insert <id> <vector> [key=value ...]`
 
-Insert or update (upsert) a single vector.
-
-| Flag       | Required | Description                                          |
-|------------|----------|-------------------------------------------------------|
-| `-id`      | yes      | Vector id, a decimal `uint64` (e.g. `1`, `42`)         |
-| `-vector`  | yes      | Comma-separated `float32` values, e.g. `0.1,0.2,0.3`   |
-| `-meta`    | no       | `key=value` metadata pair; repeat the flag for more    |
-| `-tenant`  | no       | Tenant id (default: the reserved `default` tenant)     |
+Adds a vector, or replaces the one with the same id. Ids are whole
+numbers. Metadata goes as `key=value` arguments after the vector (or as
+repeated `-meta key=value`).
 
 ```
-$ nucladb-cli insert -id=1 -vector=1,0,0,0 -meta=team=search
-inserted id=1
-
-$ nucladb-cli insert -id=1 -tenant=acme -vector=1,0,0,0 -meta=who=acme
+$ nucladb-cli insert 1 0.1,0.2,0.3 title=hello -tenant docs
 inserted id=1
 ```
 
-Note the second example reuses id `1` under a different tenant. This does
-not collide with the first insert, since tenants are fully isolated
-indexes, not a shared id space with a tenant label attached.
+The same id in two tenants is two different vectors.
 
-## `batch-upsert`
+## `import <file>`
 
-Insert or update many vectors at once from a JSON file.
-
-| Flag      | Required | Description                                                   |
-|-----------|----------|------------------------------------------------------------------|
-| `-file`   | yes      | Path to a JSON array file                                         |
-| `-tenant` | no       | Tenant id applied to every item that doesn't set its own `tenant_id` |
-
-File format:
+Adds many vectors from a file, or from stdin with `-`. The file is a JSON
+array or JSON lines (one object per line):
 
 ```json
+{"id": "3", "values": [0.2, 0.2, 0.2]}
+{"id": "4", "values": [-0.5, 0.1, 0.9], "metadata": {"title": "four"}}
+```
+
+| Flag      | Description                                                   |
+|-----------|------------------------------------------------------------------|
+| `-tenant` | Tenant for items without their own `tenant_id`; created if missing |
+| `-batch`  | Vectors per request (default 1000)                               |
+
+```
+$ nucladb-cli import more.jsonl -tenant docs
+upserted 2 vectors
+
+$ cat vectors.jsonl | nucladb-cli import - -tenant docs
+```
+
+Large files go in batches with a running count on stderr. If a batch
+fails, the vectors before it stay written and the error says how many.
+`batch-upsert` is the old name and still works.
+
+## `search <vector>`
+
+Finds the closest vectors. Lower score means closer, under the tenant's
+metric.
+
+| Flag            | Description                                                   |
+|-----------------|-----------------------------------------------------------------|
+| `-k`, `-top-k`  | How many results (default `10`)                                 |
+| `-ef`           | How hard to look: higher finds more true matches, slower (default: `top-k`) |
+| `-filter`       | `key=value` metadata the result must match; repeat for AND      |
+| `-where`        | `key:op` or `key:op:value`, op one of `eq ne in not_in gt gte lt lte exists`; `in`/`not_in` take comma-separated values; repeatable |
+| `-tenant`       | Tenant (default: `default`)                                     |
+
+```
+$ nucladb-cli search 0.1,0.2,0.3 -tenant docs -where year:gte:2024
+#  ID  SCORE     METADATA
+1  2   0.551735  title=world year=2025
+
+$ nucladb-cli search 0.1,0.2,0.3 -tenant docs -k 1 -json
 [
-  {"id": "10", "values": [1, 1, 0, 0]},
-  {"id": "11", "values": [1, 1, 1, 0], "metadata": {"team": "infra"}}
+  {
+    "id": "1",
+    "score": 0,
+    "metadata": {
+      "title": "hello"
+    }
+  }
 ]
 ```
-
-```
-$ nucladb-cli batch-upsert -file=batch.json
-upserted 2 vectors
-```
-
-## `search`
-
-Find the nearest neighbors of a query vector. Lower `score` means closer,
-under the tenant's distance metric (set when the tenant is created and
-fixed after that, since HNSW bakes the metric into which neighbors get
-linked at construction time).
-
-| Flag       | Required | Description                                                   |
-|------------|----------|-----------------------------------------------------------------|
-| `-vector`  | yes      | Comma-separated `float32` query vector                          |
-| `-top-k`   | no       | Number of results to return (default `10`)                      |
-| `-ef`      | no       | Candidate beam width; higher = better recall, slower (default: `top-k`) |
-| `-filter`  | no       | `key=value` metadata the result must match; repeat for AND of multiple filters |
-| `-where`   | no       | `key:op` or `key:op:value` filter, op one of `eq ne in not_in gt gte lt lte exists`; `in`/`not_in` take comma-separated values; repeatable |
-| `-tenant`  | no       | Tenant id (default: the reserved `default` tenant)               |
-
-```
-$ nucladb-cli search -vector=1,0,0,0 -top-k=3
-1	score=0.000000	map[team:search]
-3	score=2.000000	map[]
-2	score=2.000000	map[team:infra]
-
-$ nucladb-cli search -vector=1,0,0,0 -top-k=3 -filter=team=infra
-2	score=2.000000	map[team:infra]
-
-$ nucladb-cli search -vector=1,0,0,0 -where=year:gte:2024 -where=team:in:search,infra
-2	score=2.000000	map[team:infra year:2025]
-
-$ nucladb-cli search -vector=1,0,0,0 -top-k=5 -tenant=acme
-1	score=0.000000	map[who:acme]
-```
-
-The `acme` search above returns only `acme`'s own data. A search on
-`default` for the same query vector never sees it, and vice versa.
 
 `gt`, `gte`, `lt` and `lte` compare as numbers; a stored value that isn't
 a number never matches them.
 
 Filtering checks a key/value index first. If the filter matches at most
-4096 vectors (the server's `-exact-filter-limit`), the search scores just those vectors and returns the exact
-nearest `top-k` among them. A broader filter post-filters a widened graph
-search instead (see `internal/engine/engine.go`).
+4096 vectors (the server's `-exact-filter-limit`), the search scores just
+those vectors and returns the exact nearest `top-k` among them. A broader
+filter post-filters a widened graph search instead (see
+`internal/engine/engine.go`).
 
-## `get`, `update-metadata`, `list`, `count`
+## `get <id>`, `update-metadata <id> [key=value ...]`, `list`, `count`
 
 ```
-$ nucladb-cli get -id=2
-2	[0 1 0 0]	map[team:ads year:2025]
+$ nucladb-cli get 2 -tenant docs
+id:       2
+vector:   [0.94345635 -0.10482849 0.3144855]
+metadata: title=world year=2025
 
-$ nucladb-cli update-metadata -id=2 -meta=team=infra -meta=year=2025
+$ nucladb-cli update-metadata 2 title=world year=2026 -tenant docs
 updated id=2
 
-$ nucladb-cli list
+$ nucladb-cli list -tenant docs
 1
 2
+3
 
-$ nucladb-cli count
-2
+$ nucladb-cli count -tenant docs
+4
 ```
 
-`update-metadata` replaces all of a vector's metadata and leaves the
-vector alone. `list` prints ids in order, fetching `-page-size` at a time
-(up to 1000). All four take `-tenant`.
+Cosine tenants store vectors scaled to length 1, which is what `get`
+shows. `update-metadata` replaces all of a vector's metadata and leaves
+the vector alone. `list` prints ids in order, fetching `-page-size` at a
+time (up to 1000). All four take `-tenant`.
 
-## `tenants`, `set-quota`, `delete-tenant`
+## `tenants`, `set-quota <name>`, `delete-tenant <name>`
 
 ```
 $ nucladb-cli tenants
-default	vectors=2	dim=4	metric=l2	max_vectors=0	max_qps=0
-t2	vectors=0	dim=2	metric=cosine	max_vectors=5	max_qps=0
+TENANT   VECTORS  DIM  METRIC  INDEX  MAX VECTORS  MAX QPS
+default  0        128  cosine  hnsw   -            -
+docs     4        3    cosine  hnsw   -            -
+images   0        512  l2      sq8    1000000      -
 
-$ nucladb-cli set-quota -id=t2 -max-vectors=5
-set quota for "t2"
+$ nucladb-cli set-quota images -max-vectors 2000000
+set quota for "images"
 
-$ nucladb-cli delete-tenant -id=t2
-deleted tenant "t2"
+$ nucladb-cli delete-tenant images
+deleted tenant "images"
 ```
 
 `delete-tenant` removes the tenant's files. The `default` tenant can't be
@@ -201,7 +221,7 @@ deleted. It also takes the tenant off every issued API key, and deletes
 keys left with no tenants, so re-creating a tenant of the same name doesn't
 hand its data to old keys.
 
-## `create-key`, `keys`, `revoke-key`
+## `create-key`, `keys`, `revoke-key <key-id>`
 
 Issue API keys from a running server instead of editing a keys file. All
 three need an admin key, and only work on a server that requires keys
@@ -222,7 +242,7 @@ created key_ddd0ac962897ef9a; save the key above now, the server can't show it a
 $ nucladb-cli keys
 key_ddd0ac962897ef9a	name="ci"	tenants=acme	admin=false	created=2026-11-15T14:37:26Z	expires=2026-12-15T14:37:26Z
 
-$ nucladb-cli revoke-key -id=key_ddd0ac962897ef9a
+$ nucladb-cli revoke-key key_ddd0ac962897ef9a
 revoked key_ddd0ac962897ef9a
 ```
 
@@ -234,38 +254,40 @@ key can't be recovered: revoke it and create another. Revoking takes effect
 on the next request. To rotate a key, create the new one, switch your app
 to it, then revoke the old one.
 
-## `delete`
-
-Delete a vector by id. Deleting an id that doesn't exist is not an error:
-deletes are idempotent, since WAL replay during crash recovery may safely
-re-apply the same delete.
-
-| Flag      | Required | Description                                       |
-|-----------|----------|------------------------------------------------------|
-| `-id`     | yes      | Vector id to delete                                    |
-| `-tenant` | no       | Tenant id (default: the reserved `default` tenant)      |
+## `delete <id>`
 
 ```
-$ nucladb-cli delete -id=1
-deleted=true
+$ nucladb-cli delete 4 -tenant docs
+deleted id=4
 ```
 
-## Quota and rate-limit errors
+Deleting an id that doesn't exist is not an error: deletes are
+idempotent, since replaying the log after a crash may apply the same
+delete again.
 
-Exceeding a tenant's `-max-vectors` returns `ResourceExhausted`:
+## When something goes wrong
 
-```
-$ nucladb-cli insert -id=4 -tenant=acme -vector=1,1,1,1
-nucladb-cli: rpc error: code = ResourceExhausted desc = engine: tenant storage quota exceeded
-```
-
-Referencing a tenant that was never created returns `NotFound`:
+Errors come with a line of advice where there's an obvious next step:
 
 ```
-$ nucladb-cli insert -id=5 -tenant=doesnotexist -vector=1,1,1,1
-nucladb-cli: rpc error: code = NotFound desc = engine: tenant not found
+$ nucladb-cli insert 6 1,2,3
+nucladb-cli: hnsw: vector dimension mismatch: this tenant's vectors have 128 numbers, got 3
+  Every vector in a tenant has the same length. See each tenant's dim with
+  "nucladb-cli tenants", or pass -tenant <new-name> to make one sized for this vector.
+
+$ nucladb-cli serch 1,2,3
+nucladb-cli: unknown command "serch"
+Did you mean: search?
+Run "nucladb-cli help" to see every command.
+
+$ nucladb-cli -addr 127.0.0.1:1 ping
+nucladb-cli: can't reach a server at 127.0.0.1:1.
+  Start one with "nucladbd" (data goes to ./data),
+  or try "nucladb-cli quickstart" for a throwaway one.
 ```
 
+Exceeding a tenant's `-max-vectors` fails with
+`engine: tenant storage quota exceeded`.
 Exceeding `-max-qps` returns the same `ResourceExhausted` code with a
 "rate limit exceeded" message. Each vector in a batch counts as one
 request, so a tenant with `-max-qps=10` takes at most 10 vectors per batch;

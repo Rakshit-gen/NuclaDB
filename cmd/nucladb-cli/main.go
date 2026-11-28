@@ -6,15 +6,19 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"google.golang.org/grpc"
@@ -41,9 +45,27 @@ func main() {
 	if addr == "" {
 		addr = "localhost:9090"
 	}
+	argv := os.Args[1:]
+	// -addr host:port (or --addr=host:port) before the command overrides
+	// NUCLADB_ADDR.
+	for len(argv) > 0 && strings.HasPrefix(argv[0], "-") {
+		name, val, hasVal := strings.Cut(strings.TrimLeft(argv[0], "-"), "=")
+		if name != "addr" || (!hasVal && len(argv) < 2) {
+			break
+		}
+		if hasVal {
+			addr, argv = val, argv[1:]
+		} else {
+			addr, argv = argv[1], argv[2:]
+		}
+	}
+	if len(argv) == 0 {
+		printUsage()
+		os.Exit(1)
+	}
 
-	cmd := os.Args[1]
-	args := os.Args[2:]
+	cmd := argv[0]
+	args := argv[1:]
 
 	var err error
 	switch cmd {
@@ -51,7 +73,7 @@ func main() {
 		err = runCreateTenant(addr, args)
 	case "insert":
 		err = runInsert(addr, args)
-	case "batch-upsert":
+	case "batch-upsert", "import":
 		err = runBatchUpsert(addr, args)
 	case "search":
 		err = runSearch(addr, args)
@@ -89,18 +111,24 @@ func main() {
 		printUsage()
 		return
 	default:
-		fmt.Fprintf(os.Stderr, "nucladb-cli: unknown command %q\n\n", cmd)
-		printUsage()
+		fmt.Fprintf(os.Stderr, "nucladb-cli: unknown command %q\n", cmd)
+		if s := suggest(cmd); len(s) > 0 {
+			fmt.Fprintf(os.Stderr, "Did you mean: %s?\n", strings.Join(s, ", "))
+		}
+		fmt.Fprintln(os.Stderr, "Run \"nucladb-cli help\" to see every command.")
 		os.Exit(1)
 	}
 
 	if err != nil {
 		if status.Code(err) == codes.Unavailable {
 			fmt.Fprintf(os.Stderr, "nucladb-cli: can't reach a server at %s.\n", addr)
-			fmt.Fprintln(os.Stderr, "  Try \"nucladb-cli quickstart\" for an instant throwaway server,")
-			fmt.Fprintln(os.Stderr, "  or start one yourself: nucladbd -data-dir=./data")
+			fmt.Fprintln(os.Stderr, "  Start one with \"nucladbd\" (data goes to ./data),")
+			fmt.Fprintln(os.Stderr, "  or try \"nucladb-cli quickstart\" for a throwaway one.")
 		} else {
-			fmt.Fprintf(os.Stderr, "nucladb-cli: %v\n", err)
+			fmt.Fprintf(os.Stderr, "nucladb-cli: %s\n", errorText(err))
+			if h := hint(err); h != "" {
+				fmt.Fprintf(os.Stderr, "  %s\n", h)
+			}
 		}
 		os.Exit(1)
 	}
@@ -110,42 +138,51 @@ func printUsage() {
 	fmt.Fprint(os.Stderr, `nucladb-cli: command-line client for NuclaDB
 
 Usage:
-  nucladb-cli <command> [flags]
+  nucladb-cli [-addr host:port] <command> [arguments] [flags]
 
-Commands:
-  quickstart     Spin up a local server, run a demo, then keep it up so you can try more
-  create-tenant    Provision a new tenant with an optional storage/rate quota
-  tenants          List tenants with their usage and settings
-  set-quota        Change a tenant's storage/rate quota
-  delete-tenant    Drop a tenant and all its data
-  create-key       Issue an API key (admin key needed); prints it once
-  keys             List issued API keys (never the keys themselves)
-  revoke-key       Revoke an issued API key by id
-  insert           Insert or update a single vector
-  batch-upsert     Insert or update many vectors from a JSON file
-  get              Read one vector and its metadata
-  update-metadata  Replace a vector's metadata, keeping the vector
-  list             Print every stored id
-  count            Print how many vectors are stored
-  search           Find the nearest neighbors of a query vector
-  delete           Delete a vector by id
-  ping           Check that the server is reachable
-  version        Print the version
-  completion     Print a shell completion script (bash, zsh, or fish)
+Start a server first with "nucladbd" (no flags needed), or run
+"nucladb-cli quickstart" for a throwaway one with a short demo.
 
-All data commands accept -tenant to scope the operation to a tenant other
-than the reserved "default" one, and -json to print machine-readable
-output instead of the human-friendly default (handy for piping into jq).
+Vectors:
+  insert <id> <vector> [key=value ...]   Add or replace a vector
+  import <file|->                        Add many from JSON or JSON lines
+  search <vector>                        Find the closest vectors
+  get <id>                               Show one vector and its metadata
+  delete <id>                            Delete a vector
+  update-metadata <id> [key=value ...]   Replace a vector's metadata
+  list                                   Print every id
+  count                                  Print how many vectors there are
+
+Tenants (separate collections, each with its own size and metric):
+  tenants                                List tenants and their settings
+  create-tenant <name>                   Make one (-dim, -metric, -index)
+  set-quota <name>                       Limit its size or request rate
+  delete-tenant <name>                   Drop it and all its data
+
+API keys (need an admin key):
+  create-key, keys, revoke-key <key-id>
+
+Other:
+  quickstart, ping, version, completion <bash|zsh|fish>
+
+Examples:
+  nucladb-cli insert 1 0.1,0.2,0.3 title=hello -tenant docs
+  nucladb-cli search "[0.1, 0.2, 0.3]" -tenant docs -top-k 5
+  nucladb-cli search 0.1,0.2,0.3 -tenant docs -where year:gte:2024
+  cat vectors.jsonl | nucladb-cli import - -tenant docs
+
+Inserting into a tenant that doesn't exist yet creates it, sized for the
+vector. Without -tenant, commands use the "default" tenant, whose size is
+the server's -dim (128 unless set). Add -json to any command for output
+you can pipe into jq.
 
 Environment:
   NUCLADB_ADDR     Server address (default localhost:9090)
-  NUCLADB_API_KEY  API key sent with every call, for a server run with -api-keys
+  NUCLADB_API_KEY  API key sent with every call, for a server run with keys
   NUCLADB_TLS      Set to 1 to connect over TLS
-  NUCLADB_CA       CA certificate file to trust (implies TLS), such as a cluster's ca.pem
+  NUCLADB_CA       CA certificate file to trust (turns on TLS), such as a cluster's ca.pem
 
-New here? Run "nucladb-cli quickstart", no server or flags needed.
-Run "nucladb-cli <command> -h" for command-specific flags.
-Full reference: docs/cli.md
+"nucladb-cli <command> -h" lists a command's flags. Full reference: docs/cli.md
 `)
 }
 
@@ -181,13 +218,18 @@ func ctxWithTimeout() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 10*time.Second)
 }
 
+// parseVector reads 0.1,0.2,0.3, also with spaces or [brackets].
 func parseVector(s string) ([]float32, error) {
-	parts := strings.Split(s, ",")
+	s = strings.Trim(strings.TrimSpace(s), "[]")
+	parts := strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
+	if len(parts) == 0 {
+		return nil, fmt.Errorf("empty vector: want numbers like 0.1,0.2,0.3")
+	}
 	out := make([]float32, len(parts))
 	for i, p := range parts {
-		f, err := strconv.ParseFloat(strings.TrimSpace(p), 32)
+		f, err := strconv.ParseFloat(p, 32)
 		if err != nil {
-			return nil, fmt.Errorf("invalid vector component %q: %w", p, err)
+			return nil, fmt.Errorf("vector value %q is not a number", p)
 		}
 		out[i] = float32(f)
 	}
@@ -209,6 +251,30 @@ func parseKV(pairs []string) map[string]string {
 	return m
 }
 
+// kvArgs checks that every positional argument is key=value.
+func kvArgs(pos []string) ([]string, error) {
+	for _, p := range pos {
+		if !strings.Contains(p, "=") {
+			return nil, fmt.Errorf("unexpected argument %q: metadata goes as key=value", p)
+		}
+	}
+	return pos, nil
+}
+
+// metaString formats metadata as sorted key=value pairs.
+func metaString(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + "=" + m[k]
+	}
+	return strings.Join(parts, " ")
+}
+
 func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
@@ -225,113 +291,180 @@ func (k *kvFlags) Set(v string) error {
 
 func runCreateTenant(addr string, args []string) error {
 	fs := flag.NewFlagSet("create-tenant", flag.ExitOnError)
-	id := fs.String("id", "", "tenant id (required)")
+	id := fs.String("id", "", "tenant name (or give it as the first argument)")
 	maxVectors := fs.Int64("max-vectors", 0, "storage quota: max vectors this tenant may hold (0 = unlimited)")
 	maxQPS := fs.Float64("max-qps", 0, "rate limit: max requests/sec for this tenant (0 = unlimited)")
-	dim := fs.Int("dim", 0, "vector dimension (0 = the server's -dim)")
+	dim := fs.Int("dim", 0, "vector length (0 = the server's -dim)")
 	metricFlag := fs.String("metric", "", "cosine, l2 or dot (default: the server's -metric)")
 	index := fs.String("index", "", "hnsw, sq8 or pq (default: the server's -index)")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
-	_ = fs.Parse(args) // flag.ExitOnError means Parse never returns on error
+	pos := parseArgs(fs, args)
 
-	if *id == "" {
-		return fmt.Errorf("create-tenant: -id is required")
+	name := orArg(*id, pos, 0)
+	if name == "" {
+		return usageError("create-tenant <name> [-dim N] [-metric cosine|l2|dot] [-index hnsw|sq8|pq]")
 	}
 	metric, err := parseMetric(*metricFlag)
 	if err != nil {
 		return err
 	}
-
-	conn, err := dial(addr)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	client := pb.NewNuclaDBClient(conn)
-
-	ctx, cancel := ctxWithTimeout()
-	defer cancel()
-	_, err = client.CreateTenant(ctx, &pb.CreateTenantRequest{
-		TenantId: *id,
-		Quota:    &pb.TenantQuota{MaxVectors: *maxVectors, MaxQps: *maxQPS},
-		Dim:      int32(*dim),
-		Metric:   metric,
-		Index:    *index,
+	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
+		_, err := c.CreateTenant(ctx, &pb.CreateTenantRequest{
+			TenantId: name,
+			Quota:    &pb.TenantQuota{MaxVectors: *maxVectors, MaxQps: *maxQPS},
+			Dim:      int32(*dim),
+			Metric:   metric,
+			Index:    *index,
+		})
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			return printJSON(map[string]string{"tenant_id": name})
+		}
+		fmt.Printf("created tenant %q\n", name)
+		return nil
 	})
-	if err != nil {
-		return err
+}
+
+// autoCreateTenant creates tenant, sized for vectors of length dim, when
+// err says it doesn't exist. It reports whether it did, so the caller
+// retries.
+func autoCreateTenant(ctx context.Context, c pb.NuclaDBClient, err error, tenant string, dim int) bool {
+	if tenant == "" || status.Code(err) != codes.NotFound || !strings.Contains(strings.ToLower(errorText(err)), "tenant") {
+		return false
 	}
-	if *jsonOut {
-		return printJSON(map[string]string{"tenant_id": *id})
+	if _, cerr := c.CreateTenant(ctx, &pb.CreateTenantRequest{TenantId: tenant, Dim: int32(dim)}); cerr != nil {
+		return false
 	}
-	fmt.Printf("created tenant %q\n", *id)
-	return nil
+	fmt.Fprintf(os.Stderr, "created tenant %q for %d-number vectors (server's default metric and index)\n", tenant, dim)
+	return true
 }
 
 func runInsert(addr string, args []string) error {
 	fs := flag.NewFlagSet("insert", flag.ExitOnError)
-	id := fs.String("id", "", "vector id (decimal uint64, required)")
-	vec := fs.String("vector", "", "comma-separated float32 values, e.g. 0.1,0.2,0.3 (required)")
-	tenant := fs.String("tenant", "", "tenant id (default: the reserved \"default\" tenant)")
+	id := fs.String("id", "", "vector id, a whole number (or the first argument)")
+	vec := fs.String("vector", "", "numbers like 0.1,0.2,0.3 (or the second argument)")
+	tenant := fs.String("tenant", "", "tenant to write to; created if it doesn't exist (default: \"default\")")
 	var meta kvFlags
-	fs.Var(&meta, "meta", "metadata key=value pair; repeatable")
+	fs.Var(&meta, "meta", "metadata key=value pair; repeatable (or key=value arguments after the vector)")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
-	_ = fs.Parse(args) // flag.ExitOnError means Parse never returns on error
+	pos := parseArgs(fs, args)
 
-	if *id == "" || *vec == "" {
-		return fmt.Errorf("insert: -id and -vector are required")
+	idv := orArg(*id, pos, 0)
+	if *id == "" && len(pos) > 0 {
+		pos = pos[1:]
 	}
-	values, err := parseVector(*vec)
+	vecv := orArg(*vec, pos, 0)
+	if *vec == "" && len(pos) > 0 {
+		pos = pos[1:]
+	}
+	if idv == "" || vecv == "" {
+		return usageError("insert <id> <vector> [key=value ...] [-tenant name]")
+	}
+	values, err := parseVector(vecv)
 	if err != nil {
 		return err
 	}
-
-	conn, err := dial(addr)
+	extra, err := kvArgs(pos)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close() }()
-	client := pb.NewNuclaDBClient(conn)
+	meta = append(meta, extra...)
 
-	ctx, cancel := ctxWithTimeout()
-	defer cancel()
-	resp, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{
-		Id: *id, Values: values, Metadata: parseKV(meta), TenantId: *tenant,
-	}})
+	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
+		req := &pb.InsertRequest{Vector: &pb.Vector{Id: idv, Values: values, Metadata: parseKV(meta), TenantId: *tenant}}
+		resp, err := c.Insert(ctx, req)
+		if autoCreateTenant(ctx, c, err, *tenant, len(values)) {
+			resp, err = c.Insert(ctx, req)
+		}
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			return printJSON(map[string]string{"id": resp.GetId()})
+		}
+		fmt.Printf("inserted id=%s\n", resp.GetId())
+		return nil
+	})
+}
+
+// importItem is one vector in an import file.
+type importItem struct {
+	ID       string            `json:"id"`
+	Values   []float32         `json:"values"`
+	Metadata map[string]string `json:"metadata"`
+	TenantID string            `json:"tenant_id"`
+}
+
+// readItems reads a JSON array of items, or one item per line (JSON
+// lines), from path, or from stdin when path is "-".
+func readItems(path string) ([]importItem, error) {
+	var r io.Reader = os.Stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = f.Close() }()
+		r = f
+	}
+	br := bufio.NewReader(r)
+	first, err := firstNonSpace(br)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("%s is empty", path)
 	}
-	if *jsonOut {
-		return printJSON(map[string]string{"id": resp.GetId()})
+	var items []importItem
+	dec := json.NewDecoder(br)
+	if first == '[' {
+		if err := dec.Decode(&items); err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", path, err)
+		}
+		return items, nil
 	}
-	fmt.Printf("inserted id=%s\n", resp.GetId())
-	return nil
+	for n := 1; ; n++ {
+		var it importItem
+		if err := dec.Decode(&it); err == io.EOF {
+			return items, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("parsing %s, item %d: %w", path, n, err)
+		}
+		items = append(items, it)
+	}
+}
+
+// firstNonSpace peeks at the first byte that isn't white space.
+func firstNonSpace(br *bufio.Reader) (byte, error) {
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return 0, err
+		}
+		if b != ' ' && b != '\n' && b != '\r' && b != '\t' {
+			return b, br.UnreadByte()
+		}
+	}
 }
 
 func runBatchUpsert(addr string, args []string) error {
-	fs := flag.NewFlagSet("batch-upsert", flag.ExitOnError)
-	file := fs.String("file", "", `path to a JSON file: [{"id":"1","values":[0.1,0.2],"metadata":{"k":"v"}}, ...] (required)`)
-	tenant := fs.String("tenant", "", "tenant id applied to every item that doesn't set its own \"tenant_id\"")
+	fs := flag.NewFlagSet("import", flag.ExitOnError)
+	file := fs.String("file", "", `JSON array [{"id":"1","values":[0.1,0.2],"metadata":{"k":"v"}}, ...] or one such object per line; "-" reads stdin (or the first argument)`)
+	tenant := fs.String("tenant", "", "tenant for items without their own \"tenant_id\"; created if it doesn't exist")
+	batch := fs.Int("batch", 1000, "vectors sent per request")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
-	_ = fs.Parse(args) // flag.ExitOnError means Parse never returns on error
+	pos := parseArgs(fs, args)
 
-	if *file == "" {
-		return fmt.Errorf("batch-upsert: -file is required")
+	path := orArg(*file, pos, 0)
+	if path == "" {
+		return usageError("import <file.json|file.jsonl|-> [-tenant name]")
 	}
-	b, err := os.ReadFile(*file)
+	items, err := readItems(path)
 	if err != nil {
 		return err
 	}
-	var items []struct {
-		ID       string            `json:"id"`
-		Values   []float32         `json:"values"`
-		Metadata map[string]string `json:"metadata"`
-		TenantID string            `json:"tenant_id"`
+	if len(items) == 0 {
+		return fmt.Errorf("%s has no vectors", path)
 	}
-	if err := json.Unmarshal(b, &items); err != nil {
-		return fmt.Errorf("parsing %s: %w", *file, err)
-	}
-
 	vectors := make([]*pb.Vector, len(items))
 	for i, it := range items {
 		tenantID := it.TenantID
@@ -346,38 +479,57 @@ func runBatchUpsert(addr string, args []string) error {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	client := pb.NewNuclaDBClient(conn)
-
-	ctx, cancel := ctxWithTimeout()
-	defer cancel()
-	resp, err := client.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: vectors})
-	if err != nil {
-		return err
+	c := pb.NewNuclaDBClient(conn)
+	size := max(1, *batch)
+	var done int64
+	for start := 0; start < len(vectors); start += size {
+		chunk := vectors[start:min(start+size, len(vectors))]
+		ctx, cancel := ctxWithTimeout()
+		resp, err := c.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: chunk})
+		if start == 0 && autoCreateTenant(ctx, c, err, *tenant, len(chunk[0].GetValues())) {
+			resp, err = c.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: chunk})
+		}
+		cancel()
+		if err != nil {
+			if done > 0 {
+				fmt.Fprintf(os.Stderr, "stopped after %d of %d vectors\n", done, len(vectors))
+			}
+			return err
+		}
+		done += resp.GetUpserted()
+		if len(vectors) > size && !*jsonOut {
+			fmt.Fprintf(os.Stderr, "\r%d / %d", done, len(vectors))
+		}
+	}
+	if len(vectors) > size && !*jsonOut {
+		fmt.Fprintln(os.Stderr)
 	}
 	if *jsonOut {
-		return printJSON(map[string]int64{"upserted": resp.GetUpserted()})
+		return printJSON(map[string]int64{"upserted": done})
 	}
-	fmt.Printf("upserted %d vectors\n", resp.GetUpserted())
+	fmt.Printf("upserted %d vectors\n", done)
 	return nil
 }
 
 func runSearch(addr string, args []string) error {
 	fs := flag.NewFlagSet("search", flag.ExitOnError)
-	vec := fs.String("vector", "", "comma-separated float32 query vector (required)")
-	topK := fs.Int("top-k", 10, "number of nearest neighbors to return")
-	ef := fs.Int("ef", 0, "candidate beam width (0 = use top-k)")
-	tenant := fs.String("tenant", "", "tenant id (default: the reserved \"default\" tenant)")
+	vec := fs.String("vector", "", "query numbers like 0.1,0.2,0.3 (or the first argument)")
+	topK := fs.Int("top-k", 10, "how many results to return")
+	fs.IntVar(topK, "k", 10, "short for -top-k")
+	ef := fs.Int("ef", 0, "how hard to look: higher finds more true matches, slower (0 = top-k)")
+	tenant := fs.String("tenant", "", "tenant to search (default: \"default\")")
 	var filters kvFlags
 	fs.Var(&filters, "filter", "metadata key=value the result must match; repeatable")
 	var where kvFlags
 	fs.Var(&where, "where", "filter as key:op[:value], e.g. year:gte:2024 or team:in:a,b; repeatable")
-	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of one line per match")
-	_ = fs.Parse(args) // flag.ExitOnError means Parse never returns on error
+	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a table")
+	pos := parseArgs(fs, args)
 
-	if *vec == "" {
-		return fmt.Errorf("search: -vector is required")
+	vecv := orArg(*vec, pos, 0)
+	if vecv == "" {
+		return usageError("search <vector> [-tenant name] [-k 10] [-where key:op:value]")
 	}
-	query, err := parseVector(*vec)
+	query, err := parseVector(vecv)
 	if err != nil {
 		return err
 	}
@@ -394,74 +546,70 @@ func runSearch(addr string, args []string) error {
 		pbFilters = append(pbFilters, f)
 	}
 
-	conn, err := dial(addr)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	client := pb.NewNuclaDBClient(conn)
-
-	ctx, cancel := ctxWithTimeout()
-	defer cancel()
-	resp, err := client.Search(ctx, &pb.SearchRequest{
-		Query: query, TopK: int32(*topK), EfSearch: int32(*ef), Filters: pbFilters, TenantId: *tenant,
+	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
+		resp, err := c.Search(ctx, &pb.SearchRequest{
+			Query: query, TopK: int32(*topK), EfSearch: int32(*ef), Filters: pbFilters, TenantId: *tenant,
+		})
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			type match struct {
+				ID       string            `json:"id"`
+				Score    float32           `json:"score"`
+				Metadata map[string]string `json:"metadata,omitempty"`
+			}
+			matches := make([]match, 0, len(resp.GetMatches()))
+			for _, m := range resp.GetMatches() {
+				matches = append(matches, match{ID: m.GetId(), Score: m.GetScore(), Metadata: m.GetMetadata()})
+			}
+			return printJSON(matches)
+		}
+		if len(resp.GetMatches()) == 0 {
+			fmt.Println("no matches")
+			return nil
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "#\tID\tSCORE\tMETADATA")
+		for i, m := range resp.GetMatches() {
+			fmt.Fprintf(tw, "%d\t%s\t%.6f\t%s\n", i+1, m.GetId(), m.GetScore(), metaString(m.GetMetadata()))
+		}
+		return tw.Flush()
 	})
-	if err != nil {
-		return err
-	}
-	if *jsonOut {
-		type match struct {
-			ID       string            `json:"id"`
-			Score    float32           `json:"score"`
-			Metadata map[string]string `json:"metadata,omitempty"`
-		}
-		matches := make([]match, 0, len(resp.GetMatches()))
-		for _, m := range resp.GetMatches() {
-			matches = append(matches, match{ID: m.GetId(), Score: m.GetScore(), Metadata: m.GetMetadata()})
-		}
-		return printJSON(matches)
-	}
-	for _, m := range resp.GetMatches() {
-		fmt.Printf("%s\tscore=%.6f\t%v\n", m.GetId(), m.GetScore(), m.GetMetadata())
-	}
-	return nil
 }
 
 func runDelete(addr string, args []string) error {
 	fs := flag.NewFlagSet("delete", flag.ExitOnError)
-	id := fs.String("id", "", "vector id to delete (required)")
-	tenant := fs.String("tenant", "", "tenant id (default: the reserved \"default\" tenant)")
+	id := fs.String("id", "", "vector id to delete (or the first argument)")
+	tenant := fs.String("tenant", "", "tenant (default: \"default\")")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
-	_ = fs.Parse(args) // flag.ExitOnError means Parse never returns on error
+	pos := parseArgs(fs, args)
 
-	if *id == "" {
-		return fmt.Errorf("delete: -id is required")
+	idv := orArg(*id, pos, 0)
+	if idv == "" {
+		return usageError("delete <id> [-tenant name]")
 	}
-
-	conn, err := dial(addr)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	client := pb.NewNuclaDBClient(conn)
-
-	ctx, cancel := ctxWithTimeout()
-	defer cancel()
-	resp, err := client.Delete(ctx, &pb.DeleteRequest{Id: *id, TenantId: *tenant})
-	if err != nil {
-		return err
-	}
-	if *jsonOut {
-		return printJSON(map[string]any{"id": *id, "deleted": resp.GetDeleted()})
-	}
-	fmt.Printf("deleted=%v\n", resp.GetDeleted())
-	return nil
+	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
+		resp, err := c.Delete(ctx, &pb.DeleteRequest{Id: idv, TenantId: *tenant})
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			return printJSON(map[string]any{"id": idv, "deleted": resp.GetDeleted()})
+		}
+		if resp.GetDeleted() {
+			fmt.Printf("deleted id=%s\n", idv)
+		} else {
+			fmt.Printf("no vector with id=%s\n", idv)
+		}
+		return nil
+	})
 }
 
 func runPing(addr string, args []string) error {
 	fs := flag.NewFlagSet("ping", flag.ExitOnError)
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
-	_ = fs.Parse(args) // flag.ExitOnError means Parse never returns on error
+	parseArgs(fs, args)
 
 	conn, err := dial(addr)
 	if err != nil {

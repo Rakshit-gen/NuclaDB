@@ -4,7 +4,10 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
+	"text/tabwriter"
 
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
@@ -63,15 +66,15 @@ func parseWhere(s string) (*pb.MetadataFilter, error) {
 
 func runGet(addr string, args []string) error {
 	fs := flag.NewFlagSet("get", flag.ExitOnError)
-	id := fs.String("id", "", "vector id (required)")
-	tenant := fs.String("tenant", "", "tenant id (default: the reserved \"default\" tenant)")
+	id := fs.String("id", "", "vector id (or the first argument)")
+	tenant := fs.String("tenant", "", "tenant (default: \"default\")")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON")
-	_ = fs.Parse(args)
-	if *id == "" {
-		return fmt.Errorf("get: -id is required")
+	idv := orArg(*id, parseArgs(fs, args), 0)
+	if idv == "" {
+		return usageError("get <id> [-tenant name]")
 	}
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
-		resp, err := c.Get(ctx, &pb.GetRequest{Id: *id, TenantId: *tenant})
+		resp, err := c.Get(ctx, &pb.GetRequest{Id: idv, TenantId: *tenant})
 		if err != nil {
 			return err
 		}
@@ -79,26 +82,35 @@ func runGet(addr string, args []string) error {
 		if *jsonOut {
 			return printJSON(map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": v.GetMetadata()})
 		}
-		fmt.Printf("%s\t%v\t%v\n", v.GetId(), v.GetValues(), v.GetMetadata())
+		fmt.Printf("id:       %s\nvector:   %v\nmetadata: %s\n", v.GetId(), v.GetValues(), metaString(v.GetMetadata()))
 		return nil
 	})
 }
 
 func runUpdateMetadata(addr string, args []string) error {
 	fs := flag.NewFlagSet("update-metadata", flag.ExitOnError)
-	id := fs.String("id", "", "vector id (required)")
-	tenant := fs.String("tenant", "", "tenant id (default: the reserved \"default\" tenant)")
+	id := fs.String("id", "", "vector id (or the first argument)")
+	tenant := fs.String("tenant", "", "tenant (default: \"default\")")
 	var meta kvFlags
-	fs.Var(&meta, "meta", "metadata key=value pair; repeatable. Replaces all existing metadata")
-	_ = fs.Parse(args)
-	if *id == "" {
-		return fmt.Errorf("update-metadata: -id is required")
+	fs.Var(&meta, "meta", "metadata key=value pair; repeatable (or key=value arguments). Replaces all existing metadata")
+	pos := parseArgs(fs, args)
+	idv := orArg(*id, pos, 0)
+	if *id == "" && len(pos) > 0 {
+		pos = pos[1:]
 	}
+	if idv == "" {
+		return usageError("update-metadata <id> [key=value ...] [-tenant name]")
+	}
+	extra, err := kvArgs(pos)
+	if err != nil {
+		return err
+	}
+	meta = append(meta, extra...)
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
-		if _, err := c.UpdateMetadata(ctx, &pb.UpdateMetadataRequest{Id: *id, Metadata: parseKV(meta), TenantId: *tenant}); err != nil {
+		if _, err := c.UpdateMetadata(ctx, &pb.UpdateMetadataRequest{Id: idv, Metadata: parseKV(meta), TenantId: *tenant}); err != nil {
 			return err
 		}
-		fmt.Printf("updated id=%s\n", *id)
+		fmt.Printf("updated id=%s\n", idv)
 		return nil
 	})
 }
@@ -107,7 +119,7 @@ func runList(addr string, args []string) error {
 	fs := flag.NewFlagSet("list", flag.ExitOnError)
 	tenant := fs.String("tenant", "", "tenant id (default: the reserved \"default\" tenant)")
 	pageSize := fs.Int("page-size", 0, "ids fetched per request (0 = server default)")
-	_ = fs.Parse(args)
+	parseArgs(fs, args)
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		token := ""
 		for {
@@ -128,7 +140,7 @@ func runList(addr string, args []string) error {
 func runCount(addr string, args []string) error {
 	fs := flag.NewFlagSet("count", flag.ExitOnError)
 	tenant := fs.String("tenant", "", "tenant id (default: the reserved \"default\" tenant)")
-	_ = fs.Parse(args)
+	parseArgs(fs, args)
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		resp, err := c.Count(ctx, &pb.CountRequest{TenantId: *tenant})
 		if err != nil {
@@ -142,7 +154,7 @@ func runCount(addr string, args []string) error {
 func runTenants(addr string, args []string) error {
 	fs := flag.NewFlagSet("tenants", flag.ExitOnError)
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON")
-	_ = fs.Parse(args)
+	parseArgs(fs, args)
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		resp, err := c.ListTenants(ctx, &pb.ListTenantsRequest{})
 		if err != nil {
@@ -151,45 +163,53 @@ func runTenants(addr string, args []string) error {
 		if *jsonOut {
 			return printJSON(resp.GetTenants())
 		}
-		for _, t := range resp.GetTenants() {
-			fmt.Printf("%s\tvectors=%d\tdim=%d\tmetric=%s\tindex=%s\tmax_vectors=%d\tmax_qps=%g\n",
-				t.GetTenantId(), t.GetVectorCount(), t.GetDim(), metricName(t.GetMetric()), t.GetIndex(),
-				t.GetQuota().GetMaxVectors(), t.GetQuota().GetMaxQps())
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "TENANT\tVECTORS\tDIM\tMETRIC\tINDEX\tMAX VECTORS\tMAX QPS")
+		limit := func(v float64) string {
+			if v == 0 {
+				return "-"
+			}
+			return strconv.FormatFloat(v, 'f', -1, 64)
 		}
-		return nil
+		for _, t := range resp.GetTenants() {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\t%s\n",
+				t.GetTenantId(), t.GetVectorCount(), t.GetDim(), metricName(t.GetMetric()), t.GetIndex(),
+				limit(float64(t.GetQuota().GetMaxVectors())), limit(t.GetQuota().GetMaxQps()))
+		}
+		return tw.Flush()
 	})
 }
 
 func runDeleteTenant(addr string, args []string) error {
 	fs := flag.NewFlagSet("delete-tenant", flag.ExitOnError)
-	id := fs.String("id", "", "tenant id (required)")
-	_ = fs.Parse(args)
-	if *id == "" {
-		return fmt.Errorf("delete-tenant: -id is required")
+	id := fs.String("id", "", "tenant name (or the first argument)")
+	name := orArg(*id, parseArgs(fs, args), 0)
+	if name == "" {
+		return usageError("delete-tenant <name>")
 	}
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
-		if _, err := c.DeleteTenant(ctx, &pb.DeleteTenantRequest{TenantId: *id}); err != nil {
+		if _, err := c.DeleteTenant(ctx, &pb.DeleteTenantRequest{TenantId: name}); err != nil {
 			return err
 		}
-		fmt.Printf("deleted tenant %q\n", *id)
+		fmt.Printf("deleted tenant %q\n", name)
 		return nil
 	})
 }
 
 func runSetQuota(addr string, args []string) error {
 	fs := flag.NewFlagSet("set-quota", flag.ExitOnError)
-	id := fs.String("id", "", "tenant id (required)")
+	id := fs.String("id", "", "tenant name (or the first argument)")
 	maxVectors := fs.Int64("max-vectors", 0, "max vectors this tenant may hold (0 = unlimited)")
 	maxQPS := fs.Float64("max-qps", 0, "max requests/sec for this tenant (0 = unlimited)")
-	_ = fs.Parse(args)
-	if *id == "" {
-		return fmt.Errorf("set-quota: -id is required")
+	name := orArg(*id, parseArgs(fs, args), 0)
+	if name == "" {
+		return usageError("set-quota <name> [-max-vectors N] [-max-qps N]")
 	}
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
-		if _, err := c.SetQuota(ctx, &pb.SetQuotaRequest{TenantId: *id, Quota: &pb.TenantQuota{MaxVectors: *maxVectors, MaxQps: *maxQPS}}); err != nil {
+		if _, err := c.SetQuota(ctx, &pb.SetQuotaRequest{TenantId: name, Quota: &pb.TenantQuota{MaxVectors: *maxVectors, MaxQps: *maxQPS}}); err != nil {
 			return err
 		}
-		fmt.Printf("set quota for %q\n", *id)
+		fmt.Printf("set quota for %q\n", name)
 		return nil
 	})
 }

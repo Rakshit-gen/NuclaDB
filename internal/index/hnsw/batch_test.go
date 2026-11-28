@@ -1,6 +1,7 @@
 package hnsw
 
 import (
+	"errors"
 	"math/rand"
 	"sort"
 	"testing"
@@ -94,7 +95,7 @@ func TestInsertBatchHandlesReinsertAndDuplicates(t *testing.T) {
 	if len(res) != 1 || res[0].ID != 7 || res[0].Distance != 0 {
 		t.Fatalf("got %+v, want id 7 at distance 0", res)
 	}
-	if err := g.InsertBatch([]uint64{1}, [][]float32{{1, 2}}); err != ErrDimensionMismatch {
+	if err := g.InsertBatch([]uint64{1}, [][]float32{{1, 2}}); !errors.Is(err, ErrDimensionMismatch) {
 		t.Fatalf("short vector: err %v, want ErrDimensionMismatch", err)
 	}
 }

@@ -10,7 +10,7 @@ import (
 const bashCompletion = `_nucladb_cli() {
   local cur cmds
   cur="${COMP_WORDS[COMP_CWORD]}"
-  cmds="quickstart create-tenant tenants set-quota delete-tenant create-key keys revoke-key insert batch-upsert get update-metadata list count search delete ping completion"
+  cmds="quickstart create-tenant tenants set-quota delete-tenant create-key keys revoke-key insert import batch-upsert get update-metadata list count search delete ping completion"
   if [ "$COMP_CWORD" -eq 1 ]; then
     COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
     return
@@ -28,8 +28,8 @@ const bashCompletion = `_nucladb_cli() {
     list)          COMPREPLY=( $(compgen -W "-tenant -page-size" -- "$cur") ) ;;
     count)         COMPREPLY=( $(compgen -W "-tenant" -- "$cur") ) ;;
     insert)        COMPREPLY=( $(compgen -W "-id -vector -tenant -meta -json" -- "$cur") ) ;;
-    batch-upsert)  COMPREPLY=( $(compgen -W "-file -tenant -json" -- "$cur") ) ;;
-    search)        COMPREPLY=( $(compgen -W "-vector -top-k -ef -tenant -filter -where -json" -- "$cur") ) ;;
+    batch-upsert|import) COMPREPLY=( $(compgen -W "-file -tenant -batch -json" -- "$cur") ) ;;
+    search)        COMPREPLY=( $(compgen -W "-vector -top-k -k -ef -tenant -filter -where -json" -- "$cur") ) ;;
     delete)        COMPREPLY=( $(compgen -W "-id -tenant -json" -- "$cur") ) ;;
     ping)          COMPREPLY=( $(compgen -W "-json" -- "$cur") ) ;;
     completion)    COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") ) ;;
@@ -54,7 +54,8 @@ complete -c nucladb-cli -n "__fish_use_subcommand" -a get -d "Read one vector"
 complete -c nucladb-cli -n "__fish_use_subcommand" -a update-metadata -d "Replace a vector's metadata"
 complete -c nucladb-cli -n "__fish_use_subcommand" -a list -d "Print every stored id"
 complete -c nucladb-cli -n "__fish_use_subcommand" -a count -d "Print the vector count"
-complete -c nucladb-cli -n "__fish_use_subcommand" -a batch-upsert -d "Insert or update many vectors from a file"
+complete -c nucladb-cli -n "__fish_use_subcommand" -a import -d "Add many vectors from JSON or JSON lines"
+complete -c nucladb-cli -n "__fish_use_subcommand" -a batch-upsert -d "Same as import"
 complete -c nucladb-cli -n "__fish_use_subcommand" -a search -d "Find nearest neighbors"
 complete -c nucladb-cli -n "__fish_use_subcommand" -a delete -d "Delete a vector by id"
 complete -c nucladb-cli -n "__fish_use_subcommand" -a ping -d "Check the server is reachable"
@@ -71,8 +72,8 @@ complete -c nucladb-cli -n "__fish_seen_subcommand_from update-metadata" -l id -
 complete -c nucladb-cli -n "__fish_seen_subcommand_from list" -l tenant -l page-size
 complete -c nucladb-cli -n "__fish_seen_subcommand_from count" -l tenant
 complete -c nucladb-cli -n "__fish_seen_subcommand_from insert" -l id -l vector -l tenant -l meta -l json
-complete -c nucladb-cli -n "__fish_seen_subcommand_from batch-upsert" -l file -l tenant -l json
-complete -c nucladb-cli -n "__fish_seen_subcommand_from search" -l vector -l top-k -l ef -l tenant -l filter -l where -l json
+complete -c nucladb-cli -n "__fish_seen_subcommand_from batch-upsert import" -l file -l tenant -l batch -l json
+complete -c nucladb-cli -n "__fish_seen_subcommand_from search" -l vector -l top-k -l k -l ef -l tenant -l filter -l where -l json
 complete -c nucladb-cli -n "__fish_seen_subcommand_from delete" -l id -l tenant -l json
 complete -c nucladb-cli -n "__fish_seen_subcommand_from ping" -l json
 complete -c nucladb-cli -n "__fish_seen_subcommand_from completion" -a "bash zsh fish"

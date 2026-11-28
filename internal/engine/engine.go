@@ -1260,7 +1260,7 @@ func validateMetadata(md map[string]string) error {
 
 func validateFiniteVector(v []float32, dim int) error {
 	if len(v) != dim {
-		return hnsw.ErrDimensionMismatch
+		return fmt.Errorf("%w: this tenant's vectors have %d numbers, got %d", hnsw.ErrDimensionMismatch, dim, len(v))
 	}
 	for _, x := range v {
 		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {

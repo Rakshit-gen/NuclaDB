@@ -1,6 +1,7 @@
 package hnsw
 
 import (
+	"errors"
 	"math/rand"
 	"sort"
 	"testing"
@@ -76,11 +77,11 @@ func TestInsertAndSearchExactMatch(t *testing.T) {
 
 func TestDimensionMismatch(t *testing.T) {
 	g := New(Config{Dim: 4})
-	if err := g.Insert(1, []float32{1, 2, 3}); err != ErrDimensionMismatch {
+	if err := g.Insert(1, []float32{1, 2, 3}); !errors.Is(err, ErrDimensionMismatch) {
 		t.Fatalf("expected ErrDimensionMismatch, got %v", err)
 	}
 	_ = g.Insert(1, []float32{1, 2, 3, 4})
-	if _, err := g.Search([]float32{1, 2}, 1, 10); err != ErrDimensionMismatch {
+	if _, err := g.Search([]float32{1, 2}, 1, 10); !errors.Is(err, ErrDimensionMismatch) {
 		t.Fatalf("expected ErrDimensionMismatch, got %v", err)
 	}
 }

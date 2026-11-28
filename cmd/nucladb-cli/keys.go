@@ -18,7 +18,7 @@ func runCreateKey(addr string, args []string) error {
 	admin := fs.Bool("admin", false, "make an admin key, which can manage tenants and keys")
 	ttl := fs.Duration("ttl", 0, "expire the key after this long, e.g. 720h (0 = never)")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON")
-	_ = fs.Parse(args)
+	parseArgs(fs, args)
 	var list []string
 	if *tenants != "" {
 		list = strings.Split(*tenants, ",")
@@ -45,7 +45,7 @@ func runCreateKey(addr string, args []string) error {
 func runKeys(addr string, args []string) error {
 	fs := flag.NewFlagSet("keys", flag.ExitOnError)
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON")
-	_ = fs.Parse(args)
+	parseArgs(fs, args)
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		resp, err := c.ListAPIKeys(ctx, &pb.ListAPIKeysRequest{})
 		if err != nil {
@@ -69,16 +69,16 @@ func runKeys(addr string, args []string) error {
 
 func runRevokeKey(addr string, args []string) error {
 	fs := flag.NewFlagSet("revoke-key", flag.ExitOnError)
-	id := fs.String("id", "", "key id from \"keys\", like key_0123456789abcdef (required)")
-	_ = fs.Parse(args)
-	if *id == "" {
-		return fmt.Errorf("revoke-key: -id is required")
+	id := fs.String("id", "", "key id from \"keys\", like key_0123456789abcdef (or the first argument)")
+	kid := orArg(*id, parseArgs(fs, args), 0)
+	if kid == "" {
+		return usageError("revoke-key <key-id>")
 	}
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
-		if _, err := c.RevokeAPIKey(ctx, &pb.RevokeAPIKeyRequest{Id: *id}); err != nil {
+		if _, err := c.RevokeAPIKey(ctx, &pb.RevokeAPIKeyRequest{Id: kid}); err != nil {
 			return err
 		}
-		fmt.Printf("revoked %s\n", *id)
+		fmt.Printf("revoked %s\n", kid)
 		return nil
 	})
 }
