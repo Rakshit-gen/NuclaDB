@@ -200,6 +200,11 @@ def main() -> None:
                     assert [m.id for m in c.search([1, 0], filters={"draft": True})] == ["2"]
                     assert [m.id for m in c.search([1, 0], filters={"year": 2024})] == ["1"]
                     assert c.search([1, 0], max_score=-1) == []
+                    many = c.get_many(["1", "missing", "2"])
+                    assert sorted(many) == ["1", "2"] and many["1"][1]["year"] == 2024, many
+                    first, second = c.search_batch([{"query": [1, 0], "top_k": 1}, {"query": [1, 0], "top_k": 2, "with_vectors": True}])
+                    assert len(first) == 1 and first[0].values == [] and len(second) == 2, (first, second)
+                    assert len(second[0].values) == 2, second
                     assert c.search([1, 0], filters={"tags": "db"})[0].metadata["year"] == 2024
                 assert [m.id for m in grpc_typed.search([1, 0], where=[("w", "gt", 1.0)])] == ["2"]
                 try:

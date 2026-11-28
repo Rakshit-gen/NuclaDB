@@ -762,7 +762,10 @@ type SearchRequest struct {
 	// query with nothing close comes back with fewer than top_k matches, or
 	// none. Scores are distances: 1 - cosine similarity, squared L2, or
 	// -dot product.
-	MaxScore      *float32 `protobuf:"fixed32,7,opt,name=max_score,json=maxScore,proto3,oneof" json:"max_score,omitempty"`
+	MaxScore *float32 `protobuf:"fixed32,7,opt,name=max_score,json=maxScore,proto3,oneof" json:"max_score,omitempty"`
+	// Return each match's stored vector in values. For cosine indexes that
+	// is the vector scaled to unit length.
+	WithVectors   bool `protobuf:"varint,8,opt,name=with_vectors,json=withVectors,proto3" json:"with_vectors,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -846,11 +849,20 @@ func (x *SearchRequest) GetMaxScore() float32 {
 	return 0
 }
 
+func (x *SearchRequest) GetWithVectors() bool {
+	if x != nil {
+		return x.WithVectors
+	}
+	return false
+}
+
 type ScoredVector struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Score         float32                `protobuf:"fixed32,2,opt,name=score,proto3" json:"score,omitempty"`
-	Metadata      map[string]string      `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Score    float32                `protobuf:"fixed32,2,opt,name=score,proto3" json:"score,omitempty"`
+	Metadata map[string]string      `protobuf:"bytes,3,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Only with with_vectors.
+	Values        []float32 `protobuf:"fixed32,4,rep,packed,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -906,6 +918,13 @@ func (x *ScoredVector) GetMetadata() map[string]string {
 	return nil
 }
 
+func (x *ScoredVector) GetValues() []float32 {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
 type SearchResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Matches       []*ScoredVector        `protobuf:"bytes,1,rep,name=matches,proto3" json:"matches,omitempty"`
@@ -950,6 +969,95 @@ func (x *SearchResponse) GetMatches() []*ScoredVector {
 	return nil
 }
 
+type SearchBatchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Searches      []*SearchRequest       `protobuf:"bytes,1,rep,name=searches,proto3" json:"searches,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchBatchRequest) Reset() {
+	*x = SearchBatchRequest{}
+	mi := &file_proto_nucladb_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchBatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchBatchRequest) ProtoMessage() {}
+
+func (x *SearchBatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_nucladb_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchBatchRequest.ProtoReflect.Descriptor instead.
+func (*SearchBatchRequest) Descriptor() ([]byte, []int) {
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SearchBatchRequest) GetSearches() []*SearchRequest {
+	if x != nil {
+		return x.Searches
+	}
+	return nil
+}
+
+// results[i] answers searches[i].
+type SearchBatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Results       []*SearchResponse      `protobuf:"bytes,1,rep,name=results,proto3" json:"results,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchBatchResponse) Reset() {
+	*x = SearchBatchResponse{}
+	mi := &file_proto_nucladb_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchBatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchBatchResponse) ProtoMessage() {}
+
+func (x *SearchBatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_nucladb_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchBatchResponse.ProtoReflect.Descriptor instead.
+func (*SearchBatchResponse) Descriptor() ([]byte, []int) {
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SearchBatchResponse) GetResults() []*SearchResponse {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
 type GetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -960,7 +1068,7 @@ type GetRequest struct {
 
 func (x *GetRequest) Reset() {
 	*x = GetRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[14]
+	mi := &file_proto_nucladb_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -972,7 +1080,7 @@ func (x *GetRequest) String() string {
 func (*GetRequest) ProtoMessage() {}
 
 func (x *GetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[14]
+	mi := &file_proto_nucladb_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -985,7 +1093,7 @@ func (x *GetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
 func (*GetRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{14}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetRequest) GetId() string {
@@ -1013,7 +1121,7 @@ type GetResponse struct {
 
 func (x *GetResponse) Reset() {
 	*x = GetResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[15]
+	mi := &file_proto_nucladb_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1025,7 +1133,7 @@ func (x *GetResponse) String() string {
 func (*GetResponse) ProtoMessage() {}
 
 func (x *GetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[15]
+	mi := &file_proto_nucladb_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1038,12 +1146,117 @@ func (x *GetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResponse.ProtoReflect.Descriptor instead.
 func (*GetResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{15}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetResponse) GetVector() *Vector {
 	if x != nil {
 		return x.Vector
+	}
+	return nil
+}
+
+type GetBatchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ids           []string               `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
+	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBatchRequest) Reset() {
+	*x = GetBatchRequest{}
+	mi := &file_proto_nucladb_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBatchRequest) ProtoMessage() {}
+
+func (x *GetBatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_nucladb_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBatchRequest.ProtoReflect.Descriptor instead.
+func (*GetBatchRequest) Descriptor() ([]byte, []int) {
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *GetBatchRequest) GetIds() []string {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+func (x *GetBatchRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+// vectors holds the ids that exist, in request order; missing the rest.
+type GetBatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Vectors       []*Vector              `protobuf:"bytes,1,rep,name=vectors,proto3" json:"vectors,omitempty"`
+	Missing       []string               `protobuf:"bytes,2,rep,name=missing,proto3" json:"missing,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBatchResponse) Reset() {
+	*x = GetBatchResponse{}
+	mi := &file_proto_nucladb_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBatchResponse) ProtoMessage() {}
+
+func (x *GetBatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_nucladb_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBatchResponse.ProtoReflect.Descriptor instead.
+func (*GetBatchResponse) Descriptor() ([]byte, []int) {
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetBatchResponse) GetVectors() []*Vector {
+	if x != nil {
+		return x.Vectors
+	}
+	return nil
+}
+
+func (x *GetBatchResponse) GetMissing() []string {
+	if x != nil {
+		return x.Missing
 	}
 	return nil
 }
@@ -1062,7 +1275,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[16]
+	mi := &file_proto_nucladb_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1074,7 +1287,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[16]
+	mi := &file_proto_nucladb_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1087,7 +1300,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{16}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListRequest) GetTenantId() string {
@@ -1122,7 +1335,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[17]
+	mi := &file_proto_nucladb_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1134,7 +1347,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[17]
+	mi := &file_proto_nucladb_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1147,7 +1360,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{17}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListResponse) GetIds() []string {
@@ -1173,7 +1386,7 @@ type CountRequest struct {
 
 func (x *CountRequest) Reset() {
 	*x = CountRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[18]
+	mi := &file_proto_nucladb_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1185,7 +1398,7 @@ func (x *CountRequest) String() string {
 func (*CountRequest) ProtoMessage() {}
 
 func (x *CountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[18]
+	mi := &file_proto_nucladb_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1198,7 +1411,7 @@ func (x *CountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CountRequest.ProtoReflect.Descriptor instead.
 func (*CountRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{18}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CountRequest) GetTenantId() string {
@@ -1217,7 +1430,7 @@ type CountResponse struct {
 
 func (x *CountResponse) Reset() {
 	*x = CountResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[19]
+	mi := &file_proto_nucladb_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1229,7 +1442,7 @@ func (x *CountResponse) String() string {
 func (*CountResponse) ProtoMessage() {}
 
 func (x *CountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[19]
+	mi := &file_proto_nucladb_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1242,7 +1455,7 @@ func (x *CountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CountResponse.ProtoReflect.Descriptor instead.
 func (*CountResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{19}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CountResponse) GetCount() int64 {
@@ -1264,7 +1477,7 @@ type UpdateMetadataRequest struct {
 
 func (x *UpdateMetadataRequest) Reset() {
 	*x = UpdateMetadataRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[20]
+	mi := &file_proto_nucladb_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1276,7 +1489,7 @@ func (x *UpdateMetadataRequest) String() string {
 func (*UpdateMetadataRequest) ProtoMessage() {}
 
 func (x *UpdateMetadataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[20]
+	mi := &file_proto_nucladb_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1289,7 +1502,7 @@ func (x *UpdateMetadataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMetadataRequest.ProtoReflect.Descriptor instead.
 func (*UpdateMetadataRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{20}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *UpdateMetadataRequest) GetId() string {
@@ -1321,7 +1534,7 @@ type UpdateMetadataResponse struct {
 
 func (x *UpdateMetadataResponse) Reset() {
 	*x = UpdateMetadataResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[21]
+	mi := &file_proto_nucladb_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1546,7 @@ func (x *UpdateMetadataResponse) String() string {
 func (*UpdateMetadataResponse) ProtoMessage() {}
 
 func (x *UpdateMetadataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[21]
+	mi := &file_proto_nucladb_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1559,7 @@ func (x *UpdateMetadataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMetadataResponse.ProtoReflect.Descriptor instead.
 func (*UpdateMetadataResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{21}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{25}
 }
 
 type DeleteTenantRequest struct {
@@ -1358,7 +1571,7 @@ type DeleteTenantRequest struct {
 
 func (x *DeleteTenantRequest) Reset() {
 	*x = DeleteTenantRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[22]
+	mi := &file_proto_nucladb_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1370,7 +1583,7 @@ func (x *DeleteTenantRequest) String() string {
 func (*DeleteTenantRequest) ProtoMessage() {}
 
 func (x *DeleteTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[22]
+	mi := &file_proto_nucladb_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1383,7 +1596,7 @@ func (x *DeleteTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTenantRequest.ProtoReflect.Descriptor instead.
 func (*DeleteTenantRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{22}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *DeleteTenantRequest) GetTenantId() string {
@@ -1401,7 +1614,7 @@ type DeleteTenantResponse struct {
 
 func (x *DeleteTenantResponse) Reset() {
 	*x = DeleteTenantResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[23]
+	mi := &file_proto_nucladb_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1413,7 +1626,7 @@ func (x *DeleteTenantResponse) String() string {
 func (*DeleteTenantResponse) ProtoMessage() {}
 
 func (x *DeleteTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[23]
+	mi := &file_proto_nucladb_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1426,7 +1639,7 @@ func (x *DeleteTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTenantResponse.ProtoReflect.Descriptor instead.
 func (*DeleteTenantResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{23}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{27}
 }
 
 type SetQuotaRequest struct {
@@ -1439,7 +1652,7 @@ type SetQuotaRequest struct {
 
 func (x *SetQuotaRequest) Reset() {
 	*x = SetQuotaRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[24]
+	mi := &file_proto_nucladb_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1451,7 +1664,7 @@ func (x *SetQuotaRequest) String() string {
 func (*SetQuotaRequest) ProtoMessage() {}
 
 func (x *SetQuotaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[24]
+	mi := &file_proto_nucladb_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1464,7 +1677,7 @@ func (x *SetQuotaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetQuotaRequest.ProtoReflect.Descriptor instead.
 func (*SetQuotaRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{24}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SetQuotaRequest) GetTenantId() string {
@@ -1489,7 +1702,7 @@ type SetQuotaResponse struct {
 
 func (x *SetQuotaResponse) Reset() {
 	*x = SetQuotaResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[25]
+	mi := &file_proto_nucladb_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1501,7 +1714,7 @@ func (x *SetQuotaResponse) String() string {
 func (*SetQuotaResponse) ProtoMessage() {}
 
 func (x *SetQuotaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[25]
+	mi := &file_proto_nucladb_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1514,7 +1727,7 @@ func (x *SetQuotaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetQuotaResponse.ProtoReflect.Descriptor instead.
 func (*SetQuotaResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{25}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{29}
 }
 
 type ListTenantsRequest struct {
@@ -1525,7 +1738,7 @@ type ListTenantsRequest struct {
 
 func (x *ListTenantsRequest) Reset() {
 	*x = ListTenantsRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[26]
+	mi := &file_proto_nucladb_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1537,7 +1750,7 @@ func (x *ListTenantsRequest) String() string {
 func (*ListTenantsRequest) ProtoMessage() {}
 
 func (x *ListTenantsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[26]
+	mi := &file_proto_nucladb_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1550,7 +1763,7 @@ func (x *ListTenantsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantsRequest.ProtoReflect.Descriptor instead.
 func (*ListTenantsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{26}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{30}
 }
 
 type TenantInfo struct {
@@ -1573,7 +1786,7 @@ type TenantInfo struct {
 
 func (x *TenantInfo) Reset() {
 	*x = TenantInfo{}
-	mi := &file_proto_nucladb_proto_msgTypes[27]
+	mi := &file_proto_nucladb_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1585,7 +1798,7 @@ func (x *TenantInfo) String() string {
 func (*TenantInfo) ProtoMessage() {}
 
 func (x *TenantInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[27]
+	mi := &file_proto_nucladb_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1598,7 +1811,7 @@ func (x *TenantInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantInfo.ProtoReflect.Descriptor instead.
 func (*TenantInfo) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{27}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *TenantInfo) GetTenantId() string {
@@ -1666,7 +1879,7 @@ type ListTenantsResponse struct {
 
 func (x *ListTenantsResponse) Reset() {
 	*x = ListTenantsResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[28]
+	mi := &file_proto_nucladb_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1678,7 +1891,7 @@ func (x *ListTenantsResponse) String() string {
 func (*ListTenantsResponse) ProtoMessage() {}
 
 func (x *ListTenantsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[28]
+	mi := &file_proto_nucladb_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1691,7 +1904,7 @@ func (x *ListTenantsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantsResponse.ProtoReflect.Descriptor instead.
 func (*ListTenantsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{28}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ListTenantsResponse) GetTenants() []*TenantInfo {
@@ -1715,7 +1928,7 @@ type CreateAPIKeyRequest struct {
 
 func (x *CreateAPIKeyRequest) Reset() {
 	*x = CreateAPIKeyRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[29]
+	mi := &file_proto_nucladb_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1727,7 +1940,7 @@ func (x *CreateAPIKeyRequest) String() string {
 func (*CreateAPIKeyRequest) ProtoMessage() {}
 
 func (x *CreateAPIKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[29]
+	mi := &file_proto_nucladb_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1740,7 +1953,7 @@ func (x *CreateAPIKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAPIKeyRequest.ProtoReflect.Descriptor instead.
 func (*CreateAPIKeyRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{29}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CreateAPIKeyRequest) GetName() string {
@@ -1786,7 +1999,7 @@ type APIKeyInfo struct {
 
 func (x *APIKeyInfo) Reset() {
 	*x = APIKeyInfo{}
-	mi := &file_proto_nucladb_proto_msgTypes[30]
+	mi := &file_proto_nucladb_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1798,7 +2011,7 @@ func (x *APIKeyInfo) String() string {
 func (*APIKeyInfo) ProtoMessage() {}
 
 func (x *APIKeyInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[30]
+	mi := &file_proto_nucladb_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1811,7 +2024,7 @@ func (x *APIKeyInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use APIKeyInfo.ProtoReflect.Descriptor instead.
 func (*APIKeyInfo) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{30}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *APIKeyInfo) GetId() string {
@@ -1867,7 +2080,7 @@ type CreateAPIKeyResponse struct {
 
 func (x *CreateAPIKeyResponse) Reset() {
 	*x = CreateAPIKeyResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[31]
+	mi := &file_proto_nucladb_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1879,7 +2092,7 @@ func (x *CreateAPIKeyResponse) String() string {
 func (*CreateAPIKeyResponse) ProtoMessage() {}
 
 func (x *CreateAPIKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[31]
+	mi := &file_proto_nucladb_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1892,7 +2105,7 @@ func (x *CreateAPIKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAPIKeyResponse.ProtoReflect.Descriptor instead.
 func (*CreateAPIKeyResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{31}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *CreateAPIKeyResponse) GetKey() string {
@@ -1917,7 +2130,7 @@ type ListAPIKeysRequest struct {
 
 func (x *ListAPIKeysRequest) Reset() {
 	*x = ListAPIKeysRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[32]
+	mi := &file_proto_nucladb_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1929,7 +2142,7 @@ func (x *ListAPIKeysRequest) String() string {
 func (*ListAPIKeysRequest) ProtoMessage() {}
 
 func (x *ListAPIKeysRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[32]
+	mi := &file_proto_nucladb_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1942,7 +2155,7 @@ func (x *ListAPIKeysRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAPIKeysRequest.ProtoReflect.Descriptor instead.
 func (*ListAPIKeysRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{32}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{36}
 }
 
 type ListAPIKeysResponse struct {
@@ -1954,7 +2167,7 @@ type ListAPIKeysResponse struct {
 
 func (x *ListAPIKeysResponse) Reset() {
 	*x = ListAPIKeysResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[33]
+	mi := &file_proto_nucladb_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1966,7 +2179,7 @@ func (x *ListAPIKeysResponse) String() string {
 func (*ListAPIKeysResponse) ProtoMessage() {}
 
 func (x *ListAPIKeysResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[33]
+	mi := &file_proto_nucladb_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1979,7 +2192,7 @@ func (x *ListAPIKeysResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAPIKeysResponse.ProtoReflect.Descriptor instead.
 func (*ListAPIKeysResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{33}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ListAPIKeysResponse) GetKeys() []*APIKeyInfo {
@@ -1998,7 +2211,7 @@ type RevokeAPIKeyRequest struct {
 
 func (x *RevokeAPIKeyRequest) Reset() {
 	*x = RevokeAPIKeyRequest{}
-	mi := &file_proto_nucladb_proto_msgTypes[34]
+	mi := &file_proto_nucladb_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2010,7 +2223,7 @@ func (x *RevokeAPIKeyRequest) String() string {
 func (*RevokeAPIKeyRequest) ProtoMessage() {}
 
 func (x *RevokeAPIKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[34]
+	mi := &file_proto_nucladb_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2023,7 +2236,7 @@ func (x *RevokeAPIKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeAPIKeyRequest.ProtoReflect.Descriptor instead.
 func (*RevokeAPIKeyRequest) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{34}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *RevokeAPIKeyRequest) GetId() string {
@@ -2041,7 +2254,7 @@ type RevokeAPIKeyResponse struct {
 
 func (x *RevokeAPIKeyResponse) Reset() {
 	*x = RevokeAPIKeyResponse{}
-	mi := &file_proto_nucladb_proto_msgTypes[35]
+	mi := &file_proto_nucladb_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2053,7 +2266,7 @@ func (x *RevokeAPIKeyResponse) String() string {
 func (*RevokeAPIKeyResponse) ProtoMessage() {}
 
 func (x *RevokeAPIKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_nucladb_proto_msgTypes[35]
+	mi := &file_proto_nucladb_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2066,7 +2279,7 @@ func (x *RevokeAPIKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeAPIKeyResponse.ProtoReflect.Descriptor instead.
 func (*RevokeAPIKeyResponse) Descriptor() ([]byte, []int) {
-	return file_proto_nucladb_proto_rawDescGZIP(), []int{35}
+	return file_proto_nucladb_proto_rawDescGZIP(), []int{39}
 }
 
 var File_proto_nucladb_proto protoreflect.FileDescriptor
@@ -2113,7 +2326,7 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12$\n" +
 	"\x02op\x18\x03 \x01(\x0e2\x14.nucladb.v1.FilterOpR\x02op\x12\x16\n" +
-	"\x06values\x18\x04 \x03(\tR\x06values\"\x8e\x02\n" +
+	"\x06values\x18\x04 \x03(\tR\x06values\"\xb1\x02\n" +
 	"\rSearchRequest\x12\x14\n" +
 	"\x05query\x18\x01 \x03(\x02R\x05query\x12\x13\n" +
 	"\x05top_k\x18\x02 \x01(\x05R\x04topK\x122\n" +
@@ -2121,24 +2334,36 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\tef_search\x18\x04 \x01(\x05R\befSearch\x124\n" +
 	"\afilters\x18\x05 \x03(\v2\x1a.nucladb.v1.MetadataFilterR\afilters\x12\x1b\n" +
 	"\ttenant_id\x18\x06 \x01(\tR\btenantId\x12 \n" +
-	"\tmax_score\x18\a \x01(\x02H\x00R\bmaxScore\x88\x01\x01B\f\n" +
+	"\tmax_score\x18\a \x01(\x02H\x00R\bmaxScore\x88\x01\x01\x12!\n" +
+	"\fwith_vectors\x18\b \x01(\bR\vwithVectorsB\f\n" +
 	"\n" +
-	"_max_score\"\xb5\x01\n" +
+	"_max_score\"\xcd\x01\n" +
 	"\fScoredVector\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x02R\x05score\x12B\n" +
-	"\bmetadata\x18\x03 \x03(\v2&.nucladb.v1.ScoredVector.MetadataEntryR\bmetadata\x1a;\n" +
+	"\bmetadata\x18\x03 \x03(\v2&.nucladb.v1.ScoredVector.MetadataEntryR\bmetadata\x12\x16\n" +
+	"\x06values\x18\x04 \x03(\x02R\x06values\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"D\n" +
 	"\x0eSearchResponse\x122\n" +
-	"\amatches\x18\x01 \x03(\v2\x18.nucladb.v1.ScoredVectorR\amatches\"9\n" +
+	"\amatches\x18\x01 \x03(\v2\x18.nucladb.v1.ScoredVectorR\amatches\"K\n" +
+	"\x12SearchBatchRequest\x125\n" +
+	"\bsearches\x18\x01 \x03(\v2\x19.nucladb.v1.SearchRequestR\bsearches\"K\n" +
+	"\x13SearchBatchResponse\x124\n" +
+	"\aresults\x18\x01 \x03(\v2\x1a.nucladb.v1.SearchResponseR\aresults\"9\n" +
 	"\n" +
 	"GetRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"9\n" +
 	"\vGetResponse\x12*\n" +
-	"\x06vector\x18\x01 \x01(\v2\x12.nucladb.v1.VectorR\x06vector\"f\n" +
+	"\x06vector\x18\x01 \x01(\v2\x12.nucladb.v1.VectorR\x06vector\"@\n" +
+	"\x0fGetBatchRequest\x12\x10\n" +
+	"\x03ids\x18\x01 \x03(\tR\x03ids\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"Z\n" +
+	"\x10GetBatchResponse\x12,\n" +
+	"\avectors\x18\x01 \x03(\v2\x12.nucladb.v1.VectorR\avectors\x12\x18\n" +
+	"\amissing\x18\x02 \x03(\tR\amissing\"f\n" +
 	"\vListRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
@@ -2217,14 +2442,16 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\rFILTER_OP_GTE\x10\x05\x12\x10\n" +
 	"\fFILTER_OP_LT\x10\x06\x12\x11\n" +
 	"\rFILTER_OP_LTE\x10\a\x12\x14\n" +
-	"\x10FILTER_OP_EXISTS\x10\b2\xd9\b\n" +
+	"\x10FILTER_OP_EXISTS\x10\b2\xf0\t\n" +
 	"\aNuclaDB\x12Q\n" +
 	"\fCreateTenant\x12\x1f.nucladb.v1.CreateTenantRequest\x1a .nucladb.v1.CreateTenantResponse\x12?\n" +
 	"\x06Insert\x12\x19.nucladb.v1.InsertRequest\x1a\x1a.nucladb.v1.InsertResponse\x12N\n" +
 	"\vBatchUpsert\x12\x1e.nucladb.v1.BatchUpsertRequest\x1a\x1f.nucladb.v1.BatchUpsertResponse\x12?\n" +
 	"\x06Delete\x12\x19.nucladb.v1.DeleteRequest\x1a\x1a.nucladb.v1.DeleteResponse\x12?\n" +
-	"\x06Search\x12\x19.nucladb.v1.SearchRequest\x1a\x1a.nucladb.v1.SearchResponse\x126\n" +
-	"\x03Get\x12\x16.nucladb.v1.GetRequest\x1a\x17.nucladb.v1.GetResponse\x129\n" +
+	"\x06Search\x12\x19.nucladb.v1.SearchRequest\x1a\x1a.nucladb.v1.SearchResponse\x12N\n" +
+	"\vSearchBatch\x12\x1e.nucladb.v1.SearchBatchRequest\x1a\x1f.nucladb.v1.SearchBatchResponse\x126\n" +
+	"\x03Get\x12\x16.nucladb.v1.GetRequest\x1a\x17.nucladb.v1.GetResponse\x12E\n" +
+	"\bGetBatch\x12\x1b.nucladb.v1.GetBatchRequest\x1a\x1c.nucladb.v1.GetBatchResponse\x129\n" +
 	"\x04List\x12\x17.nucladb.v1.ListRequest\x1a\x18.nucladb.v1.ListResponse\x12<\n" +
 	"\x05Count\x12\x18.nucladb.v1.CountRequest\x1a\x19.nucladb.v1.CountResponse\x12W\n" +
 	"\x0eUpdateMetadata\x12!.nucladb.v1.UpdateMetadataRequest\x1a\".nucladb.v1.UpdateMetadataResponse\x12Q\n" +
@@ -2248,7 +2475,7 @@ func file_proto_nucladb_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_nucladb_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_proto_nucladb_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_proto_nucladb_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
 var file_proto_nucladb_proto_goTypes = []any{
 	(DistanceMetric)(0),            // 0: nucladb.v1.DistanceMetric
 	(FilterOp)(0),                  // 1: nucladb.v1.FilterOp
@@ -2266,86 +2493,97 @@ var file_proto_nucladb_proto_goTypes = []any{
 	(*SearchRequest)(nil),          // 13: nucladb.v1.SearchRequest
 	(*ScoredVector)(nil),           // 14: nucladb.v1.ScoredVector
 	(*SearchResponse)(nil),         // 15: nucladb.v1.SearchResponse
-	(*GetRequest)(nil),             // 16: nucladb.v1.GetRequest
-	(*GetResponse)(nil),            // 17: nucladb.v1.GetResponse
-	(*ListRequest)(nil),            // 18: nucladb.v1.ListRequest
-	(*ListResponse)(nil),           // 19: nucladb.v1.ListResponse
-	(*CountRequest)(nil),           // 20: nucladb.v1.CountRequest
-	(*CountResponse)(nil),          // 21: nucladb.v1.CountResponse
-	(*UpdateMetadataRequest)(nil),  // 22: nucladb.v1.UpdateMetadataRequest
-	(*UpdateMetadataResponse)(nil), // 23: nucladb.v1.UpdateMetadataResponse
-	(*DeleteTenantRequest)(nil),    // 24: nucladb.v1.DeleteTenantRequest
-	(*DeleteTenantResponse)(nil),   // 25: nucladb.v1.DeleteTenantResponse
-	(*SetQuotaRequest)(nil),        // 26: nucladb.v1.SetQuotaRequest
-	(*SetQuotaResponse)(nil),       // 27: nucladb.v1.SetQuotaResponse
-	(*ListTenantsRequest)(nil),     // 28: nucladb.v1.ListTenantsRequest
-	(*TenantInfo)(nil),             // 29: nucladb.v1.TenantInfo
-	(*ListTenantsResponse)(nil),    // 30: nucladb.v1.ListTenantsResponse
-	(*CreateAPIKeyRequest)(nil),    // 31: nucladb.v1.CreateAPIKeyRequest
-	(*APIKeyInfo)(nil),             // 32: nucladb.v1.APIKeyInfo
-	(*CreateAPIKeyResponse)(nil),   // 33: nucladb.v1.CreateAPIKeyResponse
-	(*ListAPIKeysRequest)(nil),     // 34: nucladb.v1.ListAPIKeysRequest
-	(*ListAPIKeysResponse)(nil),    // 35: nucladb.v1.ListAPIKeysResponse
-	(*RevokeAPIKeyRequest)(nil),    // 36: nucladb.v1.RevokeAPIKeyRequest
-	(*RevokeAPIKeyResponse)(nil),   // 37: nucladb.v1.RevokeAPIKeyResponse
-	nil,                            // 38: nucladb.v1.Vector.MetadataEntry
-	nil,                            // 39: nucladb.v1.ScoredVector.MetadataEntry
-	nil,                            // 40: nucladb.v1.UpdateMetadataRequest.MetadataEntry
+	(*SearchBatchRequest)(nil),     // 16: nucladb.v1.SearchBatchRequest
+	(*SearchBatchResponse)(nil),    // 17: nucladb.v1.SearchBatchResponse
+	(*GetRequest)(nil),             // 18: nucladb.v1.GetRequest
+	(*GetResponse)(nil),            // 19: nucladb.v1.GetResponse
+	(*GetBatchRequest)(nil),        // 20: nucladb.v1.GetBatchRequest
+	(*GetBatchResponse)(nil),       // 21: nucladb.v1.GetBatchResponse
+	(*ListRequest)(nil),            // 22: nucladb.v1.ListRequest
+	(*ListResponse)(nil),           // 23: nucladb.v1.ListResponse
+	(*CountRequest)(nil),           // 24: nucladb.v1.CountRequest
+	(*CountResponse)(nil),          // 25: nucladb.v1.CountResponse
+	(*UpdateMetadataRequest)(nil),  // 26: nucladb.v1.UpdateMetadataRequest
+	(*UpdateMetadataResponse)(nil), // 27: nucladb.v1.UpdateMetadataResponse
+	(*DeleteTenantRequest)(nil),    // 28: nucladb.v1.DeleteTenantRequest
+	(*DeleteTenantResponse)(nil),   // 29: nucladb.v1.DeleteTenantResponse
+	(*SetQuotaRequest)(nil),        // 30: nucladb.v1.SetQuotaRequest
+	(*SetQuotaResponse)(nil),       // 31: nucladb.v1.SetQuotaResponse
+	(*ListTenantsRequest)(nil),     // 32: nucladb.v1.ListTenantsRequest
+	(*TenantInfo)(nil),             // 33: nucladb.v1.TenantInfo
+	(*ListTenantsResponse)(nil),    // 34: nucladb.v1.ListTenantsResponse
+	(*CreateAPIKeyRequest)(nil),    // 35: nucladb.v1.CreateAPIKeyRequest
+	(*APIKeyInfo)(nil),             // 36: nucladb.v1.APIKeyInfo
+	(*CreateAPIKeyResponse)(nil),   // 37: nucladb.v1.CreateAPIKeyResponse
+	(*ListAPIKeysRequest)(nil),     // 38: nucladb.v1.ListAPIKeysRequest
+	(*ListAPIKeysResponse)(nil),    // 39: nucladb.v1.ListAPIKeysResponse
+	(*RevokeAPIKeyRequest)(nil),    // 40: nucladb.v1.RevokeAPIKeyRequest
+	(*RevokeAPIKeyResponse)(nil),   // 41: nucladb.v1.RevokeAPIKeyResponse
+	nil,                            // 42: nucladb.v1.Vector.MetadataEntry
+	nil,                            // 43: nucladb.v1.ScoredVector.MetadataEntry
+	nil,                            // 44: nucladb.v1.UpdateMetadataRequest.MetadataEntry
 }
 var file_proto_nucladb_proto_depIdxs = []int32{
 	2,  // 0: nucladb.v1.CreateTenantRequest.quota:type_name -> nucladb.v1.TenantQuota
 	0,  // 1: nucladb.v1.CreateTenantRequest.metric:type_name -> nucladb.v1.DistanceMetric
-	38, // 2: nucladb.v1.Vector.metadata:type_name -> nucladb.v1.Vector.MetadataEntry
+	42, // 2: nucladb.v1.Vector.metadata:type_name -> nucladb.v1.Vector.MetadataEntry
 	5,  // 3: nucladb.v1.InsertRequest.vector:type_name -> nucladb.v1.Vector
 	5,  // 4: nucladb.v1.BatchUpsertRequest.vectors:type_name -> nucladb.v1.Vector
 	1,  // 5: nucladb.v1.MetadataFilter.op:type_name -> nucladb.v1.FilterOp
 	0,  // 6: nucladb.v1.SearchRequest.metric:type_name -> nucladb.v1.DistanceMetric
 	12, // 7: nucladb.v1.SearchRequest.filters:type_name -> nucladb.v1.MetadataFilter
-	39, // 8: nucladb.v1.ScoredVector.metadata:type_name -> nucladb.v1.ScoredVector.MetadataEntry
+	43, // 8: nucladb.v1.ScoredVector.metadata:type_name -> nucladb.v1.ScoredVector.MetadataEntry
 	14, // 9: nucladb.v1.SearchResponse.matches:type_name -> nucladb.v1.ScoredVector
-	5,  // 10: nucladb.v1.GetResponse.vector:type_name -> nucladb.v1.Vector
-	40, // 11: nucladb.v1.UpdateMetadataRequest.metadata:type_name -> nucladb.v1.UpdateMetadataRequest.MetadataEntry
-	2,  // 12: nucladb.v1.SetQuotaRequest.quota:type_name -> nucladb.v1.TenantQuota
-	2,  // 13: nucladb.v1.TenantInfo.quota:type_name -> nucladb.v1.TenantQuota
-	0,  // 14: nucladb.v1.TenantInfo.metric:type_name -> nucladb.v1.DistanceMetric
-	29, // 15: nucladb.v1.ListTenantsResponse.tenants:type_name -> nucladb.v1.TenantInfo
-	32, // 16: nucladb.v1.CreateAPIKeyResponse.info:type_name -> nucladb.v1.APIKeyInfo
-	32, // 17: nucladb.v1.ListAPIKeysResponse.keys:type_name -> nucladb.v1.APIKeyInfo
-	3,  // 18: nucladb.v1.NuclaDB.CreateTenant:input_type -> nucladb.v1.CreateTenantRequest
-	6,  // 19: nucladb.v1.NuclaDB.Insert:input_type -> nucladb.v1.InsertRequest
-	8,  // 20: nucladb.v1.NuclaDB.BatchUpsert:input_type -> nucladb.v1.BatchUpsertRequest
-	10, // 21: nucladb.v1.NuclaDB.Delete:input_type -> nucladb.v1.DeleteRequest
-	13, // 22: nucladb.v1.NuclaDB.Search:input_type -> nucladb.v1.SearchRequest
-	16, // 23: nucladb.v1.NuclaDB.Get:input_type -> nucladb.v1.GetRequest
-	18, // 24: nucladb.v1.NuclaDB.List:input_type -> nucladb.v1.ListRequest
-	20, // 25: nucladb.v1.NuclaDB.Count:input_type -> nucladb.v1.CountRequest
-	22, // 26: nucladb.v1.NuclaDB.UpdateMetadata:input_type -> nucladb.v1.UpdateMetadataRequest
-	24, // 27: nucladb.v1.NuclaDB.DeleteTenant:input_type -> nucladb.v1.DeleteTenantRequest
-	26, // 28: nucladb.v1.NuclaDB.SetQuota:input_type -> nucladb.v1.SetQuotaRequest
-	28, // 29: nucladb.v1.NuclaDB.ListTenants:input_type -> nucladb.v1.ListTenantsRequest
-	31, // 30: nucladb.v1.NuclaDB.CreateAPIKey:input_type -> nucladb.v1.CreateAPIKeyRequest
-	34, // 31: nucladb.v1.NuclaDB.ListAPIKeys:input_type -> nucladb.v1.ListAPIKeysRequest
-	36, // 32: nucladb.v1.NuclaDB.RevokeAPIKey:input_type -> nucladb.v1.RevokeAPIKeyRequest
-	4,  // 33: nucladb.v1.NuclaDB.CreateTenant:output_type -> nucladb.v1.CreateTenantResponse
-	7,  // 34: nucladb.v1.NuclaDB.Insert:output_type -> nucladb.v1.InsertResponse
-	9,  // 35: nucladb.v1.NuclaDB.BatchUpsert:output_type -> nucladb.v1.BatchUpsertResponse
-	11, // 36: nucladb.v1.NuclaDB.Delete:output_type -> nucladb.v1.DeleteResponse
-	15, // 37: nucladb.v1.NuclaDB.Search:output_type -> nucladb.v1.SearchResponse
-	17, // 38: nucladb.v1.NuclaDB.Get:output_type -> nucladb.v1.GetResponse
-	19, // 39: nucladb.v1.NuclaDB.List:output_type -> nucladb.v1.ListResponse
-	21, // 40: nucladb.v1.NuclaDB.Count:output_type -> nucladb.v1.CountResponse
-	23, // 41: nucladb.v1.NuclaDB.UpdateMetadata:output_type -> nucladb.v1.UpdateMetadataResponse
-	25, // 42: nucladb.v1.NuclaDB.DeleteTenant:output_type -> nucladb.v1.DeleteTenantResponse
-	27, // 43: nucladb.v1.NuclaDB.SetQuota:output_type -> nucladb.v1.SetQuotaResponse
-	30, // 44: nucladb.v1.NuclaDB.ListTenants:output_type -> nucladb.v1.ListTenantsResponse
-	33, // 45: nucladb.v1.NuclaDB.CreateAPIKey:output_type -> nucladb.v1.CreateAPIKeyResponse
-	35, // 46: nucladb.v1.NuclaDB.ListAPIKeys:output_type -> nucladb.v1.ListAPIKeysResponse
-	37, // 47: nucladb.v1.NuclaDB.RevokeAPIKey:output_type -> nucladb.v1.RevokeAPIKeyResponse
-	33, // [33:48] is the sub-list for method output_type
-	18, // [18:33] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	13, // 10: nucladb.v1.SearchBatchRequest.searches:type_name -> nucladb.v1.SearchRequest
+	15, // 11: nucladb.v1.SearchBatchResponse.results:type_name -> nucladb.v1.SearchResponse
+	5,  // 12: nucladb.v1.GetResponse.vector:type_name -> nucladb.v1.Vector
+	5,  // 13: nucladb.v1.GetBatchResponse.vectors:type_name -> nucladb.v1.Vector
+	44, // 14: nucladb.v1.UpdateMetadataRequest.metadata:type_name -> nucladb.v1.UpdateMetadataRequest.MetadataEntry
+	2,  // 15: nucladb.v1.SetQuotaRequest.quota:type_name -> nucladb.v1.TenantQuota
+	2,  // 16: nucladb.v1.TenantInfo.quota:type_name -> nucladb.v1.TenantQuota
+	0,  // 17: nucladb.v1.TenantInfo.metric:type_name -> nucladb.v1.DistanceMetric
+	33, // 18: nucladb.v1.ListTenantsResponse.tenants:type_name -> nucladb.v1.TenantInfo
+	36, // 19: nucladb.v1.CreateAPIKeyResponse.info:type_name -> nucladb.v1.APIKeyInfo
+	36, // 20: nucladb.v1.ListAPIKeysResponse.keys:type_name -> nucladb.v1.APIKeyInfo
+	3,  // 21: nucladb.v1.NuclaDB.CreateTenant:input_type -> nucladb.v1.CreateTenantRequest
+	6,  // 22: nucladb.v1.NuclaDB.Insert:input_type -> nucladb.v1.InsertRequest
+	8,  // 23: nucladb.v1.NuclaDB.BatchUpsert:input_type -> nucladb.v1.BatchUpsertRequest
+	10, // 24: nucladb.v1.NuclaDB.Delete:input_type -> nucladb.v1.DeleteRequest
+	13, // 25: nucladb.v1.NuclaDB.Search:input_type -> nucladb.v1.SearchRequest
+	16, // 26: nucladb.v1.NuclaDB.SearchBatch:input_type -> nucladb.v1.SearchBatchRequest
+	18, // 27: nucladb.v1.NuclaDB.Get:input_type -> nucladb.v1.GetRequest
+	20, // 28: nucladb.v1.NuclaDB.GetBatch:input_type -> nucladb.v1.GetBatchRequest
+	22, // 29: nucladb.v1.NuclaDB.List:input_type -> nucladb.v1.ListRequest
+	24, // 30: nucladb.v1.NuclaDB.Count:input_type -> nucladb.v1.CountRequest
+	26, // 31: nucladb.v1.NuclaDB.UpdateMetadata:input_type -> nucladb.v1.UpdateMetadataRequest
+	28, // 32: nucladb.v1.NuclaDB.DeleteTenant:input_type -> nucladb.v1.DeleteTenantRequest
+	30, // 33: nucladb.v1.NuclaDB.SetQuota:input_type -> nucladb.v1.SetQuotaRequest
+	32, // 34: nucladb.v1.NuclaDB.ListTenants:input_type -> nucladb.v1.ListTenantsRequest
+	35, // 35: nucladb.v1.NuclaDB.CreateAPIKey:input_type -> nucladb.v1.CreateAPIKeyRequest
+	38, // 36: nucladb.v1.NuclaDB.ListAPIKeys:input_type -> nucladb.v1.ListAPIKeysRequest
+	40, // 37: nucladb.v1.NuclaDB.RevokeAPIKey:input_type -> nucladb.v1.RevokeAPIKeyRequest
+	4,  // 38: nucladb.v1.NuclaDB.CreateTenant:output_type -> nucladb.v1.CreateTenantResponse
+	7,  // 39: nucladb.v1.NuclaDB.Insert:output_type -> nucladb.v1.InsertResponse
+	9,  // 40: nucladb.v1.NuclaDB.BatchUpsert:output_type -> nucladb.v1.BatchUpsertResponse
+	11, // 41: nucladb.v1.NuclaDB.Delete:output_type -> nucladb.v1.DeleteResponse
+	15, // 42: nucladb.v1.NuclaDB.Search:output_type -> nucladb.v1.SearchResponse
+	17, // 43: nucladb.v1.NuclaDB.SearchBatch:output_type -> nucladb.v1.SearchBatchResponse
+	19, // 44: nucladb.v1.NuclaDB.Get:output_type -> nucladb.v1.GetResponse
+	21, // 45: nucladb.v1.NuclaDB.GetBatch:output_type -> nucladb.v1.GetBatchResponse
+	23, // 46: nucladb.v1.NuclaDB.List:output_type -> nucladb.v1.ListResponse
+	25, // 47: nucladb.v1.NuclaDB.Count:output_type -> nucladb.v1.CountResponse
+	27, // 48: nucladb.v1.NuclaDB.UpdateMetadata:output_type -> nucladb.v1.UpdateMetadataResponse
+	29, // 49: nucladb.v1.NuclaDB.DeleteTenant:output_type -> nucladb.v1.DeleteTenantResponse
+	31, // 50: nucladb.v1.NuclaDB.SetQuota:output_type -> nucladb.v1.SetQuotaResponse
+	34, // 51: nucladb.v1.NuclaDB.ListTenants:output_type -> nucladb.v1.ListTenantsResponse
+	37, // 52: nucladb.v1.NuclaDB.CreateAPIKey:output_type -> nucladb.v1.CreateAPIKeyResponse
+	39, // 53: nucladb.v1.NuclaDB.ListAPIKeys:output_type -> nucladb.v1.ListAPIKeysResponse
+	41, // 54: nucladb.v1.NuclaDB.RevokeAPIKey:output_type -> nucladb.v1.RevokeAPIKeyResponse
+	38, // [38:55] is the sub-list for method output_type
+	21, // [21:38] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_proto_nucladb_proto_init() }
@@ -2360,7 +2598,7 @@ func file_proto_nucladb_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_nucladb_proto_rawDesc), len(file_proto_nucladb_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   39,
+			NumMessages:   43,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

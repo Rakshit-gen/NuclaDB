@@ -24,7 +24,9 @@ const (
 	NuclaDB_BatchUpsert_FullMethodName    = "/nucladb.v1.NuclaDB/BatchUpsert"
 	NuclaDB_Delete_FullMethodName         = "/nucladb.v1.NuclaDB/Delete"
 	NuclaDB_Search_FullMethodName         = "/nucladb.v1.NuclaDB/Search"
+	NuclaDB_SearchBatch_FullMethodName    = "/nucladb.v1.NuclaDB/SearchBatch"
 	NuclaDB_Get_FullMethodName            = "/nucladb.v1.NuclaDB/Get"
+	NuclaDB_GetBatch_FullMethodName       = "/nucladb.v1.NuclaDB/GetBatch"
 	NuclaDB_List_FullMethodName           = "/nucladb.v1.NuclaDB/List"
 	NuclaDB_Count_FullMethodName          = "/nucladb.v1.NuclaDB/Count"
 	NuclaDB_UpdateMetadata_FullMethodName = "/nucladb.v1.NuclaDB/UpdateMetadata"
@@ -59,7 +61,11 @@ type NuclaDBClient interface {
 	BatchUpsert(ctx context.Context, in *BatchUpsertRequest, opts ...grpc.CallOption) (*BatchUpsertResponse, error)
 	Delete(ctx context.Context, in *DeleteRequest, opts ...grpc.CallOption) (*DeleteResponse, error)
 	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error)
+	// SearchBatch runs up to 100 searches in one call, each as Search would.
+	SearchBatch(ctx context.Context, in *SearchBatchRequest, opts ...grpc.CallOption) (*SearchBatchResponse, error)
 	Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error)
+	// GetBatch fetches up to 1000 ids from one tenant.
+	GetBatch(ctx context.Context, in *GetBatchRequest, opts ...grpc.CallOption) (*GetBatchResponse, error)
 	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error)
 	Count(ctx context.Context, in *CountRequest, opts ...grpc.CallOption) (*CountResponse, error)
 	UpdateMetadata(ctx context.Context, in *UpdateMetadataRequest, opts ...grpc.CallOption) (*UpdateMetadataResponse, error)
@@ -131,10 +137,30 @@ func (c *nuclaDBClient) Search(ctx context.Context, in *SearchRequest, opts ...g
 	return out, nil
 }
 
+func (c *nuclaDBClient) SearchBatch(ctx context.Context, in *SearchBatchRequest, opts ...grpc.CallOption) (*SearchBatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchBatchResponse)
+	err := c.cc.Invoke(ctx, NuclaDB_SearchBatch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nuclaDBClient) Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetResponse)
 	err := c.cc.Invoke(ctx, NuclaDB_Get_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nuclaDBClient) GetBatch(ctx context.Context, in *GetBatchRequest, opts ...grpc.CallOption) (*GetBatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBatchResponse)
+	err := c.cc.Invoke(ctx, NuclaDB_GetBatch_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +280,11 @@ type NuclaDBServer interface {
 	BatchUpsert(context.Context, *BatchUpsertRequest) (*BatchUpsertResponse, error)
 	Delete(context.Context, *DeleteRequest) (*DeleteResponse, error)
 	Search(context.Context, *SearchRequest) (*SearchResponse, error)
+	// SearchBatch runs up to 100 searches in one call, each as Search would.
+	SearchBatch(context.Context, *SearchBatchRequest) (*SearchBatchResponse, error)
 	Get(context.Context, *GetRequest) (*GetResponse, error)
+	// GetBatch fetches up to 1000 ids from one tenant.
+	GetBatch(context.Context, *GetBatchRequest) (*GetBatchResponse, error)
 	List(context.Context, *ListRequest) (*ListResponse, error)
 	Count(context.Context, *CountRequest) (*CountResponse, error)
 	UpdateMetadata(context.Context, *UpdateMetadataRequest) (*UpdateMetadataResponse, error)
@@ -291,8 +321,14 @@ func (UnimplementedNuclaDBServer) Delete(context.Context, *DeleteRequest) (*Dele
 func (UnimplementedNuclaDBServer) Search(context.Context, *SearchRequest) (*SearchResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Search not implemented")
 }
+func (UnimplementedNuclaDBServer) SearchBatch(context.Context, *SearchBatchRequest) (*SearchBatchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SearchBatch not implemented")
+}
 func (UnimplementedNuclaDBServer) Get(context.Context, *GetRequest) (*GetResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Get not implemented")
+}
+func (UnimplementedNuclaDBServer) GetBatch(context.Context, *GetBatchRequest) (*GetBatchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBatch not implemented")
 }
 func (UnimplementedNuclaDBServer) List(context.Context, *ListRequest) (*ListResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method List not implemented")
@@ -432,6 +468,24 @@ func _NuclaDB_Search_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NuclaDB_SearchBatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchBatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NuclaDBServer).SearchBatch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NuclaDB_SearchBatch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NuclaDBServer).SearchBatch(ctx, req.(*SearchBatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NuclaDB_Get_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetRequest)
 	if err := dec(in); err != nil {
@@ -446,6 +500,24 @@ func _NuclaDB_Get_Handler(srv interface{}, ctx context.Context, dec func(interfa
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(NuclaDBServer).Get(ctx, req.(*GetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NuclaDB_GetBatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NuclaDBServer).GetBatch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NuclaDB_GetBatch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NuclaDBServer).GetBatch(ctx, req.(*GetBatchRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -640,8 +712,16 @@ var NuclaDB_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _NuclaDB_Search_Handler,
 		},
 		{
+			MethodName: "SearchBatch",
+			Handler:    _NuclaDB_SearchBatch_Handler,
+		},
+		{
 			MethodName: "Get",
 			Handler:    _NuclaDB_Get_Handler,
+		},
+		{
+			MethodName: "GetBatch",
+			Handler:    _NuclaDB_GetBatch_Handler,
 		},
 		{
 			MethodName: "List",

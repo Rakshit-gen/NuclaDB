@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -395,16 +396,159 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		return nil, toStatus(err)
 	}
 
-	matches := make([]*pb.ScoredVector, 0, len(results))
-	for _, r := range results {
+	for i, r := range results {
 		if req.MaxScore != nil && r.Distance > req.GetMaxScore() {
-			break // results are sorted by distance
+			results = results[:i] // results are sorted by distance
+			break
 		}
+	}
+	var stored []engine.Stored
+	if req.GetWithVectors() && len(results) > 0 {
+		ids := make([]uint64, len(results))
+		for i, r := range results {
+			ids[i] = r.ID
+		}
+		// The search paid for these reads.
+		if stored, err = s.store.GetMany(req.GetTenantId(), ids, false); err != nil {
+			return nil, toStatus(err)
+		}
+	}
+	matches := make([]*pb.ScoredVector, 0, len(results))
+	for i, r := range results {
 		id, md := engine.ExternalID(r.ID, r.Metadata)
-		matches = append(matches, &pb.ScoredVector{Id: id, Score: r.Distance, Metadata: md})
+		m := &pb.ScoredVector{Id: id, Score: r.Distance, Metadata: md}
+		if stored != nil {
+			if !stored[i].Found {
+				continue // deleted since the search found it
+			}
+			m.Values = stored[i].Vector
+		}
+		matches = append(matches, m)
 	}
 	return &pb.SearchResponse{Matches: matches}, nil
 }
+
+// MaxSearchBatch caps SearchBatch's searches, MaxGetBatch GetBatch's ids.
+const (
+	MaxSearchBatch = 100
+	MaxGetBatch    = 1000
+)
+
+// SearchBatch runs each search as Search would, several at once. Any
+// failing search fails the call, naming which one.
+func (s *Server) SearchBatch(ctx context.Context, req *pb.SearchBatchRequest) (*pb.SearchBatchResponse, error) {
+	n := len(req.GetSearches())
+	if n > MaxSearchBatch {
+		return nil, status.Errorf(codes.InvalidArgument, "at most %d searches per batch, got %d", MaxSearchBatch, n)
+	}
+	results := make([]*pb.SearchResponse, n)
+	err := each(ctx, n, func(ctx context.Context, i int) error {
+		resp, err := s.Search(ctx, req.GetSearches()[i])
+		if err != nil {
+			st, _ := status.FromError(err)
+			return status.Errorf(st.Code(), "search %d: %s", i, st.Message())
+		}
+		results[i] = resp
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &pb.SearchBatchResponse{Results: results}, nil
+}
+
+// GetBatch reads up to MaxGetBatch ids from one tenant. Each id counts as
+// one request against the tenant's rate limit.
+func (s *Server) GetBatch(ctx context.Context, req *pb.GetBatchRequest) (*pb.GetBatchResponse, error) {
+	tenant := req.GetTenantId()
+	if err := s.allow(ctx, tenant, false); err != nil {
+		return nil, err
+	}
+	keys := req.GetIds()
+	if len(keys) > MaxGetBatch {
+		return nil, status.Errorf(codes.InvalidArgument, "at most %d ids per batch, got %d", MaxGetBatch, len(keys))
+	}
+	found := make([]*pb.Vector, len(keys))
+	if s.routed(tenant) {
+		fwd := forward(ctx)
+		err := each(fwd, len(keys), func(ctx context.Context, i int) error {
+			resp, err := s.cluster.Get(ctx, &pb.GetRequest{Id: keys[i], TenantId: tenant})
+			if status.Code(err) == codes.NotFound {
+				return nil
+			}
+			found[i] = resp.GetVector()
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return getBatchResponse(keys, found), nil
+	}
+	ids := make([]uint64, len(keys))
+	owners := make([]string, len(keys))
+	for i, k := range keys {
+		var err error
+		if ids[i], owners[i], err = parseID(k); err != nil {
+			return nil, err
+		}
+	}
+	stored, err := s.store.GetMany(tenant, ids, true)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	for i, st := range stored {
+		if !st.Found || !ownedBy(st.Metadata, owners[i]) {
+			continue
+		}
+		_, md := engine.ExternalID(ids[i], st.Metadata)
+		found[i] = &pb.Vector{Id: keys[i], Values: st.Vector, Metadata: md, TenantId: tenant}
+	}
+	return getBatchResponse(keys, found), nil
+}
+
+func getBatchResponse(keys []string, found []*pb.Vector) *pb.GetBatchResponse {
+	resp := &pb.GetBatchResponse{}
+	for i, v := range found {
+		if v == nil {
+			resp.Missing = append(resp.Missing, keys[i])
+		} else {
+			resp.Vectors = append(resp.Vectors, v)
+		}
+	}
+	return resp
+}
+
+// each runs fn(0..n-1), at most batchWorkers at once, and returns the
+// first error; the others' contexts are cancelled then.
+func each(ctx context.Context, n int, fn func(ctx context.Context, i int) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	sem := make(chan struct{}, batchWorkers)
+	var wg sync.WaitGroup
+	for i := range n {
+		sem <- struct{}{}
+		if ctx.Err() != nil {
+			<-sem
+			break
+		}
+		wg.Add(1)
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			if err := fn(ctx, i); err != nil {
+				cancel(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if err := context.Cause(ctx); err != nil && ctx.Err() != nil {
+		return err
+	}
+	return nil
+}
+
+// batchWorkers bounds how many of a batch's searches or cluster reads run
+// at once.
+const batchWorkers = 8
 
 func (s *Server) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {

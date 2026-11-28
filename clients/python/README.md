@@ -59,8 +59,11 @@ with Client("localhost:9090", tenant_id="docs") as db:
     db.search([1.0, 0.0, 0.0, 0.0], where=[("year", "gte", 2024), ("team", "in", ["search", "ads"])])
     db.search([1.0, 0.0, 0.0, 0.0], filters={"tags": "db"})  # any list item matches
     db.search([1.0, 0.0, 0.0, 0.0], max_score=0.3)  # drop matches scored above 0.3
+    db.search([1.0, 0.0, 0.0, 0.0], with_vectors=True)[0].values
+    db.search_batch([{"query": [1.0, 0.0, 0.0, 0.0], "top_k": 3}, {"query": [0.0, 1.0, 0.0, 0.0]}])
 
     db.get("1")                                 # (vector, metadata), or None
+    db.get_many(["1", "2"])                     # {id: (vector, metadata)} for the stored ones
     db.update_metadata("1", {"team": "infra"})  # replaces all metadata
     ids = list(db.list())                       # pages through every id
     db.count()

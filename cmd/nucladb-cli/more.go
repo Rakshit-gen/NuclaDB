@@ -71,9 +71,13 @@ func runGet(addr string, args []string) error {
 	id := fs.String("id", "", "vector id (or the first argument)")
 	tenant := fs.String("tenant", "", "tenant (default: \"default\")")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON")
-	idv := orArg(*id, parseArgs(fs, args), 0)
+	pos := parseArgs(fs, args)
+	idv := orArg(*id, pos, 0)
 	if idv == "" {
-		return usageError("get <id> [-tenant name]")
+		return usageError("get <id> [<id> ...] [-tenant name]")
+	}
+	if *id == "" && len(pos) > 1 {
+		return getMany(addr, pos, *tenant, *jsonOut)
 	}
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		resp, err := c.Get(ctx, &pb.GetRequest{Id: idv, TenantId: *tenant})
@@ -85,6 +89,33 @@ func runGet(addr string, args []string) error {
 			return printJSON(map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": engine.Metadata(v.GetMetadata())})
 		}
 		fmt.Printf("id:       %s\nvector:   %v\nmetadata: %s\n", v.GetId(), v.GetValues(), metaString(v.GetMetadata()))
+		return nil
+	})
+}
+
+// getMany fetches several ids in one GetBatch call.
+func getMany(addr string, ids []string, tenant string, jsonOut bool) error {
+	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
+		resp, err := c.GetBatch(ctx, &pb.GetBatchRequest{Ids: ids, TenantId: tenant})
+		if err != nil {
+			return err
+		}
+		if jsonOut {
+			vecs := make([]map[string]any, 0, len(resp.GetVectors()))
+			for _, v := range resp.GetVectors() {
+				vecs = append(vecs, map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": engine.Metadata(v.GetMetadata())})
+			}
+			return printJSON(map[string]any{"vectors": vecs, "missing": append([]string{}, resp.GetMissing()...)})
+		}
+		for i, v := range resp.GetVectors() {
+			if i > 0 {
+				fmt.Println()
+			}
+			fmt.Printf("id:       %s\nvector:   %v\nmetadata: %s\n", v.GetId(), v.GetValues(), metaString(v.GetMetadata()))
+		}
+		if len(resp.GetMissing()) > 0 {
+			fmt.Printf("\nnot found: %s\n", strings.Join(resp.GetMissing(), ", "))
+		}
 		return nil
 	})
 }

@@ -758,6 +758,40 @@ func (s *Store) Get(tenantID string, id uint64) ([]float32, map[string]string, e
 	return v, md, nil
 }
 
+// Stored is one vector read back by GetMany. Found is false for an id
+// that isn't stored.
+type Stored struct {
+	Vector   []float32
+	Metadata map[string]string
+	Found    bool
+}
+
+// GetMany reads ids from one tenant. It counts len(ids) requests against
+// the tenant's rate limit, as InsertBatches does for a batch, unless
+// charge is false: a search returning its matches' vectors has paid for
+// them already.
+func (s *Store) GetMany(tenantID string, ids []uint64, charge bool) ([]Stored, error) {
+	t, err := s.acquire(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer t.use.RUnlock()
+	if charge {
+		if err := t.fitsBurst(len(ids)); err != nil {
+			return nil, err
+		}
+		if !t.allow(len(ids)) {
+			return nil, ErrRateLimited
+		}
+	}
+	out := make([]Stored, len(ids))
+	for i, id := range ids {
+		v, md, ok := t.engine.Get(id)
+		out[i] = Stored{Vector: v, Metadata: md, Found: ok}
+	}
+	return out, nil
+}
+
 // List pages through tenantID's ids in ascending order (see Engine.List).
 func (s *Store) List(tenantID string, start uint64, limit int) ([]uint64, bool, error) {
 	t, err := s.acquire(tenantID)

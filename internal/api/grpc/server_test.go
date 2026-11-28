@@ -6,6 +6,7 @@ import (
 	"google.golang.org/grpc/status"
 	"math"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -249,5 +250,98 @@ func TestGRPCSearchMaxScore(t *testing.T) {
 	nan := float32(math.NaN())
 	if _, err := search(&nan); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("NaN max_score: %v, want InvalidArgument", err)
+	}
+}
+
+func TestGRPCSearchWithVectorsAndBatches(t *testing.T) {
+	client := startTestServer(t)
+	ctx := context.Background()
+	vecs := map[string][]float32{"1": {1, 0, 0, 0}, "doc-a": {0, 1, 0, 0}, "3": {0, 0, 1, 0}}
+	for id, v := range vecs {
+		if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: id, Values: v, Metadata: map[string]string{"k": id}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// with_vectors returns each match's vector; without it, none.
+	resp, err := client.Search(ctx, &pb.SearchRequest{Query: []float32{0, 1, 0, 0}, TopK: 2, WithVectors: true})
+	if err != nil || len(resp.GetMatches()) != 2 {
+		t.Fatalf("with_vectors: %v, %v", resp, err)
+	}
+	for _, m := range resp.GetMatches() {
+		if !slices.Equal(m.GetValues(), vecs[m.GetId()]) {
+			t.Fatalf("match %s values %v, want %v", m.GetId(), m.GetValues(), vecs[m.GetId()])
+		}
+	}
+	resp, _ = client.Search(ctx, &pb.SearchRequest{Query: []float32{0, 1, 0, 0}, TopK: 2})
+	if len(resp.GetMatches()[0].GetValues()) != 0 {
+		t.Fatal("values returned without with_vectors")
+	}
+
+	// SearchBatch answers each search in order.
+	batch, err := client.SearchBatch(ctx, &pb.SearchBatchRequest{Searches: []*pb.SearchRequest{
+		{Query: []float32{1, 0, 0, 0}, TopK: 1},
+		{Query: []float32{0, 0, 1, 0}, TopK: 1, WithVectors: true},
+		{Query: []float32{0, 1, 0, 0}, TopK: 3, MaxScore: new(float32)},
+	}})
+	if err != nil || len(batch.GetResults()) != 3 {
+		t.Fatalf("batch: %v, %v", batch, err)
+	}
+	if got := batch.GetResults()[0].GetMatches()[0].GetId(); got != "1" {
+		t.Fatalf("search 0 found %s", got)
+	}
+	if m := batch.GetResults()[1].GetMatches()[0]; m.GetId() != "3" || len(m.GetValues()) != 4 {
+		t.Fatalf("search 1 found %v", m)
+	}
+	if m := batch.GetResults()[2].GetMatches(); len(m) != 1 || m[0].GetId() != "doc-a" {
+		t.Fatalf("search 2 found %v", m)
+	}
+	// One bad search fails the call and says which.
+	_, err = client.SearchBatch(ctx, &pb.SearchBatchRequest{Searches: []*pb.SearchRequest{
+		{Query: []float32{1, 0, 0, 0}, TopK: 1},
+		{Query: []float32{1, 0}, TopK: 1},
+	}})
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "search 1") {
+		t.Fatalf("bad search in batch: %v", err)
+	}
+	if _, err = client.SearchBatch(ctx, &pb.SearchBatchRequest{Searches: make([]*pb.SearchRequest, MaxSearchBatch+1)}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("oversized batch: %v", err)
+	}
+	if b, err := client.SearchBatch(ctx, &pb.SearchBatchRequest{}); err != nil || len(b.GetResults()) != 0 {
+		t.Fatalf("empty batch: %v, %v", b, err)
+	}
+
+	// GetBatch keeps request order and lists what's missing.
+	got, err := client.GetBatch(ctx, &pb.GetBatchRequest{Ids: []string{"3", "nope", "doc-a", "99"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.GetVectors()) != 2 || got.GetVectors()[0].GetId() != "3" || got.GetVectors()[1].GetId() != "doc-a" ||
+		!slices.Equal(got.GetVectors()[1].GetValues(), vecs["doc-a"]) || got.GetVectors()[1].GetMetadata()["k"] != "doc-a" {
+		t.Fatalf("vectors: %v", got.GetVectors())
+	}
+	if !slices.Equal(got.GetMissing(), []string{"nope", "99"}) {
+		t.Fatalf("missing: %v", got.GetMissing())
+	}
+	if _, err := client.GetBatch(ctx, &pb.GetBatchRequest{Ids: []string{""}}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("empty id: %v", err)
+	}
+	if _, err := client.GetBatch(ctx, &pb.GetBatchRequest{Ids: make([]string, MaxGetBatch+1)}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("oversized get batch: %v", err)
+	}
+}
+
+func TestGRPCGetBatchCountsEachID(t *testing.T) {
+	client := startTestServer(t)
+	ctx := context.Background()
+	if _, err := client.CreateTenant(ctx, &pb.CreateTenantRequest{TenantId: "slow", Quota: &pb.TenantQuota{MaxQps: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"1", "2", "3", "4", "5"}
+	if _, err := client.GetBatch(ctx, &pb.GetBatchRequest{TenantId: "slow", Ids: ids}); err == nil {
+		t.Fatal("a 5-id batch passed a 3/s limit")
+	}
+	if _, err := client.GetBatch(ctx, &pb.GetBatchRequest{TenantId: "slow", Ids: ids[:3]}); err != nil {
+		t.Fatalf("a 3-id batch under a 3/s limit: %v", err)
 	}
 }

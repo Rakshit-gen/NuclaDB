@@ -10,7 +10,7 @@ surface from the reference implementation's own side.
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import IntEnum
 from typing import Iterable
@@ -147,11 +147,19 @@ def _decode_meta(md) -> dict:
     return out
 
 
+def _matches(resp) -> list[ScoredVector]:
+    return [
+        ScoredVector(id=m.id, score=m.score, metadata=_decode_meta(m.metadata), values=list(m.values))
+        for m in resp.matches
+    ]
+
+
 @dataclass
 class ScoredVector:
     id: str
     score: float
     metadata: dict
+    values: list = field(default_factory=list)  # only with with_vectors
 
 
 class _Defaults(grpc.UnaryUnaryClientInterceptor):
@@ -338,6 +346,13 @@ class Client:
             raise
         return list(resp.vector.values), _decode_meta(resp.vector.metadata)
 
+    def get_many(self, ids: Iterable[str]) -> dict[str, tuple[list[float], dict]]:
+        """Fetches up to 1000 ids in one call: {id: (vector, metadata)} for
+        the ones stored. Each id counts as one request against the
+        tenant's rate limit."""
+        resp = self._stub.GetBatch(pb.GetBatchRequest(ids=list(ids), tenant_id=self.tenant_id))
+        return {v.id: (list(v.values), _decode_meta(v.metadata)) for v in resp.vectors}
+
     def update_metadata(self, id: str, metadata: dict) -> None:
         """Replaces id's metadata without touching its vector."""
         self._stub.UpdateMetadata(
@@ -368,13 +383,36 @@ class Client:
         filters: dict | None = None,
         where: Iterable[tuple] = (),
         max_score: float | None = None,
+        with_vectors: bool = False,
     ) -> list[ScoredVector]:
         """filters are key=value matches. where takes (key, op) or
         (key, op, value) tuples, op one of eq, ne, in, not_in, gt, gte, lt,
         lte, exists; value is a list for in and not_in. Every filter has
         to match. max_score drops matches scored above it (scores are
         distances, lower is closer), so a search can return fewer than
-        top_k, or none."""
+        top_k, or none. with_vectors fills each match's values."""
+        req = self._search_request(query, top_k, metric, ef_search, filters, where, max_score, with_vectors)
+        return _matches(self._stub.Search(req))
+
+    def search_batch(self, searches: Iterable[dict]) -> list[list[ScoredVector]]:
+        """Runs up to 100 searches in one call. Each is a dict of search()'s
+        arguments, such as {"query": [...], "top_k": 5}; the result lists
+        each one's matches in order."""
+        reqs = [self._search_request(**s) for s in searches]
+        resp = self._stub.SearchBatch(pb.SearchBatchRequest(searches=reqs))
+        return [_matches(r) for r in resp.results]
+
+    def _search_request(
+        self,
+        query: list[float],
+        top_k: int = 10,
+        metric: DistanceMetric = DistanceMetric.UNSPECIFIED,
+        ef_search: int = 0,
+        filters: dict | None = None,
+        where: Iterable[tuple] = (),
+        max_score: float | None = None,
+        with_vectors: bool = False,
+    ) -> "pb.SearchRequest":
         clauses = [pb.MetadataFilter(key=k, value=_filter_text(v)) for k, v in (filters or {}).items()]
         for key, op, *rest in where:
             if op not in _FILTER_OPS:
@@ -386,21 +424,16 @@ class Client:
             elif value is not None:
                 clause.value = _filter_text(value)
             clauses.append(clause)
-        resp = self._stub.Search(
-            pb.SearchRequest(
-                query=query,
-                top_k=top_k,
-                metric=int(metric),
-                ef_search=ef_search,
-                filters=clauses,
-                tenant_id=self.tenant_id,
-                max_score=max_score,
-            )
+        return pb.SearchRequest(
+            query=query,
+            top_k=top_k,
+            metric=int(metric),
+            ef_search=ef_search,
+            filters=clauses,
+            tenant_id=self.tenant_id,
+            max_score=max_score,
+            with_vectors=with_vectors,
         )
-        return [
-            ScoredVector(id=m.id, score=m.score, metadata=_decode_meta(m.metadata))
-            for m in resp.matches
-        ]
 
     def _vector(
         self, id: str, values: list[float], metadata: dict | None

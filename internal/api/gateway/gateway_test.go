@@ -523,3 +523,53 @@ func TestRESTSearchMaxScore(t *testing.T) {
 		t.Fatalf("max_score 0.5 returned %v", resp["matches"])
 	}
 }
+
+func TestRESTBatchesAndVectors(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "docs", "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	for id, v := range map[string][]float32{"a": {1, 0}, "b": {0, 1}} {
+		if code, resp := doJSON(t, h, "POST", "/v1/vectors", map[string]any{"tenant_id": "docs", "id": id, "values": v}); code != 200 {
+			t.Fatalf("insert %s: %d %v", id, code, resp)
+		}
+	}
+
+	_, resp := doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "docs", "query": []float32{1, 0}, "top_k": 1})
+	if _, has := resp["matches"].([]any)[0].(map[string]any)["values"]; has {
+		t.Fatalf("values without with_vectors: %v", resp)
+	}
+	_, resp = doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "docs", "query": []float32{1, 0}, "top_k": 1, "with_vectors": true})
+	if v, _ := resp["matches"].([]any)[0].(map[string]any)["values"].([]any); len(v) != 2 || v[0] != float64(1) {
+		t.Fatalf("with_vectors: %v", resp)
+	}
+
+	code, resp := doJSON(t, h, "POST", "/v1/search:batch", map[string]any{"searches": []map[string]any{
+		{"tenant_id": "docs", "query": []float32{1, 0}, "top_k": 1},
+		{"tenant_id": "docs", "query": []float32{0, 1}, "top_k": 1},
+	}})
+	if code != 200 {
+		t.Fatalf("batch: %d %v", code, resp)
+	}
+	results, _ := resp["results"].([]any)
+	first := func(i int) any {
+		return results[i].(map[string]any)["matches"].([]any)[0].(map[string]any)["id"]
+	}
+	if len(results) != 2 || first(0) != "a" || first(1) != "b" {
+		t.Fatalf("batch results: %v", resp)
+	}
+	if code, resp := doJSON(t, h, "POST", "/v1/search:batch", map[string]any{"searches": []map[string]any{
+		{"tenant_id": "docs", "query": []float32{1, 0}, "top_k": 1, "where": []map[string]any{{"key": "x", "op": "nope"}}},
+	}}); code != 400 {
+		t.Fatalf("bad op in batch: %d %v", code, resp)
+	}
+
+	code, resp = doJSON(t, h, "POST", "/v1/vectors:get", map[string]any{"tenant_id": "docs", "ids": []string{"b", "zzz", "a"}})
+	if code != 200 {
+		t.Fatalf("get batch: %d %v", code, resp)
+	}
+	vecs, _ := resp["vectors"].([]any)
+	if len(vecs) != 2 || vecs[0].(map[string]any)["id"] != "b" || fmt.Sprint(resp["missing"]) != "[zzz]" {
+		t.Fatalf("get batch: %v", resp)
+	}
+}

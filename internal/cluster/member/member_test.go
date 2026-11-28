@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -191,6 +192,20 @@ func TestClusterLifecycle(t *testing.T) {
 	}
 	if err := countIs(ctx, api["n2"], "acme", 40); err != nil {
 		t.Fatal(err)
+	}
+	// Batch reads and vectors in search results cross shards too.
+	got, err := api["n2"].GetBatch(ctx, &pb.GetBatchRequest{TenantId: "acme", Ids: []string{"7", "999", "21"}})
+	if err != nil || len(got.GetVectors()) != 2 || got.GetVectors()[0].GetId() != "7" ||
+		!slices.Equal(got.GetVectors()[1].GetValues(), []float32{21, 1}) || !slices.Equal(got.GetMissing(), []string{"999"}) {
+		t.Fatalf("get batch: %v, %v", got, err)
+	}
+	sb, err := api["n1"].SearchBatch(ctx, &pb.SearchBatchRequest{Searches: []*pb.SearchRequest{
+		{TenantId: "acme", Query: []float32{5, 1}, TopK: 1, WithVectors: true},
+		{TenantId: "acme", Query: []float32{30, 1}, TopK: 1},
+	}})
+	if err != nil || len(sb.GetResults()) != 2 || sb.GetResults()[1].GetMatches()[0].GetId() != "30" ||
+		!slices.Equal(sb.GetResults()[0].GetMatches()[0].GetValues(), []float32{5, 1}) {
+		t.Fatalf("search batch: %v, %v", sb, err)
 	}
 	list, err := api["n2"].List(ctx, &pb.ListRequest{TenantId: "acme", PageSize: 30})
 	if err != nil || len(list.GetIds()) != 30 || list.GetIds()[0] != "0" || list.GetNextPageToken() == "" {

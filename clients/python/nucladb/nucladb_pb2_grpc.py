@@ -72,10 +72,20 @@ class NuclaDBStub:
                 request_serializer=nucladb__pb2.SearchRequest.SerializeToString,
                 response_deserializer=nucladb__pb2.SearchResponse.FromString,
                 _registered_method=True)
+        self.SearchBatch = channel.unary_unary(
+                '/nucladb.v1.NuclaDB/SearchBatch',
+                request_serializer=nucladb__pb2.SearchBatchRequest.SerializeToString,
+                response_deserializer=nucladb__pb2.SearchBatchResponse.FromString,
+                _registered_method=True)
         self.Get = channel.unary_unary(
                 '/nucladb.v1.NuclaDB/Get',
                 request_serializer=nucladb__pb2.GetRequest.SerializeToString,
                 response_deserializer=nucladb__pb2.GetResponse.FromString,
+                _registered_method=True)
+        self.GetBatch = channel.unary_unary(
+                '/nucladb.v1.NuclaDB/GetBatch',
+                request_serializer=nucladb__pb2.GetBatchRequest.SerializeToString,
+                response_deserializer=nucladb__pb2.GetBatchResponse.FromString,
                 _registered_method=True)
         self.List = channel.unary_unary(
                 '/nucladb.v1.NuclaDB/List',
@@ -170,8 +180,22 @@ class NuclaDBServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SearchBatch(self, request, context):
+        """SearchBatch runs up to 100 searches in one call, each as Search would.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Get(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetBatch(self, request, context):
+        """GetBatch fetches up to 1000 ids from one tenant.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -260,10 +284,20 @@ def add_NuclaDBServicer_to_server(servicer, server):
                     request_deserializer=nucladb__pb2.SearchRequest.FromString,
                     response_serializer=nucladb__pb2.SearchResponse.SerializeToString,
             ),
+            'SearchBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchBatch,
+                    request_deserializer=nucladb__pb2.SearchBatchRequest.FromString,
+                    response_serializer=nucladb__pb2.SearchBatchResponse.SerializeToString,
+            ),
             'Get': grpc.unary_unary_rpc_method_handler(
                     servicer.Get,
                     request_deserializer=nucladb__pb2.GetRequest.FromString,
                     response_serializer=nucladb__pb2.GetResponse.SerializeToString,
+            ),
+            'GetBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetBatch,
+                    request_deserializer=nucladb__pb2.GetBatchRequest.FromString,
+                    response_serializer=nucladb__pb2.GetBatchResponse.SerializeToString,
             ),
             'List': grpc.unary_unary_rpc_method_handler(
                     servicer.List,
@@ -470,6 +504,33 @@ class NuclaDB:
             _registered_method=True)
 
     @staticmethod
+    def SearchBatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/nucladb.v1.NuclaDB/SearchBatch',
+            nucladb__pb2.SearchBatchRequest.SerializeToString,
+            nucladb__pb2.SearchBatchResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def Get(request,
             target,
             options=(),
@@ -486,6 +547,33 @@ class NuclaDB:
             '/nucladb.v1.NuclaDB/Get',
             nucladb__pb2.GetRequest.SerializeToString,
             nucladb__pb2.GetResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetBatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/nucladb.v1.NuclaDB/GetBatch',
+            nucladb__pb2.GetBatchRequest.SerializeToString,
+            nucladb__pb2.GetBatchResponse.FromString,
             options,
             channel_credentials,
             insecure,

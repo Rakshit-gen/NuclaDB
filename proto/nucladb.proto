@@ -23,7 +23,11 @@ service NuclaDB {
   rpc BatchUpsert(BatchUpsertRequest) returns (BatchUpsertResponse);
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   rpc Search(SearchRequest) returns (SearchResponse);
+  // SearchBatch runs up to 100 searches in one call, each as Search would.
+  rpc SearchBatch(SearchBatchRequest) returns (SearchBatchResponse);
   rpc Get(GetRequest) returns (GetResponse);
+  // GetBatch fetches up to 1000 ids from one tenant.
+  rpc GetBatch(GetBatchRequest) returns (GetBatchResponse);
   rpc List(ListRequest) returns (ListResponse);
   rpc Count(CountRequest) returns (CountResponse);
   rpc UpdateMetadata(UpdateMetadataRequest) returns (UpdateMetadataResponse);
@@ -147,16 +151,30 @@ message SearchRequest {
   // none. Scores are distances: 1 - cosine similarity, squared L2, or
   // -dot product.
   optional float max_score = 7;
+  // Return each match's stored vector in values. For cosine indexes that
+  // is the vector scaled to unit length.
+  bool with_vectors = 8;
 }
 
 message ScoredVector {
   string id = 1;
   float score = 2;
   map<string, string> metadata = 3;
+  // Only with with_vectors.
+  repeated float values = 4;
 }
 
 message SearchResponse {
   repeated ScoredVector matches = 1;
+}
+
+message SearchBatchRequest {
+  repeated SearchRequest searches = 1;
+}
+
+// results[i] answers searches[i].
+message SearchBatchResponse {
+  repeated SearchResponse results = 1;
 }
 
 message GetRequest {
@@ -168,6 +186,17 @@ message GetRequest {
 // is what comes back.
 message GetResponse {
   Vector vector = 1;
+}
+
+message GetBatchRequest {
+  repeated string ids = 1;
+  string tenant_id = 2;
+}
+
+// vectors holds the ids that exist, in request order; missing the rest.
+message GetBatchResponse {
+  repeated Vector vectors = 1;
+  repeated string missing = 2;
 }
 
 // List pages through a tenant's ids in ascending numeric order.

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -63,6 +64,8 @@ func New(svc pb.NuclaDBServer, maxBodyBytes int64) *Handler {
 	h.mux.HandleFunc("POST /v1/vectors:batch", h.batchUpsert)
 	h.mux.HandleFunc("DELETE /v1/vectors/{id}", h.delete)
 	h.mux.HandleFunc("POST /v1/search", h.search)
+	h.mux.HandleFunc("POST /v1/search:batch", h.searchBatch)
+	h.mux.HandleFunc("POST /v1/vectors:get", h.getBatch)
 	h.mux.HandleFunc("GET /v1/vectors/{id}", h.get)
 	h.mux.HandleFunc("PATCH /v1/vectors/{id}", h.updateMetadata)
 	h.mux.HandleFunc("GET /v1/vectors", h.list)
@@ -179,13 +182,14 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 // {"key": "price", "op": "lt", "value": "10"} or
 // {"key": "tier", "op": "in", "values": ["pro", "team"]}.
 type searchJSON struct {
-	Query    []float32                     `json:"query"`
-	TopK     int32                         `json:"top_k"`
-	EfSearch int32                         `json:"ef_search,omitempty"`
-	MaxScore *float32                      `json:"max_score,omitempty"`
-	Filters  map[string]engine.FilterValue `json:"filters,omitempty"`
-	Where    []whereJSON                   `json:"where,omitempty"`
-	TenantID string                        `json:"tenant_id,omitempty"`
+	Query       []float32                     `json:"query"`
+	TopK        int32                         `json:"top_k"`
+	EfSearch    int32                         `json:"ef_search,omitempty"`
+	MaxScore    *float32                      `json:"max_score,omitempty"`
+	WithVectors bool                          `json:"with_vectors,omitempty"`
+	Filters     map[string]engine.FilterValue `json:"filters,omitempty"`
+	Where       []whereJSON                   `json:"where,omitempty"`
+	TenantID    string                        `json:"tenant_id,omitempty"`
 }
 
 type whereJSON struct {
@@ -208,6 +212,48 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	req, msg := body.request()
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	resp, err := h.svc.Search(r.Context(), req)
+	writeResult(w, resp, err)
+}
+
+func (h *Handler) searchBatch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Searches []searchJSON `json:"searches"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	req := &pb.SearchBatchRequest{Searches: make([]*pb.SearchRequest, len(body.Searches))}
+	for i, b := range body.Searches {
+		var msg string
+		if req.Searches[i], msg = b.request(); msg != "" {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("search %d: %s", i, msg))
+			return
+		}
+	}
+	resp, err := h.svc.SearchBatch(r.Context(), req)
+	writeResult(w, resp, err)
+}
+
+func (h *Handler) getBatch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs      []string `json:"ids"`
+		TenantID string   `json:"tenant_id,omitempty"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	resp, err := h.svc.GetBatch(r.Context(), &pb.GetBatchRequest{Ids: body.IDs, TenantId: body.TenantID})
+	writeResult(w, resp, err)
+}
+
+// request is body as a SearchRequest, or a message saying what's wrong.
+func (body searchJSON) request() (*pb.SearchRequest, string) {
 	filters := make([]*pb.MetadataFilter, 0, len(body.Filters))
 	for k, v := range body.Filters {
 		filters = append(filters, &pb.MetadataFilter{Key: k, Value: string(v)})
@@ -215,8 +261,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	for _, f := range body.Where {
 		op, ok := filterOps[f.Op]
 		if !ok {
-			writeError(w, http.StatusBadRequest, "unknown filter op "+strconv.Quote(f.Op))
-			return
+			return nil, "unknown filter op " + strconv.Quote(f.Op)
 		}
 		values := make([]string, len(f.Values))
 		for i, v := range f.Values {
@@ -224,11 +269,10 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		}
 		filters = append(filters, &pb.MetadataFilter{Key: f.Key, Op: op, Value: string(f.Value), Values: values})
 	}
-	resp, err := h.svc.Search(r.Context(), &pb.SearchRequest{
+	return &pb.SearchRequest{
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,
-		MaxScore: body.MaxScore,
-	})
-	writeResult(w, resp, err)
+		MaxScore: body.MaxScore, WithVectors: body.WithVectors,
+	}, ""
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {

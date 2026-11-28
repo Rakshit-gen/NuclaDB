@@ -280,7 +280,7 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (*pb.Search
 	}
 	out := make([]*pb.ScoredVector, len(matches))
 	for i, m := range matches {
-		out[i] = &pb.ScoredVector{Id: m.Key, Score: m.Score, Metadata: m.Metadata}
+		out[i] = &pb.ScoredVector{Id: m.Key, Score: m.Score, Metadata: m.Metadata, Values: m.Values}
 	}
 	return &pb.SearchResponse{Matches: out}, nil
 }

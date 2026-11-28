@@ -596,6 +596,7 @@ func runSearch(addr string, args []string) error {
 	var where kvFlags
 	fs.Var(&where, "where", "filter as key:op[:value], e.g. year:gte:2024 or team:in:a,b; repeatable")
 	maxScore := fs.String("max-score", "", "drop matches scored above this distance, e.g. 0.3")
+	withVectors := fs.Bool("with-vectors", false, "show each match's stored vector")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a table")
 	pos := parseArgs(fs, args)
 
@@ -637,7 +638,7 @@ func runSearch(addr string, args []string) error {
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		resp, err := c.Search(ctx, &pb.SearchRequest{
 			Query: query, TopK: int32(*topK), EfSearch: int32(*ef), Filters: pbFilters, TenantId: *tenant,
-			MaxScore: maxp,
+			MaxScore: maxp, WithVectors: *withVectors,
 		})
 		if err != nil {
 			return err
@@ -647,10 +648,11 @@ func runSearch(addr string, args []string) error {
 				ID       string          `json:"id"`
 				Score    float32         `json:"score"`
 				Metadata engine.Metadata `json:"metadata,omitempty"`
+				Values   []float32       `json:"values,omitempty"`
 			}
 			matches := make([]match, 0, len(resp.GetMatches()))
 			for _, m := range resp.GetMatches() {
-				matches = append(matches, match{ID: m.GetId(), Score: m.GetScore(), Metadata: m.GetMetadata()})
+				matches = append(matches, match{ID: m.GetId(), Score: m.GetScore(), Metadata: m.GetMetadata(), Values: m.GetValues()})
 			}
 			return printJSON(matches)
 		}
@@ -659,8 +661,16 @@ func runSearch(addr string, args []string) error {
 			return nil
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "#\tID\tSCORE\tMETADATA")
+		if *withVectors {
+			fmt.Fprintln(tw, "#\tID\tSCORE\tVECTOR\tMETADATA")
+		} else {
+			fmt.Fprintln(tw, "#\tID\tSCORE\tMETADATA")
+		}
 		for i, m := range resp.GetMatches() {
+			if *withVectors {
+				fmt.Fprintf(tw, "%d\t%s\t%.6f\t%v\t%s\n", i+1, m.GetId(), m.GetScore(), m.GetValues(), metaString(m.GetMetadata()))
+				continue
+			}
 			fmt.Fprintf(tw, "%d\t%s\t%.6f\t%s\n", i+1, m.GetId(), m.GetScore(), metaString(m.GetMetadata()))
 		}
 		return tw.Flush()

@@ -210,6 +210,7 @@ type Match struct {
 	Key      string // the API id: ID in decimal, or a string id
 	Score    float32
 	Metadata map[string]string
+	Values   []float32 // only with SearchRequest.with_vectors
 }
 
 // PartialError reports shards that still failed after a retry. Search
@@ -328,7 +329,7 @@ func (r *Router) search(ctx context.Context, req *pb.SearchRequest, tenantFor fu
 			if err != nil {
 				return nil, fmt.Errorf("shard %d: invalid match id %q: %w", shard, m.GetId(), err)
 			}
-			merged = append(merged, Match{ID: id, Key: m.GetId(), Score: m.GetScore(), Metadata: m.GetMetadata()})
+			merged = append(merged, Match{ID: id, Key: m.GetId(), Score: m.GetScore(), Metadata: m.GetMetadata(), Values: m.GetValues()})
 		}
 	}
 

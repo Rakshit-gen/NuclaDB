@@ -187,6 +187,12 @@ class RestClient:
             return None
         return v.get("values", []), v.get("metadata", {})
 
+    def get_many(self, ids) -> dict:
+        """Fetches up to 1000 ids in one call: {id: (vector, metadata)} for
+        the ones stored."""
+        resp = self._call("POST", "/v1/vectors:get", {"ids": list(ids), **self._tenant()})
+        return {v["id"]: (v.get("values", []), v.get("metadata", {})) for v in resp.get("vectors", [])}
+
     def count(self) -> int:
         return self._call("GET", "/v1/vectors:count", query=self._tenant()).get("count", 0)
 
@@ -197,15 +203,40 @@ class RestClient:
         ef_search: int = 0,
         filters: dict | None = None,
         max_score: float | None = None,
+        with_vectors: bool = False,
     ) -> list[ScoredVector]:
+        body = self._search_body(query, top_k, ef_search, filters, max_score, with_vectors)
+        return _rest_matches(self._call("POST", "/v1/search", body))
+
+    def search_batch(self, searches) -> list[list[ScoredVector]]:
+        """Runs up to 100 searches in one call; each is a dict of search()'s
+        arguments."""
+        body = {"searches": [self._search_body(**s) for s in searches]}
+        return [_rest_matches(r) for r in self._call("POST", "/v1/search:batch", body).get("results", [])]
+
+    def _search_body(
+        self,
+        query: list[float],
+        top_k: int = 10,
+        ef_search: int = 0,
+        filters: dict | None = None,
+        max_score: float | None = None,
+        with_vectors: bool = False,
+    ) -> dict:
         body = {"query": list(query), "top_k": top_k, **self._tenant()}
         if ef_search:
             body["ef_search"] = ef_search
         if max_score is not None:
             body["max_score"] = max_score
+        if with_vectors:
+            body["with_vectors"] = True
         if filters:
             body["filters"] = filters
-        return [
-            ScoredVector(id=m["id"], score=m.get("score", 0.0), metadata=m.get("metadata", {}))
-            for m in self._call("POST", "/v1/search", body).get("matches", [])
-        ]
+        return body
+
+
+def _rest_matches(resp: dict) -> list[ScoredVector]:
+    return [
+        ScoredVector(id=m["id"], score=m.get("score", 0.0), metadata=m.get("metadata", {}), values=m.get("values", []))
+        for m in resp.get("matches", [])
+    ]
