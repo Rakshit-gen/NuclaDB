@@ -1,7 +1,8 @@
 [project]
 name = "nucladb"
-version = "0.1.0"
+version = "0.3.0"
 description = "Python client for NuclaDB, a vector search engine"
+readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
 dependencies = [
@@ -9,6 +10,10 @@ dependencies = [
     "grpcio-health-checking>=1.60",
     "protobuf>=7.35.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Rakshit-gen/NuclaDB"
+Documentation = "https://github.com/Rakshit-gen/NuclaDB/tree/main/clients/python"
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.3,<3", "sentence-transformers>=3"]
