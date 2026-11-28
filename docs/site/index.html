@@ -640,6 +640,9 @@ $ nucladbd -data-dir restored -dim 768 -metric cosine</code></pre>
         <li>The PQ index (<code>-index pq</code>) keeps full vectors on disk
           and uses 43% of HNSW's memory at 1M vectors, but searches 5 to 11
           times slower.</li>
+        <li>The sq8 index (<code>-index sq8</code>) matches HNSW's recall and
+          speed at 1M vectors in about half the RSS, but on 10,000 vectors
+          Qdrant with int8 quantization is faster from ef 50 up.</li>
         <li>Cluster mode is tested with real processes on one machine, not
           yet across a real network, and its shard count is fixed when it
           first starts.</li>

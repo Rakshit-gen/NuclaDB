@@ -1,7 +1,49 @@
 # Compression
 
-Source: [`internal/index/pq`](../../internal/index/pq),
+Source: [`internal/index/hnsw/sq.go`](../../internal/index/hnsw/sq.go),
+[`internal/index/pq`](../../internal/index/pq),
 [`internal/index/hnsw/pq.go`](../../internal/index/hnsw/pq.go)
+
+NuclaDB has two compressed indexes. Start with sq8: it costs no speed.
+
+## sq8: one byte per number
+
+`nucladbd -index sq8` (or `create-tenant -index=sq8`) keeps the same HNSW
+graph, but walks it over codes instead of full vectors: each number
+becomes one byte, scaled between that dimension's smallest and largest
+value, so a vector takes a quarter of the space. The full vectors go to
+a file next to the tenant's data. Each search re-checks its best
+`3 x top_k` candidates against them, reading them from the file six at a
+time. It works with the cosine and l2 metrics, not dot.
+
+SIFT-1M against Qdrant, same harness as the [README](../../README.md#benchmarks),
+measured 2026-11-28
+([`bench/results-sift1m-sq8.md`](../../bench/results-sift1m-sq8.md)):
+
+| ef_search | sq8 recall | HNSW recall | sq8 searches/s | HNSW searches/s | Qdrant searches/s |
+|---|---|---|---|---|---|
+| 10 | 72.2% | 72.4% | 8,490 | 8,230 | 5,326 |
+| 50 | 95.5% | 95.5% | 5,143 | 5,689 | 2,414 |
+| 100 | 98.6% | 98.6% | 3,430 | 2,786 | 1,630 |
+| 200 | 99.6% | 99.7% | 1,845 | 1,713 | 1,008 |
+
+| | sq8 | HNSW | Qdrant |
+|---|---|---|---|
+| Build | 2 min 5 s | 2 min 10 s | 4 min 3 s |
+| RSS after the searches | 424-440 MB | 775-817 MB | 718 MB |
+| Footprint after the searches | 154-165 MB | 798-807 MB | 109-110 MB |
+
+Recall and speed match the full-vector graph, within run-to-run noise, at
+about half the memory. RSS counts file pages the OS can drop whenever it
+needs the room; footprint leaves them out, and there Qdrant is still
+smaller.
+
+**Limits.** When the OS has dropped the vector file from its cache, each
+re-check read goes to the disk. That made ef 200 about 25% slower on a
+machine short on memory. At 10,000 vectors Qdrant with int8 quantization is faster
+from ef 50 up ([`bench/results-sq8-int8.md`](../../bench/results-sq8-int8.md)).
+
+## PQ: 16 bytes per vector
 
 `nucladbd -index pq` (or `create-tenant -index=pq`) builds a PQ index
 instead of an HNSW graph. It works with the cosine and l2 metrics, not

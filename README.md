@@ -7,6 +7,10 @@ limiting, OpenTelemetry tracing, Prometheus metrics, and a gRPC + REST API,
 with a CLI alongside. It is benchmarked head-to-head against a real Qdrant
 instance, and it is not a wrapper around one.
 
+An sq8 index (`-index sq8`) walks the graph over one-byte codes and keeps
+full vectors in a file: on SIFT-1M it matches the full-vector graph's
+recall and speed in about half the RSS.
+
 Two newer parts come with limits worth knowing up front:
 
 - a PQ index (`-index pq`) that searches compressed codes instead of a
@@ -111,7 +115,7 @@ command: [`clients/python`](clients/python).
 
 NuclaDB against a real Qdrant 1.19 on SIFT-1M (1,000,000 vectors, 128
 dims, the standard 10,000 queries with their official groundtruth). Local
-numbers from an Apple M4 (10 cores, 16 GB), measured 2026-11-03, not
+numbers from an Apple M4 (10 cores, 16 GB), measured 2026-11-28, not
 production. Both engines run as their own server processes and are driven
 over gRPC, with the same HNSW settings (M=16, ef_construct=200), one
 graph each, and builds capped at 4 threads:
@@ -121,40 +125,70 @@ graph each, and builds capped at 4 threads:
 go build -o ../bin/nucladbd ../cmd/nucladbd
 cd cmd/compare && go run . -nucladbd=../../../bin/nucladbd -qdrant=../../.qdrant-bin/qdrant \
   -data=../../data/sift -threads=4 -out=../../results-sift1m.md
+# add -index=sq8 for the sq8 index, and -qdrant-sq to give Qdrant int8 quantization too
 ```
 
 Single connection, sequential queries. Each ef gets one warm-up pass, then
 5 measured passes over all 10,000 queries; QPS is the median pass (min-max
 in brackets), p50/p95 are over all 50,000 measured queries.
 
+**Default index (HNSW over full vectors) vs Qdrant defaults:**
+
 | ef | NuclaDB recall@10 | Qdrant recall@10 | NuclaDB QPS | Qdrant QPS | NuclaDB p50 / p95 | Qdrant p50 / p95 |
 |---|---|---|---|---|---|---|
-| 10 | 0.725 | 0.721 | 8368 (6115-9082) | 4672 (4586-4790) | 0.11 / 0.18 ms | 0.21 / 0.27 ms |
-| 20 | 0.853 | 0.850 | 7557 (4908-7877) | 3521 (3340-3670) | 0.13 / 0.23 ms | 0.29 / 0.35 ms |
-| 50 | 0.955 | 0.954 | 5259 (3988-5358) | 2390 (2381-2440) | 0.19 / 0.29 ms | 0.42 / 0.50 ms |
-| 100 | 0.986 | 0.987 | 2444 (2211-3456) | 1637 (1605-1677) | 0.37 / 0.53 ms | 0.62 / 0.75 ms |
-| 200 | 0.997 | 0.997 | 1475 (1461-1515) | 949 (943-974) | 0.67 / 0.82 ms | 1.07 / 1.35 ms |
+| 10 | 0.724 | 0.723 | 8230 (7586-8373) | 5108 (4661-5465) | 0.12 / 0.16 ms | 0.18 / 0.27 ms |
+| 20 | 0.851 | 0.850 | 7343 (7226-7561) | 4049 (3855-4111) | 0.13 / 0.17 ms | 0.24 / 0.34 ms |
+| 50 | 0.955 | 0.954 | 5689 (5577-5827) | 2493 (2437-2528) | 0.18 / 0.20 ms | 0.40 / 0.50 ms |
+| 100 | 0.986 | 0.988 | 2786 (2779-2808) | 1615 (1600-1625) | 0.36 / 0.44 ms | 0.63 / 0.75 ms |
+| 200 | 0.997 | 0.996 | 1713 (1663-1976) | 996 (992-1112) | 0.58 / 0.72 ms | 1.02 / 1.24 ms |
 
-| Backend | Build time (1M vectors, 4 threads) |
-|---|---|
-| NuclaDB | 2m42s |
-| Qdrant | 4m20s |
+**`-index sq8` vs Qdrant defaults.** sq8 searches the graph over one-byte
+codes and re-checks the best 30 candidates against full vectors, which
+stay in a file on disk:
 
-What this shows: both build graphs of the same quality (recall matches at
-every ef), and NuclaDB now answers 1.5-2.2x more queries per second at
-every ef and builds the index 1.6x faster. Memory goes the other way:
-NuclaDB keeps every vector and link in RAM (1.1-1.6 GB RSS here), while
-Qdrant's RSS drops to about 0.67 GB after indexing because it pages vector
-storage out. Build times are rough: Qdrant's moved between 2m43s and 4m20s
-across runs on identical settings.
+| ef | NuclaDB sq8 recall@10 | Qdrant recall@10 | NuclaDB sq8 QPS | Qdrant QPS |
+|---|---|---|---|---|
+| 10 | 0.722 | 0.722 | 8490 (5479-9299) | 5326 (5280-5598) |
+| 20 | 0.852 | 0.851 | 7229 (6515-7583) | 4124 (4108-4247) |
+| 50 | 0.955 | 0.954 | 5143 (3568-5313) | 2414 (2409-2451) |
+| 100 | 0.986 | 0.986 | 3430 (3336-3475) | 1630 (1623-1639) |
+| 200 | 0.996 | 0.996 | 1845 (1778-1890) | 1008 (996-1119) |
 
-Since that run (2026-11-07), vectors and layer-0 links live in mmap'd
-blocks outside the Go heap, and snapshots load one node at a time instead
-of decoding the whole graph first. Reopening the persisted 1M store from
-that run now sits at about 805 MB RSS after two GCs, down from about
-1.7-2.0 GB. The raw vectors and links alone are about 644 MB. This is a
-reopen measurement, not a rerun of the build-then-query compare above, so
-the 1.1-1.6 GB figure there stands until that compare is rerun.
+**`-index sq8` vs Qdrant with int8 quantization** (`always_ram`, vectors
+on disk, rescoring with oversampling 3):
+
+| ef | NuclaDB sq8 recall@10 | Qdrant int8 recall@10 | NuclaDB sq8 QPS | Qdrant int8 QPS |
+|---|---|---|---|---|
+| 50 | 0.955 | 0.955 | 5485 (5378-5496) | 4350 (4281-4404) |
+| 100 | 0.986 | 0.987 | 3577 (3528-3610) | 2700 (2677-2736) |
+| 200 | 0.997 | 0.997 | 1900 (1893-1907) | 1730 (1717-1743) |
+
+Rows below ef 50 are left out of this table because the two don't do the
+same work there: oversampling makes Qdrant fetch at least 30 candidates
+whatever ef is, so at ef 10 it searches about three times harder (recall
+0.906 against 0.721). They're in
+[`bench/results-sift1m-sq8-int8.md`](bench/results-sift1m-sq8-int8.md).
+
+**Memory and build**, after the queries above:
+
+| Setup | Build time | RSS | Footprint |
+|---|---|---|---|
+| NuclaDB HNSW | 2m10s | 775-817 MB | 798-807 MB |
+| NuclaDB sq8 | 2m3s-2m5s | 424-440 MB | 154-165 MB |
+| Qdrant defaults | 3m30s-4m3s | 715-719 MB | 108-110 MB |
+| Qdrant int8 | 1m49s | 850 MB | 242 MB |
+
+RSS counts every page the process has in memory, including file pages the
+OS can drop at any time. Footprint (macOS's `footprint` tool, what
+Activity Monitor shows) leaves those out.
+
+What this shows: at equal recall NuclaDB answers 1.6-2.3x more queries per
+second than Qdrant's defaults with either index, and 1.1-1.3x more than
+Qdrant int8 from ef 50 up. With sq8 it uses the least RSS of the four
+setups. Qdrant's defaults keep the smallest footprint (about 110 MB
+against sq8's 155-165 MB), and NuclaDB's HNSW index keeps every vector in
+memory (about 800 MB). Build times are rough: Qdrant's default build
+moved between 2m43s and 4m20s across runs on identical settings.
 
 Earlier runs, kept for the record (same harness, but run under `nice -n
 15`, which on Apple Silicon tends to put both servers on efficiency cores):
@@ -208,18 +242,22 @@ versions of this README were affected by them:
 ### SIFT-small (10K vectors)
 
 Same harness and settings on the 10,000-vector SIFT-small set, 100
-queries (`-data=../../data/siftsmall`). At this size almost any index
-reaches near-perfect recall, so treat it as a smoke test:
+queries (`-data=../../data/siftsmall`), measured 2026-11-28. At this size
+almost any index reaches near-perfect recall, so treat it as a smoke test:
 
 | ef | NuclaDB recall@10 | Qdrant recall@10 | NuclaDB QPS | Qdrant QPS |
 |---|---|---|---|---|
-| 10 | 0.929 | 0.937 | 15334 | 12776 |
-| 50 | 0.996 | 0.995 | 10457 | 10665 |
-| 100 | 0.998 | 0.998 | 7573 | 9312 |
-| 200 | 1.000 | 1.000 | 5641 | 7146 |
+| 10 | 0.935 | 0.929 | 8490 | 6885 |
+| 50 | 0.996 | 0.996 | 7155 | 5697 |
+| 100 | 0.998 | 1.000 | 5642 | 4924 |
+| 200 | 1.000 | 1.000 | 4199 | 4159 |
 
-Build: NuclaDB 562ms, Qdrant 685ms (run 2026-11-02, before the NEON and
-link-layout changes). NuclaDB's own build of this set went
+Build: NuclaDB 0.40s, Qdrant 0.82s. RSS 40 MB against 122 MB. With 100
+queries per pass these QPS figures are noisy; an earlier run on a quieter
+moment measured both engines about 1.8x higher. Here sq8 loses to Qdrant
+int8 from ef 50 up (3,824 against 5,936 QPS at ef 100,
+[`bench/results-sq8-int8.md`](bench/results-sq8-int8.md)): the 1M lead
+doesn't hold at this size. NuclaDB's own build of this set went
 from 43.9s to 3.2s by sharing one WAL fsync per batch instead of one per
 vector, then to about 0.4s through faster distance kernels, a slice-based
 graph layout and a parallel batch build (`hnsw.Graph.InsertBatch`). Full
@@ -427,6 +465,10 @@ CI runs gofmt, vet and the race-enabled test suite on every push.
 
 Also run by the server, with limits:
 
+- `-index sq8`: the HNSW graph over one-byte codes, with full vectors in
+  a file read back to re-check the best 30 candidates. On SIFT-1M it used
+  424-440 MB RSS against HNSW's 775-817 MB at the same recall and speed.
+  On 10K vectors it's slower than Qdrant int8 at ef 50 and up.
 - `-index pq`: product quantization with an inverted file instead of an
   HNSW graph. On SIFT-1M it used 446 MB against HNSW's 1,034 MB and built
   in 1m22s against 2m8s, but searched 5 to 11 times slower. Full vectors

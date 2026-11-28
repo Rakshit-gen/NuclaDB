@@ -31,18 +31,18 @@ Higher means more right answers and slower searches. You can set it on
 every search, so one app can trade speed for accuracy without restarting
 anything.
 
-Measured on 10,000 vectors, single connection, median of 5 runs:
+Measured on 10,000 vectors over gRPC, single connection, median of 5 runs:
 
 | ef_search | Right answers (recall@10) | Searches per second | Typical time per search |
 |---|---|---|---|
-| 10 | 92.9% | 15,334 | 0.07 ms |
-| 20 | 97.7% | 13,318 | 0.07 ms |
-| 50 | 99.6% | 10,457 | 0.10 ms |
-| 100 | 99.8% | 7,573 | 0.13 ms |
-| 200 | 100% | 5,641 | 0.18 ms |
+| 10 | 93.5% | 8,490 | 0.11 ms |
+| 20 | 97.7% | 8,221 | 0.11 ms |
+| 50 | 99.6% | 7,155 | 0.13 ms |
+| 100 | 99.8% | 5,642 | 0.17 ms |
+| 200 | 100% | 4,199 | 0.23 ms |
 
 Accuracy stops improving much after 50. Going from 50 to 200 adds 0.4% for
-nearly half the speed. For this data, 50 is the sensible default. Your data
+about 40% of the speed. For this data, 50 is the sensible default. Your data
 may differ, so try a few values on your own vectors.
 
 ## Compared with Qdrant
@@ -53,16 +53,20 @@ segment so both search one graph per query
 
 | ef_search | NuclaDB searches/s | Qdrant searches/s | NuclaDB recall | Qdrant recall |
 |---|---|---|---|---|
-| 10 | 15,334 | 12,776 | 92.9% | 93.7% |
-| 20 | 13,318 | 12,419 | 97.7% | 98.1% |
-| 50 | 10,457 | 10,665 | 99.6% | 99.5% |
-| 100 | 7,573 | 9,312 | 99.8% | 99.8% |
-| 200 | 5,641 | 7,146 | 100% | 100% |
+| 10 | 8,490 | 6,885 | 93.5% | 92.9% |
+| 20 | 8,221 | 7,619 | 97.7% | 98.2% |
+| 50 | 7,155 | 5,697 | 99.6% | 99.6% |
+| 100 | 5,642 | 4,924 | 99.8% | 100% |
+| 200 | 4,199 | 4,159 | 100% | 100% |
 
-NuclaDB is up to 1.2 times faster at low settings; from ef_search 50 up
-Qdrant is as fast or faster, by up to 27% at 200. Recall is about the
-same. NuclaDB uses 42 MB of memory against Qdrant's 121 MB. Building the
-index takes 562 ms for NuclaDB and 685 ms for Qdrant.
+NuclaDB is faster at every setting, by 1 to 26%, at about the same
+recall. With 100 queries per run these numbers are noisy: an earlier run
+had Qdrant ahead from ef_search 100 up. NuclaDB uses 40 MB of memory
+against Qdrant's 122 MB. Building the index takes 0.40 s for NuclaDB and
+0.82 s for Qdrant.
+
+At 1M vectors the gap is wider: 1.6 to 2.3 times Qdrant's searches per
+second at the same recall ([README](../../README.md#benchmarks)).
 
 ## Under load
 
