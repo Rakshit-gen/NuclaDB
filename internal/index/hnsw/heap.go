@@ -25,46 +25,103 @@ func newMaxHeap() *maxHeap { return &maxHeap{} }
 func (h minHeap) Len() int { return len(h) }
 func (h maxHeap) Len() int { return len(h) }
 
-func (h *minHeap) push(c candidate) { *h = append(*h, c); up(*h, len(*h)-1, closer) }
-func (h *maxHeap) push(c candidate) { *h = append(*h, c); up(*h, len(*h)-1, farther) }
-func (h *minHeap) pop() candidate   { return pop((*[]candidate)(h), closer) }
-func (h *maxHeap) pop() candidate   { return pop((*[]candidate)(h), farther) }
+// The two heaps are written out separately, with the comparison inline,
+// instead of sharing code through a comparison function: Go doesn't
+// inline a call through a function value, and on the search path that
+// call made popping a third of the time of a whole search.
 
-func closer(a, b candidate) bool  { return a.dist < b.dist }
-func farther(a, b candidate) bool { return a.dist > b.dist }
-
-func up(h []candidate, i int, before func(a, b candidate) bool) {
+func (h *minHeap) push(c candidate) {
+	*h = append(*h, c)
+	q := *h
+	i := len(q) - 1
 	for i > 0 {
 		p := (i - 1) / 2
-		if !before(h[i], h[p]) {
-			return
-		}
-		h[i], h[p] = h[p], h[i]
-		i = p
-	}
-}
-
-func pop(hp *[]candidate, before func(a, b candidate) bool) candidate {
-	h := *hp
-	top := h[0]
-	n := len(h) - 1
-	h[0] = h[n]
-	h = h[:n]
-	i := 0
-	for {
-		l, best := 2*i+1, i
-		if l < n && before(h[l], h[best]) {
-			best = l
-		}
-		if r := l + 1; r < n && before(h[r], h[best]) {
-			best = r
-		}
-		if best == i {
+		if q[p].dist <= c.dist {
 			break
 		}
-		h[i], h[best] = h[best], h[i]
-		i = best
+		q[i] = q[p]
+		i = p
 	}
-	*hp = h
+	q[i] = c
+}
+
+func (h *minHeap) pop() candidate {
+	q := *h
+	top := q[0]
+	n := len(q) - 1
+	last := q[n]
+	q = q[:n]
+	*h = q
+	if n > 0 {
+		i := 0
+		for {
+			c := 2*i + 1
+			if c >= n {
+				break
+			}
+			if r := c + 1; r < n && q[r].dist < q[c].dist {
+				c = r
+			}
+			if last.dist <= q[c].dist {
+				break
+			}
+			q[i] = q[c]
+			i = c
+		}
+		q[i] = last
+	}
 	return top
+}
+
+func (h *maxHeap) push(c candidate) {
+	*h = append(*h, c)
+	q := *h
+	i := len(q) - 1
+	for i > 0 {
+		p := (i - 1) / 2
+		if q[p].dist >= c.dist {
+			break
+		}
+		q[i] = q[p]
+		i = p
+	}
+	q[i] = c
+}
+
+func (h *maxHeap) pop() candidate {
+	q := *h
+	top := q[0]
+	n := len(q) - 1
+	last := q[n]
+	q = q[:n]
+	*h = q
+	if n > 0 {
+		q.down(last)
+	}
+	return top
+}
+
+// replaceTop swaps the farthest candidate for c in one pass, the same as
+// pop then push but with a single walk down the heap.
+func (h maxHeap) replaceTop(c candidate) { h.down(c) }
+
+// down places c at the root and walks it down to its place.
+func (q maxHeap) down(c candidate) {
+	n := len(q)
+	i := 0
+	for {
+		k := 2*i + 1
+		if k >= n {
+			break
+		}
+		if r := k + 1; r < n && q[r].dist > q[k].dist {
+			k = r
+		}
+		if c.dist >= q[k].dist {
+			break
+		}
+		q[i] = q[k]
+		i = k
+	}
+	q[i] = c
 }

@@ -86,3 +86,23 @@ func loadFvecs(tb testing.TB, path string) [][]float32 {
 	}
 	return out
 }
+
+// BenchmarkSearchSIFTSmall runs the SIFT-small queries one at a time at
+// ef 200, the setting where bench/results.md shows Qdrant ahead.
+func BenchmarkSearchSIFTSmall(b *testing.B) {
+	vecs := loadFvecs(b, "../../../bench/data/siftsmall/siftsmall_base.fvecs")
+	queries := loadFvecs(b, "../../../bench/data/siftsmall/siftsmall_query.fvecs")
+	g := New(Config{Dim: 128, M: 16, EfConstruction: 100, Metric: L2(), Seed: 1})
+	for i, v := range vecs {
+		if err := g.Insert(uint64(i), v); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		if _, err := g.Search(queries[i%len(queries)], 10, 200); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

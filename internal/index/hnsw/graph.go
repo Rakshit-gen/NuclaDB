@@ -140,6 +140,9 @@ type Graph struct {
 	// recomputing both norms on every comparison.
 	unit bool
 	dist func(a, b []float32) float32
+	// kind lets the search loop call the built-in metrics directly; a call
+	// through dist can't be inlined and costs on every distance.
+	kind metricKind
 
 	visitedFree chan *visitedSet
 
@@ -182,10 +185,39 @@ func New(cfg Config) *Graph {
 		}
 	}
 	runtime.AddCleanup(g, (*arena).free, g.mem)
-	if cfg.Metric.Name() == "cosine" {
-		g.unit, g.dist = true, unitCosine
+	switch cfg.Metric.(type) {
+	case l2Metric:
+		g.kind = kindL2
+	case cosineMetric:
+		g.unit, g.dist, g.kind = true, unitCosine, kindUnit
+	case dotMetric:
+		g.kind = kindDot
 	}
 	return g
+}
+
+type metricKind uint8
+
+const (
+	kindOther metricKind = iota
+	kindL2
+	kindUnit // cosine on unit vectors: 1 - dot
+	kindDot
+)
+
+// score is g.dist(q, g.vec(slot)) without the indirect call for the
+// built-in metrics.
+func (g *Graph) score(q []float32, slot uint32) float32 {
+	v := g.vec(slot)
+	switch g.kind {
+	case kindL2:
+		return l2(q, v)
+	case kindUnit:
+		return 1 - dot(q, v)
+	case kindDot:
+		return -dot(q, v)
+	}
+	return g.dist(q, v)
 }
 
 // prep returns the graph's own copy of v, scaled to unit length for cosine.
@@ -652,14 +684,15 @@ func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry u
 		visited.fresh = fresh
 		visited.sink = touch
 		for _, nbrID := range fresh {
-			d := g.dist(query, g.vec(nbrID))
+			d := g.score(query, nbrID)
 
 			if results.Len() < ef || d < (*results)[0].dist {
 				frontier.push(candidate{id: nbrID, dist: d})
 				if !g.dead[nbrID] {
-					results.push(candidate{id: nbrID, dist: d})
-					if results.Len() > ef {
-						results.pop()
+					if results.Len() < ef || results.Len() == 0 {
+						results.push(candidate{id: nbrID, dist: d})
+					} else {
+						results.replaceTop(candidate{id: nbrID, dist: d})
 					}
 				}
 			}
@@ -967,8 +1000,7 @@ func (g *Graph) ExactSearchContext(ctx context.Context, query []float32, ids []u
 		if h.Len() < topK {
 			h.push(candidate{id: slot, dist: d})
 		} else if d < (*h)[0].dist {
-			h.pop()
-			h.push(candidate{id: slot, dist: d})
+			h.replaceTop(candidate{id: slot, dist: d})
 		}
 	}
 	out := make([]SearchResult, h.Len())
