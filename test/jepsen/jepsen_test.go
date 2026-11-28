@@ -293,7 +293,31 @@ func newCluster(t *testing.T) (m1, m2 *member, shardLeaderID string) {
 // operations against rtr for duration, recording a porcupine history. If
 // fault is non-nil, it fires once from a separate goroutine partway
 // through the run.
+// store is what the workload drives: the router, or a node's API.
+type store interface {
+	put(ctx context.Context, key int) error
+	del(ctx context.Context, key int) error
+	// get reports whether key is stored; an error means the read is unknown.
+	get(ctx context.Context, key int) (bool, error)
+}
+
+type routerStore struct{ r *router.Router }
+
+func (s routerStore) put(ctx context.Context, key int) error {
+	return s.r.Insert(ctx, uint64(key), vectorFor(key), nil)
+}
+func (s routerStore) del(ctx context.Context, key int) error { return s.r.Delete(ctx, uint64(key)) }
+func (s routerStore) get(ctx context.Context, key int) (bool, error) {
+	matches, err := s.r.Search(ctx, vectorFor(key), 1, 200, nil)
+	return err == nil && len(matches) > 0 && matches[0].ID == uint64(key), err
+}
+
 func runWorkload(rtr *router.Router, numClients int, duration time.Duration, fault func()) []porcupine.Operation {
+	return runOn(func(int) store { return routerStore{rtr} }, numClients, duration, fault)
+}
+
+// runOn is runWorkload with each client using storeFor(client).
+func runOn(storeFor func(client int) store, numClients int, duration time.Duration, fault func()) []porcupine.Operation {
 	var mu sync.Mutex
 	var history []porcupine.Operation
 
@@ -327,19 +351,18 @@ func runWorkload(rtr *router.Router, numClients int, duration time.Duration, fau
 
 				var output opOutput
 				record := true
+				st := storeFor(clientID)
 				switch kind {
 				case opPut:
-					err := rtr.Insert(ctx, uint64(key), vectorFor(key), nil)
-					output = opOutput{err: err != nil}
+					output = opOutput{err: st.put(ctx, key) != nil}
 				case opDel:
-					err := rtr.Delete(ctx, uint64(key))
-					output = opOutput{err: err != nil}
+					output = opOutput{err: st.del(ctx, key) != nil}
 				case opGet:
-					matches, err := rtr.Search(ctx, vectorFor(key), 1, 200, nil)
+					found, err := st.get(ctx, key)
 					if err != nil {
 						record = false // a read that never returned constrains nothing
 					} else {
-						output = opOutput{found: len(matches) > 0 && matches[0].ID == uint64(key)}
+						output = opOutput{found: found}
 					}
 				}
 				ret := time.Now().UnixNano()
@@ -405,7 +428,9 @@ func TestLinearizableUnderNormalOperation(t *testing.T) {
 // TestFailoverLinearizability kills the current shard leader mid-workload
 // and fails over to its replica (the same FailoverNode path
 // internal/cluster/health's Checker calls automatically in production),
-// then checks the resulting history. Replication is asynchronous
+// then checks the resulting history. This harness wires replication
+// directly, so it covers -write-ack leader; the default, replica, is
+// TestReplicaAckFailoverLinearizability. Replication here is asynchronous
 // (internal/cluster/replication streams the WAL, it isn't a per-write
 // Raft-committed quorum), so a write the old leader acknowledged just
 // before dying can be lost on failover — a real, documented tradeoff
