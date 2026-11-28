@@ -453,7 +453,16 @@ func TestFailoverLinearizability(t *testing.T) {
 		if !rc.IsLeader() {
 			rc = m2.cluster
 		}
-		if err := rc.FailoverNode(leaderID); err != nil {
+		// FailoverNode refuses while a replica can't report its progress,
+		// as a busy machine's can for a moment; the health checker tries
+		// again each round, and so does this.
+		var err error
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if err = rc.FailoverNode(leaderID, nil); err == nil {
+				break
+			}
+		}
+		if err != nil {
 			t.Errorf("FailoverNode(%s): %v", leaderID, err)
 		}
 	}

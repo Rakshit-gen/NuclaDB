@@ -60,12 +60,14 @@ func startNode(t *testing.T, self Peer, peers []Peer, join []string, tlsCfg *tls
 	m, err := Start(Config{
 		Self: self, Peers: peers, Join: join,
 		Shards: 4, ReplicationFactor: 2, DataDir: dir, Store: store,
-		Default:        engine.IndexSpec{Dim: 2, Metric: "l2", Index: "hnsw"},
-		Keys:           keys,
-		TLS:            tlsCfg,
-		DownAfter:      time.Second,
-		AckTimeout:     2 * time.Second,
-		Timeouts:       raft.Timeouts{Heartbeat: 100 * time.Millisecond, Election: 100 * time.Millisecond, LeaderLease: 50 * time.Millisecond, Commit: 10 * time.Millisecond},
+		Default:    engine.IndexSpec{Dim: 2, Metric: "l2", Index: "hnsw"},
+		Keys:       keys,
+		TLS:        tlsCfg,
+		DownAfter:  time.Second,
+		AckTimeout: 2 * time.Second,
+		// Slower than the package defaults: a 50ms lease lapses on a busy CI
+		// runner and calls fail with "no cluster leader" mid-test.
+		Timeouts:       raft.Timeouts{Heartbeat: 400 * time.Millisecond, Election: 400 * time.Millisecond, LeaderLease: 200 * time.Millisecond, Commit: 10 * time.Millisecond},
 		HealthInterval: 100 * time.Millisecond,
 	})
 	if err != nil {
@@ -207,10 +209,12 @@ func TestClusterLifecycle(t *testing.T) {
 	}
 
 	// A key issued on one node works on another.
-	key, _, err := nodes["n0"].keys.Issue("app", []string{"acme"}, false, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Issuing needs a Raft leader; during an election it says to try again.
+	var key string
+	eventually(t, "key issued", func() (err error) {
+		key, _, err = nodes["n0"].keys.Issue("app", []string{"acme"}, false, 0)
+		return err
+	})
 	appOnN2 := client(t, peers[2].API, key)
 	eventually(t, "issued key reaches n2", func() error { return countIs(ctx, appOnN2, "acme", 40) })
 	if _, err := appOnN2.Count(ctx, &pb.CountRequest{}); err == nil {

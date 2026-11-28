@@ -236,13 +236,16 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 			return nil
 		}
 		delete(m.moveSamples, shard)
+		// The old leader becomes a replica before it stops leading: a node
+		// that is briefly neither deletes its copy, leaving one full copy
+		// until it has streamed everything back.
+		if err := m.node.AddShardReplica(shard, leader); err != nil {
+			return err
+		}
 		if err := m.node.SetShardLeader(shard, target); err != nil {
 			return err
 		}
 		if err := m.node.RemoveShardReplica(shard, target); err != nil {
-			return err
-		}
-		if err := m.node.AddShardReplica(shard, leader); err != nil {
 			return err
 		}
 		return m.node.SetMoving(shard, "")
@@ -280,13 +283,15 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 	return nil
 }
 
-// caughtUpLag is how far behind the leader a new copy may be, per tenant,
-// for an old copy to be dropped; it keeps streaming after that.
-const caughtUpLag = 64
-
+// caughtUp reports whether a new copy has every write the leader had when
+// lead was read. An old copy is dropped only then: until the new one holds
+// a write, the old one may be its only confirmed copy besides the leader.
+// Known limit: a write the old copy confirms between that reading and the
+// drop is on the new copy only once it streams there; a leader lost in
+// that gap (milliseconds) can lose it.
 func caughtUp(got, lead map[string]uint64) bool {
 	for t, seq := range lead {
-		if got[t]+caughtUpLag < seq {
+		if got[t] < seq {
 			return false
 		}
 	}

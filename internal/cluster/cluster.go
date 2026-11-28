@@ -39,8 +39,11 @@ type Cluster struct {
 type ReplicaProgress func(shard int, nodeID string) (seq uint64, ok bool)
 
 // SetReplicaProgress lets failover promote the replica that has applied
-// the most, instead of the first one listed. Without it, or when no
-// replica answers, failover falls back to the first healthy replica.
+// the most, instead of the first one listed. With it set, failover only
+// promotes a replica that answered, and waits while a replica that isn't
+// known to be down fails to answer: that one may be the newest copy, and
+// promoting another would make it resync from an older one and drop
+// confirmed writes.
 func (c *Cluster) SetReplicaProgress(p ReplicaProgress) {
 	c.mu.Lock()
 	c.progress = p
@@ -253,8 +256,9 @@ func (c *Cluster) Rebalance() error {
 // actually deadNodeID (a stale failover request racing a previous one, or
 // a shard deadNodeID never led). deadNodeID becomes a replica in the
 // promoted node's place. Returns an error if no healthy replica is known
-// for shardID.
-func (c *Cluster) FailoverShardLeader(shardID int, deadNodeID string) error {
+// for shardID, or if a replica that down doesn't report as down couldn't
+// be asked how far it has got (try again later). down may be nil.
+func (c *Cluster) FailoverShardLeader(shardID int, deadNodeID string, down func(nodeID string) bool) error {
 	state := c.node.State()
 	if state.ShardLeader[shardID] != deadNodeID {
 		return nil
@@ -265,33 +269,37 @@ func (c *Cluster) FailoverShardLeader(shardID int, deadNodeID string) error {
 
 	best, bestSeq, bestKnown := "", uint64(0), false
 	for _, replica := range state.ShardReplicas[shardID] {
-		if replica == deadNodeID {
+		if replica == deadNodeID || (down != nil && down(replica)) {
 			continue
 		}
-		if best == "" {
-			best = replica
-		}
 		if progress == nil {
+			best = replica
 			break
 		}
 		// A shard has only a few replicas, so asking them in turn is fine.
-		if seq, ok := progress(shardID, replica); ok && (!bestKnown || seq > bestSeq) {
+		seq, ok := progress(shardID, replica)
+		if !ok {
+			return fmt.Errorf("cluster: shard %d: replica %s didn't report its progress; not failing over yet", shardID, replica)
+		}
+		if !bestKnown || seq > bestSeq {
 			best, bestSeq, bestKnown = replica, seq, true
 		}
 	}
 	if best == "" {
 		return fmt.Errorf("cluster: shard %d has no healthy replica to fail over to", shardID)
 	}
+	// The dead node takes the promoted one's place as a replica, so if it
+	// comes back it follows the new leader (dropping any writes that never
+	// replicated) instead of leaving the shard a copy short. It is added
+	// first: a node wrongly judged dead that is briefly neither leader nor
+	// replica would delete its copy.
+	if err := c.node.AddShardReplica(shardID, deadNodeID); err != nil {
+		return fmt.Errorf("cluster: failover shard %d: %w", shardID, err)
+	}
 	if err := c.node.SetShardLeader(shardID, best); err != nil {
 		return fmt.Errorf("cluster: failover shard %d to %s: %w", shardID, best, err)
 	}
-	// The dead node takes the promoted one's place as a replica, so if it
-	// comes back it follows the new leader (dropping any writes that never
-	// replicated) instead of leaving the shard a copy short.
 	if err := c.node.RemoveShardReplica(shardID, best); err != nil {
-		return fmt.Errorf("cluster: failover shard %d: %w", shardID, err)
-	}
-	if err := c.node.AddShardReplica(shardID, deadNodeID); err != nil {
 		return fmt.Errorf("cluster: failover shard %d: %w", shardID, err)
 	}
 	return nil
@@ -301,13 +309,13 @@ func (c *Cluster) FailoverShardLeader(shardID int, deadNodeID string) error {
 // currently leads (see FailoverShardLeader) — the bulk operation a health
 // checker calls once it's decided a node is down, before deciding whether
 // to go further and evict it entirely via Leave.
-func (c *Cluster) FailoverNode(deadNodeID string) error {
+func (c *Cluster) FailoverNode(deadNodeID string, down func(nodeID string) bool) error {
 	state := c.node.State()
 	for shard, leader := range state.ShardLeader {
 		if leader != deadNodeID {
 			continue
 		}
-		if err := c.FailoverShardLeader(shard, deadNodeID); err != nil {
+		if err := c.FailoverShardLeader(shard, deadNodeID, down); err != nil {
 			return err
 		}
 	}

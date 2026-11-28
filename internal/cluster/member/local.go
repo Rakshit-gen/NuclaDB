@@ -82,7 +82,9 @@ func (m *Member) localLoop(ctx context.Context) {
 				led[name] = isLeader
 
 				addr := ""
-				if isReplica && leader != "" {
+				// A node can be listed as both for a moment while a shard
+				// changes hands; it leads then, and follows no one.
+				if isReplica && !isLeader && leader != "" {
 					addr = st.Peers[leader].Repl
 				}
 				if f, ok := following[name]; ok && f.addr != addr {

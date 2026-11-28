@@ -43,6 +43,9 @@ func newTCPNode(t *testing.T, id string) (*crraft.Node, string) {
 	if err != nil {
 		t.Fatalf("DiskDeps: %v", err)
 	}
+	// Slower than the package defaults: with a 50ms lease, a busy CI runner
+	// loses leadership mid-commit ("leadership lost while committing log").
+	deps.Timeouts = crraft.Timeouts{Heartbeat: 400 * time.Millisecond, Election: 400 * time.Millisecond, LeaderLease: 200 * time.Millisecond, Commit: 10 * time.Millisecond}
 	node, err := crraft.New(id, deps)
 	if err != nil {
 		t.Fatalf("New(%q): %v", id, err)
@@ -253,7 +256,7 @@ func TestFailoverPromotesMostCaughtUpReplica(t *testing.T) {
 	leader := func() string { return node.State().ShardLeader[0] }
 
 	setup()
-	if err := c.FailoverShardLeader(0, "dead"); err != nil {
+	if err := c.FailoverShardLeader(0, "dead", nil); err != nil {
 		t.Fatal(err)
 	}
 	if leader() != "a" {
@@ -273,10 +276,31 @@ func TestFailoverPromotesMostCaughtUpReplica(t *testing.T) {
 		}
 		return 0, false // c unreachable
 	})
-	if err := c.FailoverShardLeader(0, "dead"); err != nil {
+	// c didn't answer and nothing says it's down: it may hold the newest
+	// copy, so failover waits instead of guessing.
+	if err := c.FailoverShardLeader(0, "dead", nil); err == nil || leader() != "dead" {
+		t.Fatalf("unanswered replica: err %v, leader %q; want an error and no change", err, leader())
+	}
+	isC := func(id string) bool { return id == "c" }
+	if err := c.FailoverShardLeader(0, "dead", isC); err != nil {
 		t.Fatal(err)
 	}
 	if leader() != "b" {
 		t.Fatalf("with progress: leader = %q, want most caught-up replica b", leader())
+	}
+
+	// A dead replica listed first is never the fallback.
+	setup()
+	c.SetReplicaProgress(func(_ int, id string) (uint64, bool) {
+		if id == "a" {
+			return 0, false
+		}
+		return 5, true
+	})
+	if err := c.FailoverShardLeader(0, "dead", func(id string) bool { return id == "a" }); err != nil {
+		t.Fatal(err)
+	}
+	if leader() == "a" {
+		t.Fatal("promoted a replica known to be down")
 	}
 }
