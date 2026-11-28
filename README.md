@@ -8,7 +8,7 @@
 <h1 align="center">NuclaDB</h1>
 
 <p align="center">
-  <b>A vector database, written from scratch in Go</b>
+  <b>Fast, durable vector search for AI applications</b>
 </p>
 
 <p align="center">
@@ -31,12 +31,12 @@ text, images and other data, together with metadata, and returns the
 stored items most similar to a query. It is suited to semantic search,
 recommendations, deduplication and retrieval for AI applications.
 
-Every component is implemented in this repository: the HNSW search index,
-the write-ahead log and snapshots that make writes durable, scalar and
-product quantization, multi-tenancy, and a Raft-coordinated cluster mode.
-NuclaDB is benchmarked against Qdrant on the standard SIFT-1M dataset,
-where it serves 1.6 to 2.3 times as many searches per second at equal
-recall ([results](docs/benchmarks.md)).
+NuclaDB combines an HNSW index with a write-ahead log and snapshots for
+durability, scalar and product quantization to reduce memory, isolated
+tenants with their own quotas and API keys, and a Raft-coordinated cluster
+mode. It runs as a single Go binary with no external dependencies. On the
+standard SIFT-1M benchmark it serves 1.6 to 2.3 times as many queries per
+second as Qdrant at equal recall ([results](docs/benchmarks.md)).
 
 ## Getting started
 
@@ -139,8 +139,8 @@ with Client("localhost:9090", tenant_id="docs") as db:
 ```
 
 [`examples/semantic_search_docs.py`](examples/semantic_search_docs.py)
-is a complete application: it embeds this repository's documentation
-with a local model and searches it by meaning.
+is a complete semantic search application: it embeds a set of Markdown
+documents with a local model and searches them by meaning.
 
 ## Features
 
@@ -234,8 +234,8 @@ data is reset on restart.
 
 ## Project status
 
-Single-server operation is complete and covered by unit, crash and
-race-detector tests in CI. Known limitations:
+Single-server deployments are stable and covered by unit, crash-recovery
+and race-detector tests on every change. Known limitations:
 
 - Cluster mode has been tested with multiple server processes on one
   machine, not yet across separate machines. The shard count is fixed
