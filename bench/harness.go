@@ -33,6 +33,10 @@ type Point struct {
 	P50      time.Duration
 	P95      time.Duration
 	RSSBytes uint64
+	// FootprintBytes is macOS's physical footprint (0 elsewhere): memory
+	// the process holds that the OS can't just drop, so unlike RSS it
+	// leaves out clean file pages, such as vectors read back from disk.
+	FootprintBytes uint64
 }
 
 // Report is a full run's results for one backend.
@@ -43,7 +47,9 @@ type Report struct {
 	Dim           int
 	BuildDuration time.Duration
 	BuildRSSBytes uint64
-	Points        []Point
+	// BuildFootprintBytes is FootprintBytes after the build.
+	BuildFootprintBytes uint64
+	Points              []Point
 }
 
 // Run bulk-loads base into backend, then measures recall@topK and QPS at
@@ -72,6 +78,8 @@ func Run(backend Backend, base, queries [][]float32, groundtruth [][]int32, efVa
 		Dim:           len(base[0]),
 		BuildDuration: buildDuration,
 		BuildRSSBytes: buildRSS,
+
+		BuildFootprintBytes: footprintBytes(backend),
 	}
 
 	for _, ef := range efValues {
@@ -117,6 +125,8 @@ func Run(backend Backend, base, queries [][]float32, groundtruth [][]int32, efVa
 			P50:      latencies[len(latencies)*50/100],
 			P95:      latencies[len(latencies)*95/100],
 			RSSBytes: rss,
+
+			FootprintBytes: footprintBytes(backend),
 		})
 	}
 	return report, nil
@@ -140,6 +150,40 @@ func recallAt(got []uint64, want []int32, topK int) float64 {
 		return 1
 	}
 	return float64(hit) / float64(len(want))
+}
+
+// footprintBytes returns the physical footprint, from macOS's footprint
+// tool, of a backend that reports its process id, or 0 when there's no
+// such tool or backend.
+func footprintBytes(b Backend) uint64 {
+	p, ok := b.(interface{ PID() int })
+	if !ok {
+		return 0
+	}
+	out, err := exec.Command("footprint", "-p", strconv.Itoa(p.PID())).Output()
+	if err != nil {
+		return 0
+	}
+	f := strings.Fields(string(out))
+	for i, w := range f {
+		if w != "Footprint:" || i+2 >= len(f) {
+			continue
+		}
+		v, err := strconv.ParseFloat(f[i+1], 64)
+		if err != nil {
+			return 0
+		}
+		switch f[i+2] {
+		case "KB":
+			v *= 1 << 10
+		case "MB":
+			v *= 1 << 20
+		case "GB":
+			v *= 1 << 30
+		}
+		return uint64(v)
+	}
+	return 0
 }
 
 // rssBytesForPID shells out to `ps` for a process's current resident set

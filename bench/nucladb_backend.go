@@ -21,6 +21,8 @@ type NuclaDBBackend struct {
 	cmd    *exec.Cmd
 	conn   *grpc.ClientConn
 	client pb.NuclaDBClient
+	// Label replaces "NuclaDB" in reports, e.g. to name the index kind.
+	Label string
 }
 
 // StartNuclaDB launches the nucladbd binary at binPath against a fresh
@@ -77,7 +79,12 @@ func dialWithRetry(addr string, timeout time.Duration) (*grpc.ClientConn, error)
 	return nil, fmt.Errorf("nucladbd did not become ready within %s: %w", timeout, lastErr)
 }
 
-func (b *NuclaDBBackend) Name() string { return "NuclaDB" }
+func (b *NuclaDBBackend) Name() string {
+	if b.Label != "" {
+		return b.Label
+	}
+	return "NuclaDB"
+}
 
 func (b *NuclaDBBackend) Upsert(vectors [][]float32) error {
 	const batchSize = 500
@@ -143,3 +150,5 @@ func (b *NuclaDBBackend) Close() error {
 	_ = b.cmd.Wait()
 	return nil
 }
+
+func (b *NuclaDBBackend) PID() int { return b.cmd.Process.Pid }

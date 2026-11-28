@@ -281,3 +281,5 @@ func (b *QdrantBackend) doJSON(method, path string, body, out any) error {
 	}
 	return nil
 }
+
+func (b *QdrantBackend) PID() int { return b.cmd.Process.Pid }

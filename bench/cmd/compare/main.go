@@ -30,6 +30,7 @@ func main() {
 		m           = flag.Int("m", 16, "HNSW M (bidirectional links per node)")
 		efConstruct = flag.Int("ef-construct", 200, "HNSW build-time candidate list size")
 		out         = flag.String("out", "results.md", "markdown report to write")
+		index       = flag.String("index", "hnsw", "nucladbd -index: hnsw or sq8")
 		threads     = flag.Int("threads", 0, "cap both engines' build threads (nucladbd GOMAXPROCS, Qdrant max_indexing_threads); 0 = all cores")
 	)
 	flag.Parse()
@@ -49,8 +50,11 @@ func main() {
 	defer os.RemoveAll(nucladbDataDir)
 
 	log.Println("compare: starting nucladbd...")
-	nuclaBackend, err := bench.StartNuclaDB(*nucladbdBin, nucladbDataDir, dim, "l2", "127.0.0.1:19200")
+	nuclaBackend, err := bench.StartNuclaDB(*nucladbdBin, nucladbDataDir, dim, "l2", "127.0.0.1:19200", "-index", *index)
 	must(err)
+	if *index != "hnsw" {
+		nuclaBackend.Label = "NuclaDB " + *index
+	}
 	onFatal = func() { _ = nuclaBackend.Close() }
 
 	log.Println("compare: benchmarking NuclaDB...")
@@ -126,21 +130,24 @@ func writeMarkdown(path, dataset string, a, b *bench.Report, topK int) error {
 	ew.printf("%d base vectors, %d queries, dim=%d.\n\n", a.NumVectors, a.NumQueries, a.Dim)
 
 	ew.printf("## Build\n\n")
-	ew.printf("| Backend | Build time | RSS after build |\n|---|---|---|\n")
-	ew.printf("| %s | %s | %.1f MB |\n", a.Backend, a.BuildDuration, float64(a.BuildRSSBytes)/1e6)
-	ew.printf("| %s | %s | %.1f MB |\n\n", b.Backend, b.BuildDuration, float64(b.BuildRSSBytes)/1e6)
+	ew.printf("| Backend | Build time | RSS after build | Footprint after build |\n|---|---|---|---|\n")
+	ew.printf("| %s | %s | %.1f MB | %s |\n", a.Backend, a.BuildDuration, float64(a.BuildRSSBytes)/1e6, mb(a.BuildFootprintBytes))
+	ew.printf("| %s | %s | %.1f MB | %s |\n\n", b.Backend, b.BuildDuration, float64(b.BuildRSSBytes)/1e6, mb(b.BuildFootprintBytes))
 
 	ew.printf("## Recall / QPS / memory vs ef\n\n")
-	ew.printf("| ef | %s recall@%d | %s recall@%d | %s QPS | %s QPS | %s p50 / p95 | %s p50 / p95 | %s RSS | %s RSS |\n",
-		a.Backend, topK, b.Backend, topK, a.Backend, b.Backend, a.Backend, b.Backend, a.Backend, b.Backend)
-	ew.printf("|---|---|---|---|---|---|---|---|---|\n")
+	ew.printf("| ef | %s recall@%d | %s recall@%d | %s QPS | %s QPS | %s p50 / p95 | %s p50 / p95 | %s RSS | %s RSS | %s footprint | %s footprint |\n",
+		a.Backend, topK, b.Backend, topK, a.Backend, b.Backend, a.Backend, b.Backend, a.Backend, b.Backend, a.Backend, b.Backend)
+	ew.printf("|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for i := range a.Points {
 		pa, pb := a.Points[i], b.Points[i]
-		ew.printf("| %d | %.4f | %.4f | %s | %s | %s | %s | %.1f MB | %.1f MB |\n",
-			pa.EF, pa.Recall, pb.Recall, pa.QPSCell(), pb.QPSCell(), pa.LatencyCell(), pb.LatencyCell(), float64(pa.RSSBytes)/1e6, float64(pb.RSSBytes)/1e6)
+		ew.printf("| %d | %.4f | %.4f | %s | %s | %s | %s | %.1f MB | %.1f MB | %s | %s |\n",
+			pa.EF, pa.Recall, pb.Recall, pa.QPSCell(), pb.QPSCell(), pa.LatencyCell(), pb.LatencyCell(), float64(pa.RSSBytes)/1e6, float64(pb.RSSBytes)/1e6, mb(pa.FootprintBytes), mb(pb.FootprintBytes))
 	}
 
 	ew.printf("\n## Notes\n\n")
+	ew.printf("- **RSS and footprint.** RSS counts every page the process has in memory, including clean file pages the OS can drop at any time. ")
+	ew.printf("Footprint (macOS's `footprint` tool, the number Activity Monitor shows) leaves those out. ")
+	ew.printf("They differ most for NuclaDB's sq8 index, whose full vectors live in a file and are read back only to rescore the best few candidates.\n")
 	ew.printf("- **Qdrant's `full_scan_threshold` is set explicitly to 10 (its API-enforced minimum) here.** ")
 	ew.printf("Its default (10,000 KB) is comfortably above this dataset's raw size (~%.0f KB), which means ", float64(a.NumVectors*a.Dim*4)/1000)
 	ew.printf("an out-of-the-box comparison at this scale would silently have been exact-search-vs-HNSW, not HNSW-vs-HNSW. ")
@@ -177,4 +184,12 @@ func must(err error) {
 		onFatal()
 		log.Fatal(err)
 	}
+}
+
+// mb formats a byte count, or n/a for an unmeasured 0.
+func mb(n uint64) string {
+	if n == 0 {
+		return "n/a"
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/1e6)
 }
