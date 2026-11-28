@@ -206,7 +206,12 @@ type CreateTenantRequest struct {
 	Metric   DistanceMetric         `protobuf:"varint,4,opt,name=metric,proto3,enum=nucladb.v1.DistanceMetric" json:"metric,omitempty"`
 	// "hnsw" (graph, the default), "sq8" (graph searched on 8-bit codes)
 	// or "pq" (compressed codes, no graph).
-	Index         string `protobuf:"bytes,5,opt,name=index,proto3" json:"index,omitempty"`
+	Index string `protobuf:"bytes,5,opt,name=index,proto3" json:"index,omitempty"`
+	// "always" (the default): every write is on disk before it's confirmed.
+	// "interval": writes are confirmed once written and fsynced on a short
+	// timer (nucladbd -fsync-interval, default 10ms), so single writes are
+	// much faster but a machine crash can lose the last few milliseconds.
+	Fsync         string `protobuf:"bytes,6,opt,name=fsync,proto3" json:"fsync,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -272,6 +277,13 @@ func (x *CreateTenantRequest) GetMetric() DistanceMetric {
 func (x *CreateTenantRequest) GetIndex() string {
 	if x != nil {
 		return x.Index
+	}
+	return ""
+}
+
+func (x *CreateTenantRequest) GetFsync() string {
+	if x != nil {
+		return x.Fsync
 	}
 	return ""
 }
@@ -1533,7 +1545,9 @@ type TenantInfo struct {
 	// Set when the tenant's files on disk couldn't be opened the last time
 	// it was used: what's wrong, naming the file. Calls to it fail until the
 	// damage is repaired.
-	OpenError     string `protobuf:"bytes,7,opt,name=open_error,json=openError,proto3" json:"open_error,omitempty"`
+	OpenError string `protobuf:"bytes,7,opt,name=open_error,json=openError,proto3" json:"open_error,omitempty"`
+	// "always" or "interval"; see CreateTenantRequest.fsync.
+	Fsync         string `protobuf:"bytes,8,opt,name=fsync,proto3" json:"fsync,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1613,6 +1627,13 @@ func (x *TenantInfo) GetIndex() string {
 func (x *TenantInfo) GetOpenError() string {
 	if x != nil {
 		return x.OpenError
+	}
+	return ""
+}
+
+func (x *TenantInfo) GetFsync() string {
+	if x != nil {
+		return x.Fsync
 	}
 	return ""
 }
@@ -2038,13 +2059,14 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\vTenantQuota\x12\x1f\n" +
 	"\vmax_vectors\x18\x01 \x01(\x03R\n" +
 	"maxVectors\x12\x17\n" +
-	"\amax_qps\x18\x02 \x01(\x01R\x06maxQps\"\xbd\x01\n" +
+	"\amax_qps\x18\x02 \x01(\x01R\x06maxQps\"\xd3\x01\n" +
 	"\x13CreateTenantRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12-\n" +
 	"\x05quota\x18\x02 \x01(\v2\x17.nucladb.v1.TenantQuotaR\x05quota\x12\x10\n" +
 	"\x03dim\x18\x03 \x01(\x05R\x03dim\x122\n" +
 	"\x06metric\x18\x04 \x01(\x0e2\x1a.nucladb.v1.DistanceMetricR\x06metric\x12\x14\n" +
-	"\x05index\x18\x05 \x01(\tR\x05index\"\x16\n" +
+	"\x05index\x18\x05 \x01(\tR\x05index\x12\x14\n" +
+	"\x05fsync\x18\x06 \x01(\tR\x05fsync\"\x16\n" +
 	"\x14CreateTenantResponse\"\xc8\x01\n" +
 	"\x06Vector\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
@@ -2122,7 +2144,7 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12-\n" +
 	"\x05quota\x18\x02 \x01(\v2\x17.nucladb.v1.TenantQuotaR\x05quota\"\x12\n" +
 	"\x10SetQuotaResponse\"\x14\n" +
-	"\x12ListTenantsRequest\"\xf6\x01\n" +
+	"\x12ListTenantsRequest\"\x8c\x02\n" +
 	"\n" +
 	"TenantInfo\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12!\n" +
@@ -2132,7 +2154,8 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\x06metric\x18\x05 \x01(\x0e2\x1a.nucladb.v1.DistanceMetricR\x06metric\x12\x14\n" +
 	"\x05index\x18\x06 \x01(\tR\x05index\x12\x1d\n" +
 	"\n" +
-	"open_error\x18\a \x01(\tR\topenError\"G\n" +
+	"open_error\x18\a \x01(\tR\topenError\x12\x14\n" +
+	"\x05fsync\x18\b \x01(\tR\x05fsync\"G\n" +
 	"\x13ListTenantsResponse\x120\n" +
 	"\atenants\x18\x01 \x03(\v2\x16.nucladb.v1.TenantInfoR\atenants\"z\n" +
 	"\x13CreateAPIKeyRequest\x12\x12\n" +

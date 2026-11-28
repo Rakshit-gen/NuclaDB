@@ -743,10 +743,10 @@ func TestStorePerTenantDimAndMetric(t *testing.T) {
 	}
 	defer s2.Close()
 	for id, want := range map[string]IndexSpec{
-		"wide":  {Dim: 6, Metric: "cosine", Index: "hnsw"},
-		"codes": {Dim: 4, Metric: "l2", Index: "pq"},
-		"bytes": {Dim: 4, Metric: "l2", Index: "sq8"},
-		"old":   {Dim: 4, Metric: "l2", Index: "hnsw"},
+		"wide":  {Dim: 6, Metric: "cosine", Index: "hnsw", Fsync: "always"},
+		"codes": {Dim: 4, Metric: "l2", Index: "pq", Fsync: "always"},
+		"bytes": {Dim: 4, Metric: "l2", Index: "sq8", Fsync: "always"},
+		"old":   {Dim: 4, Metric: "l2", Index: "hnsw", Fsync: "always"},
 	} {
 		if spec, _ := s2.IndexOf(id); spec != want {
 			t.Fatalf("%s after restart: %+v, want %+v", id, spec, want)

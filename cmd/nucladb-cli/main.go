@@ -297,6 +297,7 @@ func runCreateTenant(addr string, args []string) error {
 	dim := fs.Int("dim", 0, "vector length (0 = the server's -dim)")
 	metricFlag := fs.String("metric", "", "cosine, l2 or dot (default: the server's -metric)")
 	index := fs.String("index", "", "hnsw, sq8 or pq (default: the server's -index)")
+	fsync := fs.String("fsync", "", "always (default: every write on disk before it's confirmed) or interval (faster; a crash can lose the last few ms of writes)")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
 	pos := parseArgs(fs, args)
 
@@ -315,6 +316,7 @@ func runCreateTenant(addr string, args []string) error {
 			Dim:      int32(*dim),
 			Metric:   metric,
 			Index:    *index,
+			Fsync:    *fsync,
 		})
 		if err != nil {
 			return err

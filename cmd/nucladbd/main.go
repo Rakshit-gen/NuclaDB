@@ -60,6 +60,7 @@ func main() {
 		snapshotEvery  = flag.Duration("snapshot-interval", 5*time.Minute, "how often to snapshot to disk")
 		maxMessage     = flag.Int("max-message-bytes", 64<<20, "largest gRPC message or REST body accepted, in bytes")
 		maxDim         = flag.Int("max-dim", engine.DefaultMaxDim, "largest vector dimension a tenant may be created with")
+		fsyncInterval  = flag.Duration("fsync-interval", engine.DefaultFsyncInterval, "how often tenants created with fsync=interval flush their log to disk")
 		exactFilter    = flag.Int("exact-filter-limit", engine.DefaultExactFilterLimit, "filters matching at most this many vectors are answered by scoring every match")
 		idleTimeout    = flag.Duration("tenant-idle-timeout", 30*time.Minute, "close tenants unused for this long (0 keeps them open)")
 		apiKeys        = flag.String("api-keys", "", "JSON file of API keys (see internal/auth); without it or NUCLADB_API_KEY every request is allowed and keys can't be issued")
@@ -153,6 +154,9 @@ func main() {
 	if *maxDim <= 0 {
 		log.Fatalf("nucladbd: -max-dim must be positive")
 	}
+	if *fsyncInterval <= 0 {
+		log.Fatalf("nucladbd: -fsync-interval must be positive")
+	}
 	if *maxMessage <= 0 || *exactFilter < 0 {
 		log.Fatalf("nucladbd: max-message-bytes must be positive and exact-filter-limit non-negative")
 	}
@@ -199,6 +203,7 @@ func main() {
 	}
 	store.SetExactFilterLimit(*exactFilter)
 	store.SetMaxDim(*maxDim)
+	store.SetFsyncInterval(*fsyncInterval)
 	log.Printf("nucladbd: opened %s (dim=%d, metric=%s, index=%s)", *dataDir, *dim, *metric, *index)
 
 	svc := grpcapi.New(store)

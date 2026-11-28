@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
 	"github.com/Rakshit-gen/nucladb/internal/storage/segment"
@@ -73,6 +74,7 @@ type Engine struct {
 
 	graph       atomic.Pointer[hnsw.Graph]
 	w           *wal.Writer
+	syncEvery   time.Duration // > 0: the WAL fsyncs on a timer (SetSyncInterval)
 	seq         uint64
 	snapshotSeq uint64 // the seq the on-disk snapshot currently reflects
 
@@ -205,6 +207,16 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 // matching vectors directly instead of walking the graph.
 func (e *Engine) SetExactFilterLimit(n int) {
 	e.exactFilterLimit.Store(int64(n))
+}
+
+// SetSyncInterval makes the WAL fsync every d instead of on every write
+// (see wal.Writer.SyncEvery): much faster single writes, at the cost of
+// losing up to about d of acknowledged writes if the machine crashes.
+func (e *Engine) SetSyncInterval(d time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.syncEvery = d
+	e.w.SyncEvery(d)
 }
 
 // Insert durably upserts id -> (vector, metadata). metadata may be nil.
@@ -718,6 +730,7 @@ func (e *Engine) LoadSnapshot(snapshotR, metadataR io.Reader, seq uint64) error 
 	_ = e.w.Close()
 	e.graph.Store(g)
 	e.w = w
+	w.SyncEvery(e.syncEvery)
 	e.seq = gotSeq
 	e.snapshotSeq = gotSeq
 	e.metaMu.Lock()
@@ -1214,6 +1227,7 @@ func (e *Engine) rotateWALLocked(seq uint64, from int64) error {
 	syncErr := syncDir(e.dir)
 	_ = e.w.Close()
 	e.w = w
+	w.SyncEvery(e.syncEvery)
 	e.snapshotSeq = seq
 	e.notifyWAL()
 	return syncErr

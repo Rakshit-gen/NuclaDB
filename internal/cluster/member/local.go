@@ -133,7 +133,7 @@ func (m *Member) localLoop(ctx context.Context) {
 // ensureTenant creates name with t's settings, or updates its quota.
 func (m *Member) ensureTenant(name string, t raft.TenantSpec) error {
 	q := shardQuota(t, m.cfg.Shards)
-	err := m.cfg.Store.CreateTenantWithIndex(name, q, engine.IndexSpec{Dim: t.Dim, Metric: t.Metric, Index: t.Index})
+	err := m.cfg.Store.CreateTenantWithIndex(name, q, engine.IndexSpec{Dim: t.Dim, Metric: t.Metric, Index: t.Index, Fsync: t.Fsync})
 	if errors.Is(err, engine.ErrTenantExists) {
 		return m.cfg.Store.SetQuota(name, q)
 	}

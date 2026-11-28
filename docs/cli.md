@@ -87,6 +87,7 @@ ok
 | `-dim`         | Vector length (default: the server's `-dim`)               |
 | `-metric`      | `cosine`, `l2` or `dot` (default: the server's `-metric`)  |
 | `-index`       | `hnsw`, `sq8` or `pq` (default: the server's `-index`; `sq8` and `pq` need cosine or l2) |
+| `-fsync`       | `always` (default) or `interval`; see [durability](features/durability.md#faster-single-writes) |
 | `-max-vectors` | Storage quota: max vectors this tenant may hold (default: unlimited) |
 | `-max-qps`     | Rate limit: max requests/sec for this tenant (default: unlimited)    |
 
@@ -94,7 +95,7 @@ Creating a name that already exists is an error.
 
 ```
 $ nucladb-cli create-tenant images -dim 512 -metric l2 -index sq8 -max-vectors 1000000
-created tenant "images"
+created tenant "images": 512 dims, l2, sq8 index
 ```
 
 ## `insert <id> <vector> [key=value ...]`
@@ -212,10 +213,10 @@ time (up to 1000). All four take `-tenant`.
 
 ```
 $ nucladb-cli tenants
-TENANT   VECTORS  DIM  METRIC  INDEX  MAX VECTORS  MAX QPS
-default  0        128  cosine  hnsw   -            -
-docs     4        3    cosine  hnsw   -            -
-images   0        512  l2      sq8    1000000      -
+TENANT   VECTORS  DIM  METRIC  INDEX  FSYNC   MAX VECTORS  MAX QPS
+default  0        128  cosine  hnsw   always  -            -
+docs     4        3    cosine  hnsw   always  -            -
+images   0        512  l2      sq8    always  1000000      -
 
 $ nucladb-cli set-quota images -max-vectors 2000000
 set quota for "images"

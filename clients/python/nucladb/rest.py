@@ -131,12 +131,15 @@ class RestClient:
         dim: int = 0,
         metric: DistanceMetric = DistanceMetric.UNSPECIFIED,
         index: str = "",
+        fsync: str = "",
     ) -> None:
         body = {"tenant_id": tenant_id, "max_vectors": max_vectors, "max_qps": max_qps, "dim": dim}
         if _METRIC_NAMES[metric]:
             body["metric"] = _METRIC_NAMES[metric]
         if index:
             body["index"] = index
+        if fsync:
+            body["fsync"] = fsync
         self._call("POST", "/v1/tenants", body)
 
     def list_tenants(self) -> list[Tenant]:
@@ -150,6 +153,7 @@ class RestClient:
                 metric=_metric(t.get("metric", 0)),
                 index=t.get("index") or "hnsw",
                 open_error=t.get("open_error", ""),
+                fsync=t.get("fsync") or "always",
             )
             for t in self._call("GET", "/v1/tenants").get("tenants", [])
         ]

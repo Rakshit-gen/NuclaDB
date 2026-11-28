@@ -21,7 +21,8 @@ nucladbd -data-dir /var/lib/nucladb \
 - **Data.** Everything lives in `-data-dir`: one directory per tenant
   with its write-ahead log and snapshot. Put it on a disk that outlives
   the machine or container. Every write is on disk (fsync) before the
-  server answers it.
+  server answers it, unless the tenant was created with `fsync=interval`
+  (see [faster single writes](features/durability.md#faster-single-writes)).
 - **Keys.** `NUCLADB_API_KEY` is an admin key. For more than one key,
   write them to a file and pass `-api-keys` (see
   [API keys](features/api.md)). Without any key the server only listens

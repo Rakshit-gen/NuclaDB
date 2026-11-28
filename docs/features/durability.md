@@ -70,6 +70,33 @@ before their write is on disk, so the promise is unchanged.
 Use `batch-upsert` (CLI), `POST /v1/vectors:batch` (REST) or `BatchUpsert`
 (gRPC) when loading a lot of data.
 
+### Faster single writes
+
+One client sending one write at a time still waits for a flush per
+write. For data you can afford to lose a few milliseconds of, such as a
+cache or a stream you can replay, create the tenant with `fsync`
+set to `interval`:
+
+```
+nucladb-cli create-tenant events -dim 128 -fsync interval
+```
+
+Writes to it are answered as soon as they are written to the log, and
+the log is flushed every 10 ms (`nucladbd -fsync-interval`). If the
+process is killed, nothing is lost, because the operating system still
+writes the data out. If the machine loses power or the operating system
+crashes, up to the last 10 ms of confirmed writes can be lost. Every
+other promise on this page holds. The setting is per tenant and can't be
+changed after creation; the default is `always`.
+
+| fsync | Single inserts per second, one client, 128 dimensions |
+|---|---|
+| `always` | 258 |
+| `interval` | 6,386 |
+
+Measured with `go test -bench BenchmarkSingleInsert ./internal/engine`
+on an Apple M4 laptop SSD, 2026-11-29.
+
 ## How it is tested
 
 - `test/chaos/kill_test.go` starts the real server, writes 50 vectors,

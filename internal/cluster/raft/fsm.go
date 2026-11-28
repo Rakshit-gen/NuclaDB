@@ -49,6 +49,7 @@ type TenantSpec struct {
 	Dim        int     `json:"dim"`
 	Metric     string  `json:"metric"`
 	Index      string  `json:"index"`
+	Fsync      string  `json:"fsync,omitempty"` // "" means always
 	MaxVectors int64   `json:"max_vectors,omitempty"`
 	MaxQPS     float64 `json:"max_qps,omitempty"`
 }

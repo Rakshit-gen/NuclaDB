@@ -53,6 +53,7 @@ class Tenant:
     # Set when the server couldn't open this tenant's files; its data calls
     # fail with FailedPrecondition until they are repaired.
     open_error: str = ""
+    fsync: str = "always"
 
     @property
     def tenant_id(self) -> str:
@@ -169,9 +170,12 @@ class Client:
         dim: int = 0,
         metric: DistanceMetric = DistanceMetric.UNSPECIFIED,
         index: str = "",
+        fsync: str = "",
     ) -> None:
         """dim, metric and index ("hnsw", "sq8" or "pq") default to the server's
-        -dim, -metric and -index."""
+        -dim, -metric and -index. fsync is "always" (the default) or
+        "interval": faster single writes, but a machine crash can lose the
+        last few milliseconds of them."""
         self._stub.CreateTenant(
             pb.CreateTenantRequest(
                 tenant_id=tenant_id,
@@ -179,6 +183,7 @@ class Client:
                 dim=dim,
                 metric=int(metric),
                 index=index,
+                fsync=fsync,
             )
         )
 
@@ -194,6 +199,7 @@ class Client:
                 metric=DistanceMetric(t.metric),
                 index=t.index or "hnsw",
                 open_error=t.open_error,
+                fsync=t.fsync or "always",
             )
             for t in resp.tenants
         ]

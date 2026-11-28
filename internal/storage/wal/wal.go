@@ -77,13 +77,71 @@ const maxRecordLen = 256 << 20
 
 // Writer appends records to a log file, fsyncing after every write so a
 // successful Append call is a durability guarantee, not just a buffering
-// promise.
+// promise. SyncEvery trades that for speed.
 type Writer struct {
 	mu      sync.Mutex
 	f       *os.File
 	nextSeq uint64
 	failed  error // a write/sync failure makes further appends unsafe
 	closed  bool
+
+	interval time.Duration // > 0: fsync on a timer instead of per append
+	dirty    bool          // written since the last fsync
+	stop     chan struct{}
+}
+
+// SyncEvery makes appends return once written, with a background fsync
+// every d. A crash can then lose up to about d of acknowledged writes; a
+// process exit that isn't a crash loses nothing, since the OS still writes
+// the data out. A failed background fsync fails the writer, as an inline
+// one does. Only the first call with d > 0 has an effect.
+func (w *Writer) SyncEvery(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if d <= 0 || w.interval > 0 || w.closed {
+		return
+	}
+	w.interval = d
+	w.stop = make(chan struct{})
+	go w.syncLoop(d, w.stop)
+}
+
+// SyncInterval is the interval set by SyncEvery, or 0 for fsync on every
+// append.
+func (w *Writer) SyncInterval() time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.interval
+}
+
+func (w *Writer) syncLoop(d time.Duration, stop <-chan struct{}) {
+	t := time.NewTicker(d)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		w.mu.Lock()
+		if w.dirty && !w.closed {
+			if err := w.f.Sync(); err != nil {
+				_ = w.failLocked(err)
+			}
+			w.dirty = false
+		}
+		w.mu.Unlock()
+	}
+}
+
+// syncLocked makes what was just written durable, or in interval mode
+// leaves that to syncLoop.
+func (w *Writer) syncLocked() error {
+	if w.interval > 0 {
+		w.dirty = true
+		return nil
+	}
+	return w.f.Sync()
 }
 
 // ErrWriterFailed means a previous append had an ambiguous I/O result. The
@@ -209,7 +267,7 @@ func (w *Writer) AppendWithExtra(op Op, id uint64, vector []float32, extra []byt
 	if _, err := w.f.Write(buf); err != nil {
 		return 0, w.failLocked(err)
 	}
-	if err := w.f.Sync(); err != nil {
+	if err := w.syncLocked(); err != nil {
 		return 0, w.failLocked(err)
 	}
 	w.nextSeq++
@@ -248,7 +306,7 @@ func (w *Writer) AppendRecords(recs []Record) error {
 	if _, err := w.f.Write(buf); err != nil {
 		return w.failLocked(err)
 	}
-	if err := w.f.Sync(); err != nil {
+	if err := w.syncLocked(); err != nil {
 		return w.failLocked(err)
 	}
 	w.nextSeq = next
@@ -290,15 +348,15 @@ func (w *Writer) AppendBatch(items []Record) ([]uint64, error) {
 	if _, err := w.f.Write(buf); err != nil {
 		return nil, w.failLocked(err)
 	}
-	if err := w.f.Sync(); err != nil {
+	if err := w.syncLocked(); err != nil {
 		return nil, w.failLocked(err)
 	}
 	w.nextSeq = nextSeq
 	return seqs, nil
 }
 
-// Size returns the log's length in bytes. Every append is fsynced before it
-// returns, so this is also where the next record will start.
+// Size returns the log's length in bytes, which is also where the next
+// record will start.
 func (w *Writer) Size() (int64, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -312,15 +370,27 @@ func (w *Writer) Size() (int64, error) {
 	return info.Size(), nil
 }
 
-// Close flushes and closes the underlying file.
+// Close fsyncs anything an interval-mode writer hasn't yet, and closes
+// the file.
 func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.stop != nil {
+		close(w.stop)
+		w.stop = nil
+	}
 	if w.closed {
 		return nil
 	}
 	w.closed = true
-	return w.f.Close()
+	var err error
+	if w.dirty {
+		err = w.f.Sync()
+	}
+	if cerr := w.f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // EncodeRecord serializes rec into the same on-disk frame format Writer

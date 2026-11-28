@@ -103,6 +103,7 @@ type tenantJSON struct {
 	Dim        int32   `json:"dim,omitempty"`
 	Metric     string  `json:"metric,omitempty"` // cosine, l2 or dot
 	Index      string  `json:"index,omitempty"`  // hnsw, sq8 or pq
+	Fsync      string  `json:"fsync,omitempty"`  // always or interval
 }
 
 var metricEnums = map[string]pb.DistanceMetric{
@@ -126,6 +127,7 @@ func (h *Handler) createTenant(w http.ResponseWriter, r *http.Request) {
 		Dim:      body.Dim,
 		Metric:   metric,
 		Index:    body.Index,
+		Fsync:    body.Fsync,
 	})
 	writeResult(w, resp, err)
 }

@@ -62,6 +62,11 @@ message CreateTenantRequest {
   // "hnsw" (graph, the default), "sq8" (graph searched on 8-bit codes)
   // or "pq" (compressed codes, no graph).
   string index = 5;
+  // "always" (the default): every write is on disk before it's confirmed.
+  // "interval": writes are confirmed once written and fsynced on a short
+  // timer (nucladbd -fsync-interval, default 10ms), so single writes are
+  // much faster but a machine crash can lose the last few milliseconds.
+  string fsync = 6;
 }
 
 message CreateTenantResponse {}
@@ -211,6 +216,8 @@ message TenantInfo {
   // it was used: what's wrong, naming the file. Calls to it fail until the
   // damage is repaired.
   string open_error = 7;
+  // "always" or "interval"; see CreateTenantRequest.fsync.
+  string fsync = 8;
 }
 
 message ListTenantsResponse {

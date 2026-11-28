@@ -188,7 +188,7 @@ func (s *Server) CreateTenant(ctx context.Context, req *pb.CreateTenantRequest) 
 	err := s.store.CreateTenantWithIndex(req.GetTenantId(), engine.Quota{
 		MaxVectors: q.GetMaxVectors(),
 		MaxQPS:     q.GetMaxQps(),
-	}, engine.IndexSpec{Dim: int(req.GetDim()), Metric: metricName, Index: req.GetIndex()})
+	}, engine.IndexSpec{Dim: int(req.GetDim()), Metric: metricName, Index: req.GetIndex(), Fsync: req.GetFsync()})
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -521,6 +521,7 @@ func (s *Server) ListTenants(ctx context.Context, req *pb.ListTenantsRequest) (*
 			Metric:      metricEnum(st.Index.Metric),
 			Index:       st.Index.Index,
 			OpenError:   st.OpenError,
+			Fsync:       st.Index.Fsync,
 		})
 	}
 	return resp, nil

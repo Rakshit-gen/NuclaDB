@@ -48,6 +48,7 @@ type Quota struct {
 type tenant struct {
 	engine *Engine
 	cfg    hnsw.Config            // this tenant's dimension, metric and HNSW settings
+	fsync  string                 // "always" or "interval", see IndexSpec
 	limits atomic.Pointer[limits] // swapped whole by SetQuota
 	// reserved counts new vectors whose inserts passed the quota check but
 	// haven't finished yet, so concurrent inserts can't all squeeze past
@@ -77,8 +78,21 @@ type Store struct {
 
 	exactFilterLimit int          // 0 = engine default
 	maxDim           atomic.Int64 // 0 = DefaultMaxDim
+	fsyncInterval    atomic.Int64 // nanoseconds; 0 = DefaultFsyncInterval
 	closed           atomic.Bool
 	lock             *os.File // held while open; see lockDir
+}
+
+// SetFsyncInterval sets how often "interval" tenants fsync. Tenants that
+// are already open keep the interval they opened with.
+func (s *Store) SetFsyncInterval(d time.Duration) { s.fsyncInterval.Store(int64(d)) }
+
+// FsyncInterval is how often "interval" tenants fsync.
+func (s *Store) FsyncInterval() time.Duration {
+	if d := s.fsyncInterval.Load(); d > 0 {
+		return time.Duration(d)
+	}
+	return DefaultFsyncInterval
 }
 
 // SetMaxDim sets the largest dimension a new tenant may have.
@@ -157,17 +171,18 @@ func openStoreLocked(rootDir string, cfg hnsw.Config) (*Store, error) {
 		if err := validateQuota(quota); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, quotaFile), err)
 		}
-		tcfg, err := loadIndex(dir, cfg)
+		tcfg, fsync, err := loadIndex(dir, cfg)
 		if err != nil {
 			return nil, err
 		}
 		s.tenants[e.Name()] = newTenant(quota, tcfg)
+		s.tenants[e.Name()].fsync = fsync
 		if e.Name() == DefaultTenant {
 			foundDefault = true
 		}
 	}
 	if !foundDefault {
-		if err := s.createTenantLocked(DefaultTenant, Quota{}, cfg); err != nil {
+		if err := s.createTenantLocked(DefaultTenant, Quota{}, cfg, "always"); err != nil {
 			return nil, err
 		}
 	}
@@ -221,7 +236,7 @@ func migrateLegacyDefault(rootDir string, cfg hnsw.Config) error {
 		}
 	}
 	cfg.PQ, cfg.SQ = false, false // root data predates pq and sq8
-	if err := saveIndex(dir, cfg); err != nil {
+	if err := saveIndex(dir, cfg, "always"); err != nil {
 		return err
 	}
 	if err := saveQuota(dir, Quota{}); err != nil {
@@ -274,7 +289,14 @@ type IndexSpec struct {
 	Dim    int
 	Metric string // "cosine", "l2" or "dot"
 	Index  string // "hnsw", "pq" or "sq8"
+	// Fsync is "always" (every write is on disk before it's confirmed, the
+	// default) or "interval" (fsync every Store.FsyncInterval; a crash can
+	// lose writes confirmed in that window).
+	Fsync string
 }
+
+// DefaultFsyncInterval is how often an "interval" tenant's log is fsynced.
+const DefaultFsyncInterval = 10 * time.Millisecond
 
 // ErrBadIndexSpec is returned for a negative dimension, an unknown metric
 // or index kind, or a pq or sq8 index with the dot metric.
@@ -325,6 +347,14 @@ func (s *Store) CreateTenantWithIndex(tenantID string, quota Quota, spec IndexSp
 	if err := checkPQMetric(cfg); err != nil {
 		return err
 	}
+	fsync := spec.Fsync
+	switch fsync {
+	case "":
+		fsync = "always"
+	case "always", "interval":
+	default:
+		return fmt.Errorf("%w: fsync %q isn't always or interval", ErrBadIndexSpec, spec.Fsync)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed.Load() {
@@ -333,19 +363,19 @@ func (s *Store) CreateTenantWithIndex(tenantID string, quota Quota, spec IndexSp
 	if _, exists := s.tenants[tenantID]; exists {
 		return ErrTenantExists
 	}
-	return s.createTenantLocked(tenantID, quota, cfg)
+	return s.createTenantLocked(tenantID, quota, cfg, fsync)
 }
 
 // createTenantLocked registers tenantID with quota but does not open its
 // Engine. That happens lazily on first access via acquire, so
 // provisioning many tenants up front doesn't hold many open WAL file
 // handles for ones that see no traffic.
-func (s *Store) createTenantLocked(tenantID string, quota Quota, cfg hnsw.Config) error {
+func (s *Store) createTenantLocked(tenantID string, quota Quota, cfg hnsw.Config, fsync string) error {
 	dir := filepath.Join(s.rootDir, tenantID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := saveIndex(dir, cfg); err != nil {
+	if err := saveIndex(dir, cfg, fsync); err != nil {
 		return err
 	}
 	// quota.json last: it marks the directory as a finished tenant.
@@ -353,6 +383,7 @@ func (s *Store) createTenantLocked(tenantID string, quota Quota, cfg hnsw.Config
 		return err
 	}
 	s.tenants[tenantID] = newTenant(quota, cfg)
+	s.tenants[tenantID].fsync = fsync
 	return nil
 }
 
@@ -375,36 +406,44 @@ type indexJSON struct {
 	Dim    int    `json:"dim"`
 	Metric string `json:"metric"`
 	Index  string `json:"index,omitempty"`
+	Fsync  string `json:"fsync,omitempty"` // "" before 0.4 means always
 }
 
-func loadIndex(dir string, def hnsw.Config) (hnsw.Config, error) {
+func loadIndex(dir string, def hnsw.Config) (hnsw.Config, string, error) {
 	def.PQ, def.SQ = false, false
 	b, err := os.ReadFile(filepath.Join(dir, indexFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return def, nil
+		return def, "always", nil
 	}
 	if err != nil {
-		return def, err
+		return def, "", err
 	}
 	var ij indexJSON
 	if err := json.Unmarshal(b, &ij); err != nil {
-		return def, err
+		return def, "", err
+	}
+	fsync := ij.Fsync
+	if fsync == "" {
+		fsync = "always"
 	}
 	m, ok := hnsw.MetricByName(ij.Metric)
 	cfg := def
 	cfg.Dim, cfg.Metric, cfg.PQ, cfg.SQ = ij.Dim, m, ij.Index == "pq", ij.Index == "sq8"
-	if !ok || ij.Dim <= 0 || (ij.Index != "" && ij.Index != "hnsw" && ij.Index != "pq" && ij.Index != "sq8") || checkPQMetric(cfg) != nil {
-		return def, fmt.Errorf("%s: %w", filepath.Join(dir, indexFile), ErrBadIndexSpec)
+	if !ok || ij.Dim <= 0 || (ij.Index != "" && ij.Index != "hnsw" && ij.Index != "pq" && ij.Index != "sq8") || checkPQMetric(cfg) != nil || (fsync != "always" && fsync != "interval") {
+		return def, "", fmt.Errorf("%s: %w", filepath.Join(dir, indexFile), ErrBadIndexSpec)
 	}
-	return cfg, nil
+	return cfg, fsync, nil
 }
 
-func saveIndex(dir string, cfg hnsw.Config) error {
+func saveIndex(dir string, cfg hnsw.Config, fsync string) error {
 	name := "cosine"
 	if cfg.Metric != nil {
 		name = cfg.Metric.Name()
 	}
-	b, err := json.Marshal(indexJSON{Dim: cfg.Dim, Metric: name, Index: indexName(cfg)})
+	if fsync == "always" {
+		fsync = "" // keeps the file readable by older versions
+	}
+	b, err := json.Marshal(indexJSON{Dim: cfg.Dim, Metric: name, Index: indexName(cfg), Fsync: fsync})
 	if err != nil {
 		return err
 	}
@@ -430,7 +469,7 @@ func (t *tenant) spec() IndexSpec {
 	if t.cfg.Metric != nil {
 		name = t.cfg.Metric.Name()
 	}
-	return IndexSpec{Dim: t.cfg.Dim, Metric: name, Index: indexName(t.cfg)}
+	return IndexSpec{Dim: t.cfg.Dim, Metric: name, Index: indexName(t.cfg), Fsync: t.fsync}
 }
 
 func indexName(cfg hnsw.Config) string {
@@ -583,6 +622,9 @@ func (s *Store) acquire(tenantID string) (*tenant, error) {
 		t.openErr = ""
 		if s.exactFilterLimit > 0 {
 			eng.SetExactFilterLimit(s.exactFilterLimit)
+		}
+		if t.fsync == "interval" {
+			eng.SetSyncInterval(s.FsyncInterval())
 		}
 		t.engine = eng
 	}

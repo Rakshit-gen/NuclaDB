@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -164,7 +165,7 @@ func runTenants(addr string, args []string) error {
 			return printJSON(resp.GetTenants())
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "TENANT\tVECTORS\tDIM\tMETRIC\tINDEX\tMAX VECTORS\tMAX QPS")
+		fmt.Fprintln(tw, "TENANT\tVECTORS\tDIM\tMETRIC\tINDEX\tFSYNC\tMAX VECTORS\tMAX QPS")
 		limit := func(v float64) string {
 			if v == 0 {
 				return "-"
@@ -172,8 +173,8 @@ func runTenants(addr string, args []string) error {
 			return strconv.FormatFloat(v, 'f', -1, 64)
 		}
 		for _, t := range resp.GetTenants() {
-			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\t%s\n",
-				t.GetTenantId(), t.GetVectorCount(), t.GetDim(), metricName(t.GetMetric()), t.GetIndex(),
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n",
+				t.GetTenantId(), t.GetVectorCount(), t.GetDim(), metricName(t.GetMetric()), t.GetIndex(), cmp.Or(t.GetFsync(), "always"),
 				limit(float64(t.GetQuota().GetMaxVectors())), limit(t.GetQuota().GetMaxQps()))
 		}
 		return tw.Flush()

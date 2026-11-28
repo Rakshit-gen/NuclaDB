@@ -1,6 +1,7 @@
 package member
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -79,6 +80,13 @@ func (m *Member) CreateTenant(ctx context.Context, req *pb.CreateTenantRequest) 
 	}
 	if spec.Index == "" {
 		spec.Index = "hnsw"
+	}
+	switch req.GetFsync() {
+	case "", "always":
+	case "interval":
+		spec.Fsync = "interval"
+	default:
+		return nil, status.Errorf(codes.InvalidArgument, "bad index settings: fsync %q isn't always or interval", req.GetFsync())
 	}
 	if _, ok := hnsw.MetricByName(spec.Metric); !ok || (spec.Index != "hnsw" && spec.Index != "pq" && spec.Index != "sq8") || (spec.Index != "hnsw" && spec.Metric == "dot") {
 		return nil, status.Error(codes.InvalidArgument, engine.ErrBadIndexSpec.Error())
@@ -171,6 +179,7 @@ func (m *Member) ListTenants(ctx context.Context, _ *pb.ListTenantsRequest) (*pb
 			Metric:      metric,
 			Index:       t.Index,
 			OpenError:   openErr,
+			Fsync:       cmp.Or(t.Fsync, "always"),
 		})
 	}
 	if err := errors.Join(errs...); err != nil {
