@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 /clients/python/build/
 /dist/
+*.test
