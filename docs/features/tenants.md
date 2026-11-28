@@ -16,6 +16,12 @@ separate database per app or per customer. Each tenant has:
 Searches in one tenant never see another tenant's data, because the data
 is not in the same files.
 
+A call that leaves `tenant_id` empty uses the tenant named `default`,
+which every server has. On a server shared by several apps, a client that
+forgets to set it writes into `default` without any error. Start the
+server with `-require-tenant` to make such calls fail with
+`INVALID_ARGUMENT` instead.
+
 ## Creating one
 
 ```sh

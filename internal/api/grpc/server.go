@@ -32,6 +32,8 @@ type Server struct {
 	store *engine.Store
 	keys  *auth.Keys // nil: no API keys required
 
+	requireTenant bool // refuse data calls with an empty tenant_id
+
 	cluster Cluster // nil: single node
 }
 
@@ -91,7 +93,15 @@ func forward(ctx context.Context) context.Context {
 // put the key in the context with auth.WithKey).
 func (s *Server) RequireKeys(keys *auth.Keys) { s.keys = keys }
 
+// RequireTenant makes data calls without a tenant_id fail instead of
+// using the default tenant, so a client that forgot to set it finds out
+// on its first call rather than after writing into the wrong place.
+func (s *Server) RequireTenant() { s.requireTenant = true }
+
 func (s *Server) allow(ctx context.Context, tenantID string, admin bool) error {
+	if s.requireTenant && !admin && tenantID == "" {
+		return status.Error(codes.InvalidArgument, "tenant_id is required on this server (nucladbd -require-tenant)")
+	}
 	if s.keys == nil {
 		return nil
 	}

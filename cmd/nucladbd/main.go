@@ -63,6 +63,7 @@ func main() {
 		exactFilter    = flag.Int("exact-filter-limit", engine.DefaultExactFilterLimit, "filters matching at most this many vectors are answered by scoring every match")
 		idleTimeout    = flag.Duration("tenant-idle-timeout", 30*time.Minute, "close tenants unused for this long (0 keeps them open)")
 		apiKeys        = flag.String("api-keys", "", "JSON file of API keys (see internal/auth); without it or NUCLADB_API_KEY every request is allowed and keys can't be issued")
+		requireTenant  = flag.Bool("require-tenant", false, "refuse data calls that leave tenant_id empty, instead of using the default tenant")
 		allowUnauth    = flag.Bool("allow-unauthenticated", false, "explicitly allow an unauthenticated non-loopback listener")
 		tlsCert        = flag.String("tls-cert", "", "TLS certificate file; with -tls-key, serves gRPC and REST over TLS")
 		tlsKey         = flag.String("tls-key", "", "TLS private key file")
@@ -237,6 +238,9 @@ func main() {
 		svc.RequireKeys(configuredKeys)
 	} else {
 		log.Printf("nucladbd: no -api-keys file, so every request is allowed")
+	}
+	if *requireTenant {
+		svc.RequireTenant()
 	}
 	var node *member.Member
 	if clustered {

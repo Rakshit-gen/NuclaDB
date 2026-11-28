@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,5 +41,22 @@ func TestKeyStoreStatusHidesSaveDetail(t *testing.T) {
 	}
 	if err := keyStoreStatus(errors.New("auth: key name is over 64 bytes"), codes.InvalidArgument); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("validation error: got %v", err)
+	}
+}
+
+func TestRequireTenantRefusesEmptyTenant(t *testing.T) {
+	s := &Server{}
+	if err := s.allow(context.Background(), "", false); err != nil {
+		t.Fatalf("default server refused an empty tenant: %v", err)
+	}
+	s.RequireTenant()
+	if err := s.allow(context.Background(), "", false); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("empty tenant: got %v, want InvalidArgument", err)
+	}
+	if err := s.allow(context.Background(), "docs", false); err != nil {
+		t.Fatalf("named tenant: %v", err)
+	}
+	if err := s.allow(context.Background(), "", true); err != nil {
+		t.Fatalf("admin call without a tenant: %v", err)
 	}
 }
