@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -701,8 +702,9 @@ func TestStorePerTenantDimAndMetric(t *testing.T) {
 		"unknown index":  {Index: "ivf"},
 		"pq with dot":    {Metric: "dot", Index: "pq"},
 		"sq8 with dot":   {Metric: "dot", Index: "sq8"},
+		"dim too big":    {Dim: DefaultMaxDim + 1},
 	} {
-		if err := s.CreateTenantWithIndex("bad", Quota{}, spec); err != ErrBadIndexSpec {
+		if err := s.CreateTenantWithIndex("bad", Quota{}, spec); !errors.Is(err, ErrBadIndexSpec) {
 			t.Fatalf("%s: got %v", name, err)
 		}
 	}
@@ -817,5 +819,55 @@ func TestDamagedTenantIsReported(t *testing.T) {
 	}
 	if got := s.AllStats()[DefaultTenant].OpenError; got == "" {
 		t.Fatal("AllStats doesn't report the damaged tenant")
+	}
+}
+
+func TestMetadataFileDamageIsCaught(t *testing.T) {
+	for name, damage := range map[string]func(path string) error{
+		"deleted": os.Remove,
+		"edited": func(path string) error {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			// Still valid JSON, but not what was written.
+			return os.WriteFile(path, []byte(strings.Replace(string(b), "red", "blu", 1)), 0o644)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			s, err := OpenStore(dir, testStoreConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Insert("", 1, []float32{1, 2, 3, 4}, map[string]string{"color": "red"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil { // writes the snapshot and metadata.json
+				t.Fatal(err)
+			}
+			if err := damage(filepath.Join(dir, DefaultTenant, metadataFile)); err != nil {
+				t.Fatal(err)
+			}
+			s, err = OpenStore(dir, testStoreConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if _, err := s.Stats(""); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("got %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}
+
+func TestLoadMetadataReadsPre03Format(t *testing.T) {
+	path := filepath.Join(t.TempDir(), metadataFile)
+	if err := os.WriteFile(path, []byte(`{"7":{"a":"b"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := loadMetadata(path)
+	if err != nil || m[7]["a"] != "b" {
+		t.Fatalf("got %v, %v", m, err)
 	}
 }

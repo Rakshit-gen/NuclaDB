@@ -322,6 +322,15 @@ func runCreateTenant(addr string, args []string) error {
 		if *jsonOut {
 			return printJSON(map[string]string{"tenant_id": name})
 		}
+		// Say what it got, since unset settings come from the server.
+		if list, err := c.ListTenants(ctx, &pb.ListTenantsRequest{}); err == nil {
+			for _, t := range list.GetTenants() {
+				if t.GetTenantId() == name {
+					fmt.Printf("created tenant %q: %d dims, %s, %s index\n", name, t.GetDim(), metricName(t.GetMetric()), t.GetIndex())
+					return nil
+				}
+			}
+		}
 		fmt.Printf("created tenant %q\n", name)
 		return nil
 	})

@@ -59,6 +59,7 @@ func main() {
 		efConstruction = flag.Int("ef-construction", 200, "HNSW build-time candidate list size")
 		snapshotEvery  = flag.Duration("snapshot-interval", 5*time.Minute, "how often to snapshot to disk")
 		maxMessage     = flag.Int("max-message-bytes", 64<<20, "largest gRPC message or REST body accepted, in bytes")
+		maxDim         = flag.Int("max-dim", engine.DefaultMaxDim, "largest vector dimension a tenant may be created with")
 		exactFilter    = flag.Int("exact-filter-limit", engine.DefaultExactFilterLimit, "filters matching at most this many vectors are answered by scoring every match")
 		idleTimeout    = flag.Duration("tenant-idle-timeout", 30*time.Minute, "close tenants unused for this long (0 keeps them open)")
 		apiKeys        = flag.String("api-keys", "", "JSON file of API keys (see internal/auth); without it or NUCLADB_API_KEY every request is allowed and keys can't be issued")
@@ -148,6 +149,9 @@ func main() {
 	if *snapshotEvery <= 0 || *metricsEvery <= 0 || *idleTimeout < 0 || (*idleTimeout > 0 && *idleTimeout < 2*time.Nanosecond) {
 		log.Fatalf("nucladbd: snapshot/metrics intervals must be positive and tenant idle timeout must be 0 or at least 2ns")
 	}
+	if *maxDim <= 0 {
+		log.Fatalf("nucladbd: -max-dim must be positive")
+	}
 	if *maxMessage <= 0 || *exactFilter < 0 {
 		log.Fatalf("nucladbd: max-message-bytes must be positive and exact-filter-limit non-negative")
 	}
@@ -193,6 +197,7 @@ func main() {
 		log.Fatalf("nucladbd: opening store at %s: %v", *dataDir, err)
 	}
 	store.SetExactFilterLimit(*exactFilter)
+	store.SetMaxDim(*maxDim)
 	log.Printf("nucladbd: opened %s (dim=%d, metric=%s, index=%s)", *dataDir, *dim, *metric, *index)
 
 	svc := grpcapi.New(store)

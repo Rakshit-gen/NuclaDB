@@ -75,9 +75,21 @@ type Store struct {
 	cfg     hnsw.Config
 	tenants map[string]*tenant
 
-	exactFilterLimit int // 0 = engine default
+	exactFilterLimit int          // 0 = engine default
+	maxDim           atomic.Int64 // 0 = DefaultMaxDim
 	closed           atomic.Bool
 	lock             *os.File // held while open; see lockDir
+}
+
+// SetMaxDim sets the largest dimension a new tenant may have.
+func (s *Store) SetMaxDim(n int) { s.maxDim.Store(int64(n)) }
+
+// MaxDim is the largest dimension a new tenant may have.
+func (s *Store) MaxDim() int {
+	if n := s.maxDim.Load(); n > 0 {
+		return int(n)
+	}
+	return DefaultMaxDim
 }
 
 // SetExactFilterLimit sets every tenant's exact filter limit (see
@@ -266,7 +278,12 @@ type IndexSpec struct {
 
 // ErrBadIndexSpec is returned for a negative dimension, an unknown metric
 // or index kind, or a pq or sq8 index with the dot metric.
-var ErrBadIndexSpec = errors.New("engine: dim must be positive, metric one of cosine, l2, dot, and index hnsw, pq or sq8 (pq and sq8 need cosine or l2)")
+var ErrBadIndexSpec = errors.New("engine: bad index settings")
+
+// DefaultMaxDim is the largest vector dimension a tenant may have unless
+// the server sets another with SetMaxDim. The largest common embedding
+// models produce 4,096 numbers.
+const DefaultMaxDim = 8192
 
 // CreateTenantWithIndex is CreateTenant with the tenant's own dimension and
 // metric. They're fixed for the tenant's life: the graph's links depend on
@@ -283,15 +300,18 @@ func (s *Store) CreateTenantWithIndex(tenantID string, quota Quota, spec IndexSp
 	}
 	cfg := s.cfg
 	if spec.Dim < 0 {
-		return ErrBadIndexSpec
+		return fmt.Errorf("%w: dim must be positive, got %d", ErrBadIndexSpec, spec.Dim)
 	}
 	if spec.Dim > 0 {
 		cfg.Dim = spec.Dim
 	}
+	if max := s.MaxDim(); cfg.Dim > max {
+		return fmt.Errorf("%w: dim %d is over this server's limit of %d (nucladbd -max-dim)", ErrBadIndexSpec, cfg.Dim, max)
+	}
 	if spec.Metric != "" {
 		m, ok := hnsw.MetricByName(spec.Metric)
 		if !ok {
-			return ErrBadIndexSpec
+			return fmt.Errorf("%w: metric %q isn't one of cosine, l2 or dot", ErrBadIndexSpec, spec.Metric)
 		}
 		cfg.Metric = m
 	}
@@ -300,7 +320,7 @@ func (s *Store) CreateTenantWithIndex(tenantID string, quota Quota, spec IndexSp
 	case "hnsw", "pq", "sq8":
 		cfg.PQ, cfg.SQ = spec.Index == "pq", spec.Index == "sq8"
 	default:
-		return ErrBadIndexSpec
+		return fmt.Errorf("%w: index %q isn't one of hnsw, sq8 or pq", ErrBadIndexSpec, spec.Index)
 	}
 	if err := checkPQMetric(cfg); err != nil {
 		return err
@@ -341,7 +361,7 @@ func (s *Store) createTenantLocked(tenantID string, quota Quota, cfg hnsw.Config
 // products.
 func checkPQMetric(cfg hnsw.Config) error {
 	if (cfg.PQ || cfg.SQ) && cfg.Metric != nil && cfg.Metric.Name() == "dot" {
-		return ErrBadIndexSpec
+		return fmt.Errorf("%w: the %s index needs the cosine or l2 metric, not dot", ErrBadIndexSpec, indexName(cfg))
 	}
 	return nil
 }
@@ -783,7 +803,7 @@ func (s *Store) InsertBatches(batches []TenantBatch) error {
 		}
 		defer t.use.RUnlock()
 		for _, it := range b.Items {
-			if err := validateFiniteVector(it.Vector, t.cfg.Dim); err != nil {
+			if err := validateFiniteVector(it.Vector, t.cfg); err != nil {
 				return err
 			}
 		}
@@ -870,6 +890,9 @@ func (s *Store) Stats(tenantID string) (TenantStats, error) {
 		return TenantStats{}, err
 	}
 	defer t.use.RUnlock()
+	if !t.allow(1) { // a count is a request like any other
+		return TenantStats{}, ErrRateLimited
+	}
 	return TenantStats{VectorCount: t.engine.Len(), Quota: t.quota(), Index: t.spec()}, nil
 }
 

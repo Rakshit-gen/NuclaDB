@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"math"
 	"os"
@@ -215,7 +216,7 @@ func (e *Engine) SetExactFilterLimit(n int) {
 // insert, same as before; under N concurrent writers it is roughly one per
 // round instead of N.
 func (e *Engine) Insert(id uint64, vector []float32, metadata map[string]string) error {
-	if err := validateFiniteVector(vector, e.cfg.Dim); err != nil {
+	if err := validateFiniteVector(vector, e.cfg); err != nil {
 		return err
 	}
 	if err := validateMetadata(metadata); err != nil {
@@ -322,7 +323,7 @@ func (e *Engine) InsertBatch(items []InsertItem) error {
 	// Validate everything before logging anything. A record the graph
 	// rejects would also be rejected on replay, and Open would fail forever.
 	for _, it := range items {
-		if err := validateFiniteVector(it.Vector, e.cfg.Dim); err != nil {
+		if err := validateFiniteVector(it.Vector, e.cfg); err != nil {
 			return err
 		}
 		if err := validateMetadata(it.Metadata); err != nil {
@@ -894,7 +895,7 @@ func (e *Engine) Search(query []float32, topK, ef int, filters []Filter) ([]Resu
 // SearchContext is Search with cooperative cancellation in graph and exact
 // scans, used by the network API when a client disconnects or times out.
 func (e *Engine) SearchContext(ctx context.Context, query []float32, topK, ef int, filters []Filter) ([]Result, error) {
-	if err := validateFiniteVector(query, e.cfg.Dim); err != nil {
+	if err := validateFiniteVector(query, e.cfg); err != nil {
 		return nil, err
 	}
 	if len(filters) > MaxFilters {
@@ -1157,7 +1158,7 @@ func (e *Engine) snapshotLocked() error {
 	seq := e.seq
 	nodes, entryPoint, maxLevel, hasEntry := g.Snapshot()
 	e.metaMu.RLock()
-	metaJSON, err := json.Marshal(e.metadata)
+	metaJSON, err := encodeMetadata(e.metadata)
 	e.metaMu.RUnlock()
 	var walOffset int64
 	if err == nil {
@@ -1320,17 +1321,27 @@ func validateMetadata(md map[string]string) error {
 	return nil
 }
 
-func validateFiniteVector(v []float32, dim int) error {
-	if len(v) != dim {
-		return fmt.Errorf("%w: this tenant's vectors have %d numbers, got %d", hnsw.ErrDimensionMismatch, dim, len(v))
+func validateFiniteVector(v []float32, cfg hnsw.Config) error {
+	if len(v) != cfg.Dim {
+		return fmt.Errorf("%w: this tenant's vectors have %d numbers, got %d", hnsw.ErrDimensionMismatch, cfg.Dim, len(v))
 	}
+	zero := true
 	for _, x := range v {
 		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
 			return hnsw.ErrNonFiniteVector
 		}
+		zero = zero && x == 0
+	}
+	if zero && cfg.Metric != nil && cfg.Metric.Name() == "cosine" {
+		// It has no direction, so it sits at distance 1 from everything;
+		// usually an embedding call that failed and returned zeros.
+		return ErrZeroVector
 	}
 	return nil
 }
+
+// ErrZeroVector is returned for an all-zero vector in a cosine tenant.
+var ErrZeroVector = errors.New("engine: an all-zero vector has no direction, so cosine distance can't rank it")
 
 // List returns up to limit stored ids that are >= start, in ascending
 // order, and whether more follow.
@@ -1388,14 +1399,39 @@ func loadMetadata(path string) (map[uint64]map[string]string, error) {
 	if len(b) == 0 {
 		return m, nil
 	}
+	var file metadataJSON
+	if err := json.Unmarshal(b, &file); err == nil && file.CRC32 != nil {
+		if crc32.ChecksumIEEE(file.Metadata) != *file.CRC32 {
+			return nil, errors.New("checksum mismatch")
+		}
+		b = file.Metadata
+	}
+	// Otherwise it's the plain map written before 0.3.
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, err
 	}
 	return m, nil
 }
 
-func saveMetadata(path string, metadata map[uint64]map[string]string) error {
+// metadataJSON is metadata.json's layout: the id -> metadata map, and the
+// CRC32 of its bytes, so a damaged or truncated file is caught on open
+// rather than loading with vectors' metadata missing.
+type metadataJSON struct {
+	CRC32    *uint32         `json:"crc32"`
+	Metadata json.RawMessage `json:"metadata"`
+}
+
+func encodeMetadata(metadata map[uint64]map[string]string) ([]byte, error) {
 	b, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, err
+	}
+	sum := crc32.ChecksumIEEE(b)
+	return json.Marshal(metadataJSON{CRC32: &sum, Metadata: b})
+}
+
+func saveMetadata(path string, metadata map[uint64]map[string]string) error {
+	b, err := encodeMetadata(metadata)
 	if err != nil {
 		return err
 	}

@@ -621,6 +621,7 @@ func toStatus(err error) error {
 	case errors.Is(err, engine.ErrInvalidTenantID), errors.Is(err, engine.ErrInvalidQuota),
 		errors.Is(err, hnsw.ErrDimensionMismatch),
 		errors.Is(err, hnsw.ErrNonFiniteVector),
+		errors.Is(err, engine.ErrZeroVector),
 		errors.Is(err, engine.ErrDefaultTenant), errors.Is(err, engine.ErrBadFilter),
 		errors.Is(err, engine.ErrBadIndexSpec), errors.Is(err, engine.ErrMetadataTooLarge),
 		errors.Is(err, engine.ErrBatchTooLarge):
