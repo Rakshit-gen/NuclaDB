@@ -141,12 +141,15 @@ fails, the vectors before it stay written and the error says how many.
 ## `search <vector>`
 
 Finds the closest vectors. Lower score means closer, under the tenant's
-metric.
+metric: for `cosine` it is 1 minus the cosine similarity (0 to 2), for
+`l2` the squared Euclidean distance (not its square root), and for `dot`
+the dot product with its sign flipped, so a larger dot product scores
+lower.
 
 | Flag            | Description                                                   |
 |-----------------|-----------------------------------------------------------------|
 | `-k`, `-top-k`  | How many results (default `10`)                                 |
-| `-ef`           | How hard to look: higher finds more true matches, slower (default: `top-k`) |
+| `-ef`           | How hard to look: higher finds more true matches, slower (default: 64, or `top-k` if that is larger) |
 | `-filter`       | `key=value` metadata the result must match; repeat for AND      |
 | `-where`        | `key:op` or `key:op:value`, op one of `eq ne in not_in gt gte lt lte exists`; `in`/`not_in` take comma-separated values; repeatable |
 | `-tenant`       | Tenant (default: `default`)                                     |
@@ -308,8 +311,9 @@ succeed.
 Every command above has a REST/JSON equivalent served by `nucladbd` on its
 HTTP port (default `:8080`), documented inline in
 `internal/api/gateway/gateway.go`. `tenant_id` is a JSON body field
-on requests with a body (`insert`, `batch-upsert`, `search`, the `PATCH`)
-or a `?tenant_id=` query parameter on the rest:
+on requests with a body (`insert`, `search`, the `PATCH`) or a
+`?tenant_id=` query parameter on the rest. On `/v1/vectors:batch` it can go
+at the top of the body, on each vector, or both; a vector's own wins:
 
 ```
 POST   /v1/tenants               (CreateTenant)

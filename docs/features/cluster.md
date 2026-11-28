@@ -83,6 +83,8 @@ searchable.
   `cluster-leave`, so with 3 nodes, a second failure before then stops
   changes to the cluster.
 - **Keys issued at the same moment** on two nodes: the later one wins.
-- **No online backup.** See [Running NuclaDB](../deploy.md#backups).
+- **Backups are per server.** `GET /backup` works while the cluster
+  serves, but each server's archive holds only the shard copies it has;
+  see [Running NuclaDB](../deploy.md#backups).
 
 More detail: [What Raft gave the system, and what it cost](../writeups/04-what-raft-gave-and-cost.md).

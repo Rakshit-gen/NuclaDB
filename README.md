@@ -99,8 +99,8 @@ nucladb-cli search 0.1,0.2,0.3 -tenant docs -k 2
 ```
 
 Results are ordered from most to least similar. The score is a distance,
-so 0 is an exact match. Tenants use cosine distance by default; `l2` and
-`dot` are also available.
+so 0 is an exact match. Tenants use cosine distance by default; `l2`
+(scored as squared distance) and `dot` are also available.
 
 The same search over HTTP:
 
@@ -228,7 +228,7 @@ times, concurrent load and the settings used to keep the comparison fair.
   [Raft](docs/writeups/04-what-raft-gave-and-cost.md)
 
 A hosted instance of the HTTP API runs at
-https://nucladb-demo.onrender.com/. It uses a free plan, so the first
+https://nucladb-demo.onrender.com/docs. It uses a free plan, so the first
 request after a period of inactivity can take about 30 seconds, and its
 data is reset on restart.
 

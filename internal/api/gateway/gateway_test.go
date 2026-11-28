@@ -418,3 +418,29 @@ func TestRESTRateLimitSetsRetryAfter(t *testing.T) {
 	}
 	t.Fatal("never rate limited")
 }
+
+func TestRESTBatchTakesTopLevelTenant(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "docs", "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	code, resp := doJSON(t, h, "POST", "/v1/vectors:batch", map[string]any{
+		"tenant_id": "docs",
+		"vectors":   []map[string]any{{"id": "1", "values": []float32{1, 0}}, {"id": "2", "values": []float32{0, 1}}},
+	})
+	if code != 200 {
+		t.Fatalf("batch: %d %v", code, resp)
+	}
+	if code, resp = doJSON(t, h, "GET", "/v1/vectors:count?tenant_id=docs", nil); code != 200 || resp["count"] != "2" && resp["count"] != float64(2) {
+		t.Fatalf("count: %d %v", code, resp)
+	}
+}
+
+func TestRootRedirectsToDocs(t *testing.T) {
+	h := newTestHandler(t)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != 302 || rec.Header().Get("Location") != "/docs" {
+		t.Fatalf("GET /: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}

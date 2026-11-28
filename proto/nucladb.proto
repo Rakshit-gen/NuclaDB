@@ -83,6 +83,8 @@ message InsertResponse {
 
 message BatchUpsertRequest {
   repeated Vector vectors = 1;
+  // The tenant for every vector that leaves its own tenant_id empty.
+  string tenant_id = 2;
 }
 
 message BatchUpsertResponse {

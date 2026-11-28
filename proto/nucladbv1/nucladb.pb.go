@@ -469,8 +469,10 @@ func (x *InsertResponse) GetId() string {
 }
 
 type BatchUpsertRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Vectors       []*Vector              `protobuf:"bytes,1,rep,name=vectors,proto3" json:"vectors,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Vectors []*Vector              `protobuf:"bytes,1,rep,name=vectors,proto3" json:"vectors,omitempty"`
+	// The tenant for every vector that leaves its own tenant_id empty.
+	TenantId      string `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -510,6 +512,13 @@ func (x *BatchUpsertRequest) GetVectors() []*Vector {
 		return x.Vectors
 	}
 	return nil
+}
+
+func (x *BatchUpsertRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
 }
 
 type BatchUpsertResponse struct {
@@ -2048,9 +2057,10 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\rInsertRequest\x12*\n" +
 	"\x06vector\x18\x01 \x01(\v2\x12.nucladb.v1.VectorR\x06vector\" \n" +
 	"\x0eInsertResponse\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"B\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"_\n" +
 	"\x12BatchUpsertRequest\x12,\n" +
-	"\avectors\x18\x01 \x03(\v2\x12.nucladb.v1.VectorR\avectors\"1\n" +
+	"\avectors\x18\x01 \x03(\v2\x12.nucladb.v1.VectorR\avectors\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"1\n" +
 	"\x13BatchUpsertResponse\x12\x1a\n" +
 	"\bupserted\x18\x01 \x01(\x03R\bupserted\"<\n" +
 	"\rDeleteRequest\x12\x0e\n" +

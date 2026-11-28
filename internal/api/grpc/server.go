@@ -224,6 +224,13 @@ func (s *Server) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertR
 // bulk load into a single tenant gets the full benefit. Every tenant is
 // checked before any is written (see engine.Store.InsertBatches).
 func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*pb.BatchUpsertResponse, error) {
+	if t := req.GetTenantId(); t != "" {
+		for _, v := range req.GetVectors() {
+			if v.GetTenantId() == "" {
+				v.TenantId = t
+			}
+		}
+	}
 	byTenant := make(map[string][]engine.InsertItem)
 	var tenantOrder []string
 	var routed []*pb.Vector

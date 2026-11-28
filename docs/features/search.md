@@ -111,7 +111,7 @@ every `ef` from the default up, at about 1 ms per search.
 |---|---|---|
 | `-m` | 16 | Links per item. More links use more memory but make the graph easier to search |
 | `-ef-construction` | 200 | How hard it looks when adding an item. Higher builds a better graph, more slowly |
-| `ef_search` (per request) | set by caller | How hard each search looks, see above |
+| `ef_search` (per request) | 64, or top-k if larger | How hard each search looks, see above |
 | `-metric` | cosine | How distance is measured: `cosine`, `l2` or `dot` |
 
 More detail: [Tuning HNSW](../writeups/02-hnsw-ef-tuning.md).

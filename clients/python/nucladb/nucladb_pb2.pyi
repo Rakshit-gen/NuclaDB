@@ -97,10 +97,12 @@ class InsertResponse(_message.Message):
     def __init__(self, id: _Optional[str] = ...) -> None: ...
 
 class BatchUpsertRequest(_message.Message):
-    __slots__ = ("vectors",)
+    __slots__ = ("vectors", "tenant_id")
     VECTORS_FIELD_NUMBER: _ClassVar[int]
+    TENANT_ID_FIELD_NUMBER: _ClassVar[int]
     vectors: _containers.RepeatedCompositeFieldContainer[Vector]
-    def __init__(self, vectors: _Optional[_Iterable[_Union[Vector, _Mapping]]] = ...) -> None: ...
+    tenant_id: str
+    def __init__(self, vectors: _Optional[_Iterable[_Union[Vector, _Mapping]]] = ..., tenant_id: _Optional[str] = ...) -> None: ...
 
 class BatchUpsertResponse(_message.Message):
     __slots__ = ("upserted",)

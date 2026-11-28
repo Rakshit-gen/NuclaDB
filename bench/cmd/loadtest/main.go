@@ -70,7 +70,7 @@ func main() {
 	must(err)
 	defer be.Close()
 
-	log.Printf("loadtest: bulk-loading %d vectors (fsync-per-write WAL, expect ~40s)...", len(base))
+	log.Printf("loadtest: bulk-loading %d vectors in batches...", len(base))
 	loadStart := time.Now()
 	must(be.Upsert(base))
 	log.Printf("loadtest: loaded in %s", time.Since(loadStart).Round(time.Millisecond))

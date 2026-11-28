@@ -76,6 +76,8 @@ func New(svc pb.NuclaDBServer, maxBodyBytes int64) *Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(site.Index)
 	})
+	// A browser opening the server's address gets the API page, not a 404.
+	h.mux.Handle("GET /{$}", http.RedirectHandler("/docs", http.StatusFound))
 	return h
 }
 
@@ -148,7 +150,8 @@ func (h *Handler) insert(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) batchUpsert(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Vectors []vectorJSON `json:"vectors"`
+		Vectors  []vectorJSON `json:"vectors"`
+		TenantID string       `json:"tenant_id"` // for vectors that don't set their own
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -157,7 +160,7 @@ func (h *Handler) batchUpsert(w http.ResponseWriter, r *http.Request) {
 	for i, v := range body.Vectors {
 		vectors[i] = &pb.Vector{Id: v.ID, Values: v.Values, Metadata: v.Metadata, TenantId: v.TenantID}
 	}
-	resp, err := h.svc.BatchUpsert(r.Context(), &pb.BatchUpsertRequest{Vectors: vectors})
+	resp, err := h.svc.BatchUpsert(r.Context(), &pb.BatchUpsertRequest{Vectors: vectors, TenantId: body.TenantID})
 	writeResult(w, resp, err)
 }
 

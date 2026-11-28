@@ -172,6 +172,13 @@ func (s *Service) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.Insert
 // If a shard fails, other shards' parts may still have been written; the
 // caller can retry the whole batch.
 func (s *Service) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*pb.BatchUpsertResponse, error) {
+	if t := req.GetTenantId(); t != "" {
+		for _, v := range req.GetVectors() {
+			if v.GetTenantId() == "" {
+				v.TenantId = t
+			}
+		}
+	}
 	n, err := s.numShards()
 	if err != nil {
 		return nil, err
