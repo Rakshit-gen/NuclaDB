@@ -44,7 +44,7 @@ func (g *Graph) InsertBatch(ids []uint64, vectors [][]float32) error {
 		// A chunk much larger than the graph would mostly be linked by the
 		// chunk-mate scan instead of the graph search, so grow chunks with
 		// the graph.
-		size := min(maxBatchChunk, len(g.nodes)/8, len(ids)-i)
+		size := min(maxBatchChunk, len(g.ids)/8, len(ids)-i)
 		if g.cfg.PQ || workers == 1 || size < 2*workers || !g.freshIDs(ids[i:i+size]) {
 			g.insertLocked(ids[i], g.prep(vectors[i]))
 			i++
@@ -74,7 +74,7 @@ func (g *Graph) freshIDs(ids []uint64) bool {
 
 // insertChunk inserts ids that are all new to the graph. Caller holds wmu.
 func (g *Graph) insertChunk(ids []uint64, vectors [][]float32, workers int) {
-	base := uint32(len(g.nodes))
+	base := uint32(len(g.ids))
 	nodes := make([]*node, len(ids))
 	vecs := make([][]float32, len(ids))
 	for k, id := range ids {

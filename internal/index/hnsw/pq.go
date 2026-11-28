@@ -44,7 +44,7 @@ func pqSubvectors(dim int) int {
 func (g *Graph) insertFlat(id uint64, vec []float32) {
 	slot, existed := g.slots[id]
 	if !existed {
-		slot = uint32(len(g.nodes))
+		slot = uint32(len(g.ids))
 	}
 	g.mu.Lock()
 	if !existed || g.dead[slot] {
@@ -96,7 +96,7 @@ func (g *Graph) maybeTrainPQ() {
 func (g *Graph) trainPQ() {
 	g.mu.RLock()
 	live := make([]uint32, 0, g.live)
-	for slot := range g.nodes {
+	for slot := range g.ids {
 		if !g.dead[slot] {
 			live = append(live, uint32(slot))
 		}
@@ -122,7 +122,7 @@ func (g *Graph) trainPQ() {
 		defer g.mu.RUnlock()
 		for _, slot := range live[c*chunk : min(len(live), (c+1)*chunk)] {
 			if !g.dead[slot] {
-				_ = ivf.Insert(g.nodes[slot].id, g.vec(slot))
+				_ = ivf.Insert(g.ids[slot], g.vec(slot))
 			}
 		}
 	})

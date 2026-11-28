@@ -88,7 +88,7 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 
 	visited := g.getVisited()
 	defer g.putVisited(visited)
-	visited.reset(len(g.nodes))
+	visited.reset(len(g.ids))
 	visited.visit(entry)
 	frontier, results := &visited.frontier, &visited.results
 	*frontier, *results = (*frontier)[:0], (*results)[:0]
@@ -150,7 +150,7 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 	cands = cands[:min(len(cands), topK)]
 	out := make([]SearchResult, len(cands))
 	for i, c := range cands {
-		out[i] = SearchResult{ID: g.nodes[c.id].id, Distance: c.dist}
+		out[i] = SearchResult{ID: g.ids[c.id], Distance: c.dist}
 	}
 	return out, nil
 }

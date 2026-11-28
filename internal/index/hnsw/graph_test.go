@@ -109,7 +109,7 @@ func TestDeleteExcludesFromSearch(t *testing.T) {
 
 // TestReinsertPreservesConnectivity guards against a regression where
 // re-inserting an id currently occupying g.entryPoint swapped a fresh,
-// edge-less node into g.nodes before the traversal that links it had run,
+// edge-less node into the graph before the traversal that links it had run,
 // leaving every other node unreachable from a future Search.
 func TestReinsertPreservesConnectivity(t *testing.T) {
 	g := New(Config{Dim: 4, Metric: L2(), Seed: 1})
@@ -121,7 +121,7 @@ func TestReinsertPreservesConnectivity(t *testing.T) {
 		}
 	}
 
-	entry := g.nodes[g.entryPoint].id
+	entry := g.ids[g.entryPoint]
 	entryVec := make([]float32, 4)
 	entryVec[entry%4] = float32(entry)
 	if err := g.Insert(entry, entryVec); err != nil {
@@ -178,7 +178,7 @@ func TestInsertAfterAllTombstonedIsReachable(t *testing.T) {
 
 // TestReinsertSameVectorNoSelfLoop guards against a regression where
 // re-inserting an id with an unchanged vector let the old node under that
-// same id (still present in g.nodes during the reinsert's own traversal, by
+// same id (still present in the graph during the reinsert's own traversal, by
 // design — see the comment in Insert) be discovered, at distance 0, as the
 // closest possible neighbor of itself. With a small M that self-loop could
 // crowd out every real edge, leaving the reinserted node disconnected from
@@ -329,7 +329,7 @@ func TestSelectNeighborsSpreadsLinks(t *testing.T) {
 	}
 	base := []float32{0, 0}
 	var cands []candidate
-	for slot := range g.nodes {
+	for slot := range g.ids {
 		cands = append(cands, candidate{id: uint32(slot), dist: L2().Distance(base, g.vec(uint32(slot)))})
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].dist < cands[j].dist })
@@ -337,7 +337,7 @@ func TestSelectNeighborsSpreadsLinks(t *testing.T) {
 	got := g.selectNeighbors(cands, 2)
 	ids := map[uint64]bool{}
 	for _, slot := range got {
-		ids[g.nodes[slot].id] = true
+		ids[g.ids[slot]] = true
 	}
 	if len(got) != 2 || !ids[0] || !ids[3] {
 		t.Fatalf("picked ids %v, want 0 (nearest in the cluster) and 3 (the outlier)", ids)

@@ -84,13 +84,13 @@ func validateVector(v []float32, dim int) error {
 	return nil
 }
 
+// node stages a new node while it is inserted; place stores it into the
+// graph's flat arrays and the node itself is dropped.
 type node struct {
 	id    uint64
 	level int
-	// neighbors[l] = neighbor slots at layer l, for l >= 1. Layer 0 lives
-	// in Graph.links; neighbors[0] only stages a new node's picks until
-	// place copies them there. Read and write both through Graph.links
-	// and Graph.setLinks.
+	// neighbors[l] = neighbor slots at layer l. place copies layer 0 into
+	// Graph.links0 and keeps the rest in Graph.upper.
 	neighbors [][]uint32
 }
 
@@ -107,11 +107,17 @@ type Graph struct {
 
 	wmu sync.Mutex // serializes writers; also guards rng
 	mu  sync.RWMutex
-	// nodes is indexed by slot, a dense internal number each id keeps for
+	// ids is indexed by slot, a dense internal number each id keeps for
 	// the graph's lifetime (a reinsert reuses it). Edges store slots, so
 	// traversal indexes a slice instead of hashing into a map, and the
 	// visited set can be a flat array (see visitedSet).
-	nodes []*node
+	ids []uint64
+	// upper holds the links above layer 0 of the nodes that have any
+	// (about 1 in M): upper[slot][l] for l >= 1, with [0] unused. A struct
+	// per node cost about 80 bytes each at 1M vectors. Readers only read
+	// the map; entries are added or removed under mu's write lock or, for
+	// a node not yet searchable, under wmu with no searches running on it.
+	upper map[uint32][][]uint32
 	// data holds every slot's vector back to back, in blocks of
 	// 1<<blockShift vectors (about 8 MB each), and dead marks tombstoned
 	// slots. Kept out of node so the search loop scores a neighbor with a
@@ -177,6 +183,7 @@ func New(cfg Config) *Graph {
 	g := &Graph{
 		cfg:       cfg,
 		slots:     make(map[uint64]uint32),
+		upper:     make(map[uint32][][]uint32),
 		levelMult: 1 / math.Log(float64(cfg.M)),
 		rng:       rand.New(src),
 		dist:      cfg.Metric.Distance,
@@ -250,12 +257,12 @@ func (g *Graph) vec(slot uint32) []float32 {
 	return b[i : i+g.cfg.Dim : i+g.cfg.Dim]
 }
 
-// appendVec stores the vector for the next new slot, len(g.nodes) before
+// appendVec stores the vector for the next new slot, len(g.ids) before
 // that node is appended, and an empty layer-0 link list for it. Each block
 // is allocated whole from g.mem; untouched pages of a mostly empty block
 // take no memory.
 func (g *Graph) appendVec(vec []float32) {
-	bi := len(g.nodes) >> g.blockShift
+	bi := len(g.ids) >> g.blockShift
 	if bi == len(g.data) {
 		per := 1 << g.blockShift
 		if bi > 0 {
@@ -270,7 +277,7 @@ func (g *Graph) appendVec(vec []float32) {
 	g.data[bi] = append(g.data[bi], vec...) // within capacity, never copies
 	g.links0[bi] = g.links0[bi][:len(g.links0[bi])+g.linkStride]
 	if g.cfg.SQ {
-		slot := uint32(len(g.nodes))
+		slot := uint32(len(g.ids))
 		switch {
 		case g.sq != nil:
 			g.encode(vec, g.code(slot))
@@ -296,11 +303,11 @@ func (g *Graph) links(slot uint32, l int) []uint32 {
 		i := int(slot&(1<<g.blockShift-1)) * g.linkStride
 		return b[i+1 : i+1+int(b[i]) : i+g.linkStride]
 	}
-	nd := g.nodes[slot]
-	if l >= len(nd.neighbors) {
+	up := g.upper[slot]
+	if l >= len(up) {
 		return nil
 	}
-	return nd.neighbors[l]
+	return up[l]
 }
 
 // setLinks stores ids as slot's neighbors at layer l. At layer 0, ids must
@@ -312,13 +319,16 @@ func (g *Graph) setLinks(slot uint32, l int, ids []uint32) {
 		b[i] = uint32(copy(b[i+1:i+g.linkStride], ids))
 		return
 	}
-	nd := g.nodes[slot]
-	if len(nd.neighbors) <= l {
+	up := g.upper[slot]
+	if len(up) <= l {
+		// Never for a placed node above layer 0, whose entry already has
+		// every layer, so concurrent setLinks calls don't write the map.
 		grown := make([][]uint32, l+1)
-		copy(grown, nd.neighbors)
-		nd.neighbors = grown
+		copy(grown, up)
+		up = grown
+		g.upper[slot] = up
 	}
-	nd.neighbors[l] = ids
+	up[l] = ids
 }
 
 // Config returns the graph's configuration with defaults filled in.
@@ -337,7 +347,7 @@ func (g *Graph) Len() int {
 func (g *Graph) Tombstones() int {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return len(g.nodes) - g.live
+	return len(g.ids) - g.live
 }
 
 // Compact returns a new graph holding only g's live vectors. g itself is
@@ -347,9 +357,9 @@ func (g *Graph) Compact() (*Graph, error) {
 	g.wmu.Lock()
 	var ids []uint64
 	var vecs [][]float32
-	for slot, nd := range g.nodes {
+	for slot, id := range g.ids {
 		if !g.dead[slot] {
-			ids = append(ids, nd.id)
+			ids = append(ids, id)
 			vecs = append(vecs, g.vec(uint32(slot)))
 		}
 	}
@@ -378,9 +388,9 @@ func (g *Graph) IDs() []uint64 {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	out := make([]uint64, 0, g.live)
-	for slot, nd := range g.nodes {
+	for slot, id := range g.ids {
 		if !g.dead[slot] {
-			out = append(out, nd.id)
+			out = append(out, id)
 		}
 	}
 	return out
@@ -436,7 +446,7 @@ func (g *Graph) insertLocked(id uint64, vec []float32) {
 		neighbors: make([][]uint32, level+1),
 	}
 
-	// A re-insert of an id already in the graph is deferred into g.nodes
+	// A re-insert of an id already in the graph is deferred into the graph
 	// until after the traversal below: that traversal reads the graph
 	// (starting from, and possibly passing through, this very id) to find
 	// nd's neighbors, and it must see the old, fully-linked node rather
@@ -446,7 +456,7 @@ func (g *Graph) insertLocked(id uint64, vec []float32) {
 	// entryPoint or an intermediate hop (caught by TestReinsertPreservesConnectivity).
 	slot, existed := g.slots[id]
 	if !existed {
-		slot = uint32(len(g.nodes))
+		slot = uint32(len(g.ids))
 	}
 
 	if !g.hasEntry {
@@ -477,7 +487,7 @@ func (g *Graph) insertLocked(id uint64, vec []float32) {
 	for l := min(level, g.maxLevel); l >= 0; l-- {
 		candidates := g.searchLayer(vec, entry, g.cfg.EfConstruction, l)
 
-		// On a reinsert, the old node under this same id is still in g.nodes
+		// On a reinsert, the old node under this same id is still in the graph
 		// (see the comment above) and gets discovered by its own traversal —
 		// at distance 0, since the vector is unchanged, making it look like
 		// the best possible neighbor. Left in, it gets selected as nd's own
@@ -547,7 +557,6 @@ func (g *Graph) maxLinks(l int) int {
 // the slot now reaches nd. Caller holds mu.
 func (g *Graph) place(slot uint32, nd *node, vec []float32, existed bool) {
 	if existed {
-		g.nodes[slot] = nd
 		copy(g.vec(slot), vec)
 		if g.sq != nil {
 			g.encode(vec, g.code(slot))
@@ -555,12 +564,17 @@ func (g *Graph) place(slot uint32, nd *node, vec []float32, existed bool) {
 		g.dead[slot] = false
 	} else {
 		g.appendVec(vec)
-		g.nodes = append(g.nodes, nd)
+		g.ids = append(g.ids, nd.id)
 		g.dead = append(g.dead, false)
 		g.slots[nd.id] = slot
 	}
 	g.setLinks(slot, 0, nd.neighbors[0])
 	nd.neighbors[0] = nil
+	if len(nd.neighbors) > 1 {
+		g.upper[slot] = nd.neighbors
+	} else {
+		delete(g.upper, slot) // a reinsert can land on fewer layers
+	}
 }
 
 // addLinks adds edges nbrID -> from[i] at layer l, then prunes nbrID's
@@ -679,7 +693,7 @@ func (g *Graph) searchLayer(query []float32, entry uint32, ef, l int) []candidat
 func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry uint32, ef, l int) ([]candidate, error) {
 	visited := g.getVisited()
 	defer g.putVisited(visited)
-	visited.reset(len(g.nodes))
+	visited.reset(len(g.ids))
 	visited.visit(entry)
 	entryDist := g.dist(query, g.vec(entry))
 
@@ -744,7 +758,7 @@ func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry u
 }
 
 // selectNeighbors picks up to m links from candidates, which must be
-// sorted closest-first and all already placed in g.nodes. It is the
+// sorted closest-first and all already placed in the graph. It is the
 // heuristic from the HNSW paper (Algorithm 4), as in hnswlib: a candidate
 // is kept only if it is closer to the base node than to every link already
 // kept. Plain "closest m" tends to spend every link on one tight cluster;
@@ -808,27 +822,27 @@ func (g *Graph) Snapshot() (nodes []NodeState, entryPoint uint64, maxLevel int, 
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
-	nodes = make([]NodeState, 0, len(g.nodes))
-	for slot, nd := range g.nodes {
-		neighbors := make([][]uint64, len(nd.neighbors))
+	nodes = make([]NodeState, 0, len(g.ids))
+	for slot, id := range g.ids {
+		neighbors := make([][]uint64, max(1, len(g.upper[uint32(slot)])))
 		for l := range neighbors {
 			ns := g.links(uint32(slot), l)
 			ids := make([]uint64, len(ns))
 			for i, slot := range ns {
-				ids[i] = g.nodes[slot].id
+				ids[i] = g.ids[slot]
 			}
 			neighbors[l] = ids
 		}
 		nodes = append(nodes, NodeState{
-			ID:        nd.id,
+			ID:        id,
 			Vector:    append([]float32(nil), g.vec(uint32(slot))...),
-			Level:     nd.level,
+			Level:     len(neighbors) - 1,
 			Neighbors: neighbors,
 			Deleted:   g.dead[slot],
 		})
 	}
 	if g.hasEntry {
-		entryPoint = g.nodes[g.entryPoint].id
+		entryPoint = g.ids[g.entryPoint]
 	}
 	return nodes, entryPoint, g.maxLevel, g.hasEntry
 }
@@ -856,16 +870,20 @@ func (g *Graph) BeginRestore(ids []uint64) bool {
 // RestoreNode appends ns as the next node. It may change ns.Vector, and
 // keeps no reference to ns, so the caller can reuse its buffers.
 func (g *Graph) RestoreNode(ns NodeState) bool {
-	slot := uint32(len(g.nodes))
+	slot := uint32(len(g.ids))
 	if s, ok := g.slots[ns.ID]; !ok || s != slot || ns.Level < 0 || len(ns.Neighbors) != ns.Level+1 || len(ns.Vector) != g.cfg.Dim {
 		return false
 	}
 	if g.unit {
 		normalize(ns.Vector) // no-op for snapshots written since cosine vectors were stored unit length
 	}
-	nd := &node{id: ns.ID, level: ns.Level, neighbors: make([][]uint32, ns.Level+1)}
+	var up [][]uint32
+	if ns.Level > 0 {
+		up = make([][]uint32, ns.Level+1)
+		g.upper[slot] = up
+	}
 	g.appendVec(ns.Vector)
-	g.nodes = append(g.nodes, nd)
+	g.ids = append(g.ids, ns.ID)
 	g.dead = append(g.dead, ns.Deleted)
 	if !ns.Deleted {
 		g.live++
@@ -886,7 +904,7 @@ func (g *Graph) RestoreNode(ns NodeState) bool {
 		if l == 0 {
 			g.setLinks(slot, 0, out) // keeps the first 2M
 		} else {
-			nd.neighbors[l] = out
+			up[l] = out
 		}
 	}
 	return true
@@ -895,7 +913,7 @@ func (g *Graph) RestoreNode(ns NodeState) bool {
 // EndRestore sets the entry point and max level once every node is in.
 func (g *Graph) EndRestore(entryPoint uint64, maxLevel int, hasEntry bool) bool {
 	g.restoreMark = nil
-	if len(g.nodes) != len(g.slots) {
+	if len(g.ids) != len(g.slots) {
 		return false
 	}
 	if hasEntry {
@@ -997,7 +1015,7 @@ func (g *Graph) SearchContext(ctx context.Context, query []float32, topK, ef int
 	}
 	out := make([]SearchResult, len(candidates))
 	for i, c := range candidates {
-		out[i] = SearchResult{ID: g.nodes[c.id].id, Distance: c.dist}
+		out[i] = SearchResult{ID: g.ids[c.id], Distance: c.dist}
 	}
 	return out, nil
 }
@@ -1046,7 +1064,7 @@ func (g *Graph) ExactSearchContext(ctx context.Context, query []float32, ids []u
 	out := make([]SearchResult, h.Len())
 	for i := len(out) - 1; i >= 0; i-- {
 		c := h.pop()
-		out[i] = SearchResult{ID: g.nodes[c.id].id, Distance: c.dist}
+		out[i] = SearchResult{ID: g.ids[c.id], Distance: c.dist}
 	}
 	return out, nil
 }
