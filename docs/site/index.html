@@ -418,8 +418,9 @@ upserted 2 vectors</span></code></pre>
       <p>
         Filtering checks a key/value index first. A filter matching at most
         4096 vectors (the server's <code>-exact-filter-limit</code>) is
-        answered exactly by scoring only those vectors; a broader filter
-        post-filters a widened graph search.
+        answered exactly by scoring only those vectors; a broader filter is
+        checked during the graph search, which switches to the exact scan
+        when the matches are far from the query.
       </p>
 
       <h3 id="commands-read"><code>get</code>, <code>update-metadata</code>, <code>list</code>, <code>count</code></h3>

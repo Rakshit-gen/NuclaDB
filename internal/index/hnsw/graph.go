@@ -743,11 +743,14 @@ func (g *Graph) putVisited(v *visitedSet) {
 // first. This is the workhorse used by both Insert (efConstruction) and
 // Search (efSearch).
 func (g *Graph) searchLayer(query []float32, entry uint32, ef, l int) []candidate {
-	out, _ := g.searchLayerContext(context.Background(), query, entry, ef, l)
+	out, _ := g.searchLayerContext(context.Background(), query, entry, ef, l, nil)
 	return out
 }
 
-func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry uint32, ef, l int) ([]candidate, error) {
+// accept, when non-nil, limits results to the ids it returns true for.
+// The search still walks through every node, so matches reachable only
+// through non-matching ones are found.
+func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry uint32, ef, l int, accept func(uint64) bool) ([]candidate, error) {
 	visited := g.getVisited()
 	defer g.putVisited(visited)
 	visited.reset(len(g.ids))
@@ -760,7 +763,7 @@ func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry u
 
 	results := &visited.results
 	*results = (*results)[:0]
-	if !g.dead[entry] {
+	if g.keep(entry, accept) {
 		results.push(candidate{id: entry, dist: entryDist})
 	}
 
@@ -796,7 +799,7 @@ func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry u
 
 			if results.Len() < ef || d < (*results)[0].dist {
 				frontier.push(candidate{id: nbrID, dist: d})
-				if !g.dead[nbrID] {
+				if g.keep(nbrID, accept) {
 					if results.Len() < ef || results.Len() == 0 {
 						results.push(candidate{id: nbrID, dist: d})
 					} else {
@@ -813,6 +816,15 @@ func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry u
 	}
 	return out, nil
 }
+
+// keep reports whether slot belongs in search results: it's live and,
+// with a filter, accepted.
+func (g *Graph) keep(slot uint32, accept func(uint64) bool) bool {
+	return !g.dead[slot] && (accept == nil || accept(g.ids[slot]))
+}
+
+// ErrFilterUnsupported is returned by SearchFilterContext on a PQ graph.
+var ErrFilterUnsupported = errors.New("hnsw: filtered search isn't supported by the pq index")
 
 // selectNeighbors picks up to m links from candidates, which must be
 // sorted closest-first and all already placed in the graph. It is the
@@ -1028,6 +1040,15 @@ func (g *Graph) Search(query []float32, topK, ef int) ([]SearchResult, error) {
 
 // SearchContext is Search with cooperative cancellation during traversal.
 func (g *Graph) SearchContext(ctx context.Context, query []float32, topK, ef int) ([]SearchResult, error) {
+	return g.SearchFilterContext(ctx, query, topK, ef, nil)
+}
+
+// SearchFilterContext is SearchContext returning only ids accept returns
+// true for (all of them when accept is nil). ef counts matches, so the
+// search widens until it has ef of them or runs out of graph. accept is
+// called with the graph's read lock held and must not call back into it.
+// A PQ graph doesn't support it and returns ErrFilterUnsupported.
+func (g *Graph) SearchFilterContext(ctx context.Context, query []float32, topK, ef int, accept func(uint64) bool) ([]SearchResult, error) {
 	if err := validateVector(query, g.cfg.Dim); err != nil {
 		return nil, err
 	}
@@ -1038,6 +1059,9 @@ func (g *Graph) SearchContext(ctx context.Context, query []float32, topK, ef int
 		ef = topK
 	}
 	if g.cfg.PQ {
+		if accept != nil {
+			return nil, ErrFilterUnsupported
+		}
 		return g.searchPQ(ctx, query, topK, ef)
 	}
 	if g.unit {
@@ -1051,7 +1075,7 @@ func (g *Graph) SearchContext(ctx context.Context, query []float32, topK, ef int
 		return nil, nil
 	}
 	if g.sq != nil {
-		return g.searchSQ(ctx, query, topK, ef)
+		return g.searchSQ(ctx, query, topK, ef, accept)
 	}
 
 	entry := g.entryPoint
@@ -1063,7 +1087,7 @@ func (g *Graph) SearchContext(ctx context.Context, query []float32, topK, ef int
 		entry, curDist = g.greedyClosest(entry, curDist, query, l)
 	}
 
-	candidates, err := g.searchLayerContext(ctx, query, entry, ef, 0)
+	candidates, err := g.searchLayerContext(ctx, query, entry, ef, 0, accept)
 	if err != nil {
 		return nil, err
 	}

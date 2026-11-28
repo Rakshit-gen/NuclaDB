@@ -67,7 +67,7 @@ func (g *Graph) code(slot uint32) []byte {
 }
 
 // searchSQ is SearchContext for a trained SQ graph. Caller holds mu.RLock.
-func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]SearchResult, error) {
+func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int, accept func(uint64) bool) ([]SearchResult, error) {
 	q := make([]byte, g.cfg.Dim)
 	g.encode(query, q)
 
@@ -94,7 +94,7 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 	frontier, results := &visited.frontier, &visited.results
 	*frontier, *results = (*frontier)[:0], (*results)[:0]
 	frontier.push(candidate{id: entry, dist: float32(best)})
-	if !g.dead[entry] {
+	if g.keep(entry, accept) {
 		results.push(candidate{id: entry, dist: float32(best)})
 	}
 	for steps := 0; frontier.Len() > 0; steps++ {
@@ -126,7 +126,7 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 			d := float32(l2u8(q, g.code(nb)))
 			if results.Len() < ef || d < (*results)[0].dist {
 				frontier.push(candidate{id: nb, dist: d})
-				if !g.dead[nb] {
+				if g.keep(nb, accept) {
 					if results.Len() < ef {
 						results.push(candidate{id: nb, dist: d})
 					} else {

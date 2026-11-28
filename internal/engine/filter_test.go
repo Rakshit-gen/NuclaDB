@@ -192,3 +192,87 @@ func TestFilterOps(t *testing.T) {
 		t.Fatalf("too many filters: got %v, want ErrBadFilter", err)
 	}
 }
+
+// A filter broader than the exact-scan limit and clustered away from the
+// query used to lose recall: the overfetch stopped at the first top-k
+// matches it found, and a higher ef made that worse. Here the tagged
+// vectors are 4 of 64 clusters, the queries come from the others, and
+// recall is checked at several ef values against brute force.
+func TestFilterClusteredAwayFromQueryKeepsRecall(t *testing.T) {
+	for _, sq := range []bool{false, true} {
+		t.Run("sq="+strconv.FormatBool(sq), func(t *testing.T) { testFilterClustered(t, sq) })
+	}
+}
+
+func testFilterClustered(t *testing.T, sq bool) {
+	const n, dim, nc = 30000, 32, 64
+	rng := rand.New(rand.NewSource(7))
+	centers := make([][]float32, nc)
+	for i := range centers {
+		centers[i] = make([]float32, dim)
+		for j := range centers[i] {
+			centers[i][j] = float32(rng.NormFloat64())
+		}
+	}
+	point := func(c int) []float32 {
+		v := make([]float32, dim)
+		for j := range v {
+			v[j] = centers[c][j] + float32(rng.NormFloat64())*0.4
+		}
+		return v
+	}
+	e, err := Open(t.TempDir(), hnsw.Config{Dim: dim, M: 8, EfConstruction: 100, Metric: hnsw.L2(), Seed: 1, SQ: sq})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	e.SetExactFilterLimit(50) // force the graph path
+	vecs := map[uint64][]float32{}
+	var items []InsertItem
+	for i := 1; i <= n; i++ {
+		c := rng.Intn(nc)
+		v := point(c)
+		var md map[string]string
+		if c < 4 {
+			md = map[string]string{"tag": "y"}
+			vecs[uint64(i)] = v
+		}
+		items = append(items, InsertItem{ID: uint64(i), Vector: v, Metadata: md})
+	}
+	if err := e.InsertBatch(items); err != nil {
+		t.Fatal(err)
+	}
+	l2 := func(a, b []float32) (d float32) {
+		for i := range a {
+			d += (a[i] - b[i]) * (a[i] - b[i])
+		}
+		return d
+	}
+	for _, ef := range []int{0, 100, 500} {
+		hits := 0
+		for q := 0; q < 30; q++ {
+			query := point(4 + rng.Intn(nc-4))
+			var ids []uint64
+			for id := range vecs {
+				ids = append(ids, id)
+			}
+			sort.Slice(ids, func(a, b int) bool { return l2(query, vecs[ids[a]]) < l2(query, vecs[ids[b]]) })
+			want := map[uint64]bool{}
+			for _, id := range ids[:10] {
+				want[id] = true
+			}
+			res, err := e.Search(query, 10, ef, []Filter{Eq("tag", "y")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range res {
+				if want[r.ID] {
+					hits++
+				}
+			}
+		}
+		if recall := float64(hits) / 300; recall < 0.98 {
+			t.Errorf("ef=%d: recall %.3f, want >= 0.98", ef, recall)
+		}
+	}
+}

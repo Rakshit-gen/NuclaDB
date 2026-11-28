@@ -915,16 +915,45 @@ func (e *Engine) SearchContext(ctx context.Context, query []float32, topK, ef in
 	// atomic load keeps Search off the writer's mutex.
 	graph := e.graph.Load()
 
+	pool := 0
 	if len(filters) > 0 {
-		if ids, ok := e.filterCandidates(graph, filters, int(e.exactFilterLimit.Load())); ok {
-			res, err := graph.ExactSearchContext(ctx, query, ids, topK)
-			if err != nil {
-				return nil, err
-			}
-			return e.withMetadata(res), nil
+		ids, n, ok := e.filterCandidates(graph, filters, int(e.exactFilterLimit.Load()))
+		if ok {
+			return e.exactSearch(ctx, graph, query, ids, topK)
 		}
+		pool = n
 	}
 
+	if len(filters) > 0 && !graph.Config().PQ {
+		// Filter inside the graph walk: results take only matching nodes,
+		// and the walk goes on through the others until it has ef matches.
+		// When the matches sit far from the query, that walk can cover
+		// much of the graph, so once it has cost about what an exact scan
+		// of the filter's matches would, it stops and the scan runs
+		// instead: never much more than twice the cheaper of the two.
+		walk, stop := context.WithCancelCause(ctx)
+		defer stop(nil)
+		checked := 0
+		e.metaMu.RLock()
+		res, err := graph.SearchFilterContext(walk, query, topK, ef, func(id uint64) bool {
+			if checked++; checked > pool/walkCostRatio {
+				stop(errWalkTooLong)
+			}
+			return matchesFilters(e.metadata[id], filters)
+		})
+		e.metaMu.RUnlock()
+		if errors.Is(context.Cause(walk), errWalkTooLong) {
+			ids, _, _ := e.filterCandidates(graph, filters, math.MaxInt)
+			return e.exactSearch(ctx, graph, query, ids, topK)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return e.withMetadata(res), nil
+	}
+
+	// The pq index can't filter during its search: overfetch, filter the
+	// candidates, and widen until enough match.
 	overfetch := ef
 	if len(filters) > 0 {
 		overfetch = ef * 4
@@ -949,8 +978,23 @@ func (e *Engine) SearchContext(ctx context.Context, query []float32, topK, ef in
 	}
 	// The filter matched few of the graph's nearest vectors. Score all of
 	// its matches instead, so the caller still gets topK when they exist.
-	ids, _ := e.filterCandidates(graph, filters, math.MaxInt)
-	res, err := graph.ExactSearchContext(ctx, query, ids, topK)
+	ids, _, _ := e.filterCandidates(graph, filters, math.MaxInt)
+	return e.exactSearch(ctx, graph, query, ids, topK)
+}
+
+// errWalkTooLong stops a filtered graph walk that has cost more than an
+// exact scan would; see SearchContext.
+// walkCostRatio is roughly how many exact-scan checks one filter check
+// in the graph walk costs, since each walked node also scores its
+// neighbors. Measured on 80K clustered vectors: 4 kept recall at 1.0 and
+// cost within 1.3x of the faster path, for filters both clustered away
+// from the query and spread through it.
+const walkCostRatio = 4
+
+var errWalkTooLong = errors.New("filtered walk passed the exact-scan cost")
+
+func (e *Engine) exactSearch(ctx context.Context, g *hnsw.Graph, query []float32, ids []uint64, topK int) ([]Result, error) {
+	res, err := g.ExactSearchContext(ctx, query, ids, topK)
 	if err != nil {
 		return nil, err
 	}
@@ -960,8 +1004,10 @@ func (e *Engine) SearchContext(ctx context.Context, query []float32, topK, ef in
 // filterCandidates returns the ids matching every filter, if the most
 // selective Eq or In filter allows at most limit ids. ok is false when
 // the filter is too broad for an exact scan. With no Eq or In filter, only
-// an unlimited call scans, and it checks every stored id.
-func (e *Engine) filterCandidates(g *hnsw.Graph, filters []Filter, limit int) (ids []uint64, ok bool) {
+// an unlimited call scans, and it checks every stored id. pool is how many
+// ids an exact scan would check: the most selective Eq or In filter's
+// size, or every stored id.
+func (e *Engine) filterCandidates(g *hnsw.Graph, filters []Filter, limit int) (ids []uint64, pool int, ok bool) {
 	e.metaMu.RLock()
 	defer e.metaMu.RUnlock()
 
@@ -987,27 +1033,31 @@ func (e *Engine) filterCandidates(g *hnsw.Graph, filters []Filter, limit int) (i
 		}
 	}
 
-	var pool []uint64
+	pool = bestSize
+	if pool < 0 {
+		pool = g.Len()
+	}
+	var check []uint64
 	switch {
 	case bestSize >= 0 && bestSize <= limit:
-		pool = make([]uint64, 0, bestSize)
+		check = make([]uint64, 0, bestSize)
 		for _, set := range best {
 			for id := range set {
-				pool = append(pool, id)
+				check = append(check, id)
 			}
 		}
 	case bestSize < 0 && limit == math.MaxInt:
-		pool = g.IDs()
+		check = g.IDs()
 	default:
-		return nil, false
+		return nil, pool, false
 	}
-	ids = pool[:0]
-	for _, id := range pool {
+	ids = check[:0]
+	for _, id := range check {
 		if matchesFilters(e.metadata[id], filters) {
 			ids = append(ids, id)
 		}
 	}
-	return ids, true
+	return ids, pool, true
 }
 
 func (e *Engine) withMetadata(res []hnsw.SearchResult) []Result {

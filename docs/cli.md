@@ -174,8 +174,11 @@ a number never matches them.
 Filtering checks a key/value index first. If the filter matches at most
 4096 vectors (the server's `-exact-filter-limit`), the search scores just
 those vectors and returns the exact nearest `top-k` among them. A broader
-filter post-filters a widened graph search instead (see
-`internal/engine/engine.go`).
+filter is checked during the graph search, so only matching vectors fill
+the results and a higher `-ef` always means better recall. When the
+matches sit far from the query, that search stops once it has cost as
+much as an exact scan of the matches would, and the scan runs instead.
+(`pq` tenants post-filter a widened search.)
 
 ## `get <id>`, `update-metadata <id> [key=value ...]`, `list`, `count`
 

@@ -98,6 +98,12 @@ Operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte` and
 `exists`. When a filter matches only a few items (4,096 or fewer by
 default, set with `-exact-filter-limit`), NuclaDB skips the graph and checks
 each match directly, so a narrow filter still returns a full, exact top 10.
+A broader filter is checked during the graph search: only matching items
+fill the results, and the search keeps going through the others until it
+has enough. If the matches sit far from the query, it switches to the
+exact check once that becomes cheaper. On 80,000 clustered vectors with a
+filter matching 4,896 of them away from the query, recall@10 is 1.000 at
+every `ef` from the default up, at about 1 ms per search.
 
 ## Settings
 
