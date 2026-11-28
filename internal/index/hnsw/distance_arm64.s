@@ -69,3 +69,30 @@ dotloop:
 	SUBS	$16, R2, R2
 	BNE	dotloop
 	REDUCE
+
+// func l2u8NEON(a, b *byte, n int) uint32
+// Sum of (a[i]-b[i])^2 over n bytes; n is a positive multiple of 32.
+// Go's assembler has no UABD or UDOT, so they're written as words:
+// |a-b| per byte, then a dot product of that with itself into 32-bit
+// lanes. UDOT needs the dot-product extension (ARMv8.2, every Apple
+// chip, Graviton 2 and later); l2u8 checks for it.
+TEXT ·l2u8NEON(SB), NOSPLIT, $0-28
+	MOVD	a+0(FP), R0
+	MOVD	b+8(FP), R1
+	MOVD	n+16(FP), R2
+	VEOR	V16.B16, V16.B16, V16.B16
+	VEOR	V17.B16, V17.B16, V17.B16
+u8loop:
+	VLD1.P	32(R0), [V0.B16, V1.B16]
+	VLD1.P	32(R1), [V2.B16, V3.B16]
+	WORD	$0x6e227404 // UABD V4.16B, V0.16B, V2.16B
+	WORD	$0x6e237425 // UABD V5.16B, V1.16B, V3.16B
+	WORD	$0x6e849490 // UDOT V16.4S, V4.16B, V4.16B
+	WORD	$0x6e8594b1 // UDOT V17.4S, V5.16B, V5.16B
+	SUBS	$32, R2, R2
+	BNE	u8loop
+	VADD	V17.S4, V16.S4, V16.S4
+	VADDV	V16.S4, V16
+	VMOV	V16.S[0], R4
+	MOVW	R4, ret+24(FP)
+	RET

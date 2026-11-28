@@ -158,7 +158,7 @@ class Client:
         metric: DistanceMetric = DistanceMetric.UNSPECIFIED,
         index: str = "",
     ) -> None:
-        """dim, metric and index ("hnsw" or "pq") default to the server's
+        """dim, metric and index ("hnsw", "sq8" or "pq") default to the server's
         -dim, -metric and -index."""
         self._stub.CreateTenant(
             pb.CreateTenantRequest(

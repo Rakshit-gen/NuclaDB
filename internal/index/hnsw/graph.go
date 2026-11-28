@@ -49,8 +49,12 @@ type Config struct {
 	// inserts are cheap and recall depends on ef. Only l2 and cosine
 	// rank correctly this way.
 	PQ bool
-	// VectorDir, in PQ mode, keeps full vectors in a scratch file in this
-	// directory instead of memory. A search reads only the vectors it
+	// SQ builds a normal graph but searches it on 8-bit codes and scores
+	// only the best few candidates exactly (see sq.go). Only l2 and cosine
+	// rank correctly this way.
+	SQ bool
+	// VectorDir, in PQ or SQ mode, keeps full vectors in a scratch file in
+	// this directory instead of memory. A search reads only the vectors it
 	// rescores, so the OS pages the rest out. Empty keeps them in memory.
 	VectorDir string
 }
@@ -126,6 +130,13 @@ type Graph struct {
 	// hops (node, then its [][]uint32, then the list).
 	links0     [][]uint32
 	linkStride int
+	// codes holds SQ mode's 8-bit codes, in blocks matching data; sq is
+	// nil until the scale is trained.
+	codes [][]byte
+	sq    *sqState
+	// sqReleased is the slot count when SQ mode last dropped the full
+	// vectors from memory; see appendVec.
+	sqReleased int
 	mem        *arena            // backs data and links0
 	slots      map[uint64]uint32 // id -> slot
 	entryPoint uint32
@@ -178,6 +189,8 @@ func New(cfg Config) *Graph {
 	}
 	if cfg.PQ {
 		g.linkStride = 1 // a zero link count per slot
+	}
+	if cfg.PQ || cfg.SQ {
 		if cfg.VectorDir != "" {
 			// Known limit: without a usable directory the vectors stay in
 			// memory; the graph works the same, only larger.
@@ -250,9 +263,28 @@ func (g *Graph) appendVec(vec []float32) {
 		}
 		g.data = append(g.data, g.mem.fileFloat32s(per*g.cfg.Dim))
 		g.links0 = append(g.links0, g.mem.uint32s(per*g.linkStride))
+		if g.cfg.SQ {
+			g.codes = append(g.codes, g.mem.bytes(per*g.cfg.Dim))
+		}
 	}
 	g.data[bi] = append(g.data[bi], vec...) // within capacity, never copies
 	g.links0[bi] = g.links0[bi][:len(g.links0[bi])+g.linkStride]
+	if g.cfg.SQ {
+		slot := uint32(len(g.nodes))
+		switch {
+		case g.sq != nil:
+			g.encode(vec, g.code(slot))
+		case slot+1 == sqTrainAt:
+			g.trainSQ(sqTrainAt)
+		}
+		// Inserts read neighbors' full vectors, which pulls file pages
+		// back into memory; drop them now and then so a bulk load doesn't
+		// end with every vector resident. Writers hold wmu here.
+		if g.mem.file != nil && int(slot)-g.sqReleased >= 1<<16 {
+			g.releaseVectors()
+			g.sqReleased = int(slot)
+		}
+	}
 }
 
 // links returns slot's neighbors at layer l (nil if slot doesn't reach l).
@@ -517,6 +549,9 @@ func (g *Graph) place(slot uint32, nd *node, vec []float32, existed bool) {
 	if existed {
 		g.nodes[slot] = nd
 		copy(g.vec(slot), vec)
+		if g.sq != nil {
+			g.encode(vec, g.code(slot))
+		}
 		g.dead[slot] = false
 	} else {
 		g.appendVec(vec)
@@ -939,6 +974,9 @@ func (g *Graph) SearchContext(ctx context.Context, query []float32, topK, ef int
 
 	if !g.hasEntry {
 		return nil, nil
+	}
+	if g.sq != nil {
+		return g.searchSQ(ctx, query, topK, ef)
 	}
 
 	entry := g.entryPoint

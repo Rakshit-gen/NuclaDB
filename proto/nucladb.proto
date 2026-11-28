@@ -59,7 +59,8 @@ message CreateTenantRequest {
   TenantQuota quota = 2;
   int32 dim = 3;
   DistanceMetric metric = 4;
-  // "hnsw" (graph, the default) or "pq" (compressed codes, no graph).
+  // "hnsw" (graph, the default), "sq8" (graph searched on 8-bit codes)
+  // or "pq" (compressed codes, no graph).
   string index = 5;
 }
 

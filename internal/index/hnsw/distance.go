@@ -137,3 +137,14 @@ func dotGo(a, b []float32) float32 {
 	}
 	return (s0 + s1) + (s2 + s3)
 }
+
+// l2u8Go is the portable squared L2 distance between two 8-bit codes.
+func l2u8Go(a, b []byte) uint32 {
+	b = b[:len(a)]
+	var s uint32
+	for i := range a {
+		d := int32(a[i]) - int32(b[i])
+		s += uint32(d * d)
+	}
+	return s
+}

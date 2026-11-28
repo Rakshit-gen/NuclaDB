@@ -99,7 +99,7 @@ type tenantJSON struct {
 	MaxQPS     float64 `json:"max_qps,omitempty"`
 	Dim        int32   `json:"dim,omitempty"`
 	Metric     string  `json:"metric,omitempty"` // cosine, l2 or dot
-	Index      string  `json:"index,omitempty"`  // hnsw or pq
+	Index      string  `json:"index,omitempty"`  // hnsw, sq8 or pq
 }
 
 var metricEnums = map[string]pb.DistanceMetric{

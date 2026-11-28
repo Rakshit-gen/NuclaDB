@@ -1,0 +1,136 @@
+package hnsw
+
+import (
+	"context"
+	"math"
+	"sort"
+)
+
+// SQ mode (Config.SQ) builds the same graph as plain HNSW, but searches
+// walk it on 8-bit codes, one byte per dimension, and only the best few
+// candidates are scored against the full vectors. Codes are a quarter of
+// the size of the vectors, so the walk reads a quarter of the memory; the ef candidates it ends with
+// are then scored against the full vectors, and
+// with Config.VectorDir the full vectors live in a file the OS can page
+// out. One scale for all dimensions keeps the distance a plain sum of
+// squared byte differences, which the CPU does 16 bytes at a time.
+
+// sqTrainAt is how many vectors are seen before the scale is fixed and
+// codes start; until then searches score full vectors.
+const sqTrainAt = 1024
+
+type sqState struct {
+	lo, inv float32 // code = round((x - lo) * inv), clipped to 0..255
+}
+
+// trainSQ fixes the scale from the smallest and largest value in the
+// stored vectors. Clipping the 0.1% tails instead, as Qdrant does by
+// default, cost SIFT recall: its large values are rare but decide many
+// distances. Later values outside the range clip, and the exact rescore
+// covers the rest. Then it encodes the first n slots, every vector stored
+// so far. Caller holds mu.
+func (g *Graph) trainSQ(n int) {
+	lo, hi := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+	for s := range n {
+		for _, x := range g.vec(uint32(s)) {
+			lo, hi = min(lo, x), max(hi, x)
+		}
+	}
+	if hi <= lo {
+		hi = lo + 1
+	}
+	g.sq = &sqState{lo: lo, inv: 255 / (hi - lo)}
+	for s := range n {
+		g.encode(g.vec(uint32(s)), g.code(uint32(s)))
+	}
+}
+
+func (g *Graph) encode(v []float32, dst []byte) {
+	st := g.sq
+	for i, x := range v {
+		c := math.Round(float64((x - st.lo) * st.inv))
+		dst[i] = byte(min(max(c, 0), 255))
+	}
+}
+
+// code returns slot's code. It aliases g.codes.
+func (g *Graph) code(slot uint32) []byte {
+	b := g.codes[slot>>g.blockShift]
+	i := int(slot&(1<<g.blockShift-1)) * g.cfg.Dim
+	return b[i : i+g.cfg.Dim : i+g.cfg.Dim]
+}
+
+// searchSQ is SearchContext for a trained SQ graph. Caller holds mu.RLock.
+func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]SearchResult, error) {
+	q := make([]byte, g.cfg.Dim)
+	g.encode(query, q)
+
+	entry := g.entryPoint
+	best := l2u8(q, g.code(entry))
+	for l := g.maxLevel; l > 0; l-- {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for improved := true; improved; {
+			improved = false
+			for _, nb := range g.links(entry, l) {
+				if d := l2u8(q, g.code(nb)); d < best {
+					best, entry, improved = d, nb, true
+				}
+			}
+		}
+	}
+
+	visited := g.getVisited()
+	defer g.putVisited(visited)
+	visited.reset(len(g.nodes))
+	visited.visit(entry)
+	frontier, results := &visited.frontier, &visited.results
+	*frontier, *results = (*frontier)[:0], (*results)[:0]
+	frontier.push(candidate{id: entry, dist: float32(best)})
+	if !g.dead[entry] {
+		results.push(candidate{id: entry, dist: float32(best)})
+	}
+	for steps := 0; frontier.Len() > 0; steps++ {
+		if steps&63 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		c := frontier.pop()
+		if results.Len() >= ef && c.dist > (*results)[0].dist {
+			break
+		}
+		for _, nb := range g.links(c.id, 0) {
+			if visited.visit(nb) {
+				continue
+			}
+			d := float32(l2u8(q, g.code(nb)))
+			if results.Len() < ef || d < (*results)[0].dist {
+				frontier.push(candidate{id: nb, dist: d})
+				if !g.dead[nb] {
+					if results.Len() < ef {
+						results.push(candidate{id: nb, dist: d})
+					} else {
+						results.replaceTop(candidate{id: nb, dist: d})
+					}
+				}
+			}
+		}
+	}
+
+	// Rescore every candidate exactly: codes misorder close calls, and a
+	// float distance costs about as much as a few steps of the walk.
+	cands := make([]candidate, results.Len())
+	for i := range cands {
+		cands[i] = (*results)[i]
+		cands[i].dist = g.score(query, cands[i].id)
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].dist < cands[j].dist })
+	cands = cands[:min(len(cands), topK)]
+	out := make([]SearchResult, len(cands))
+	for i, c := range cands {
+		out[i] = SearchResult{ID: g.nodes[c.id].id, Distance: c.dist}
+	}
+	return out, nil
+}

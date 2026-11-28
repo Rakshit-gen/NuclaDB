@@ -230,7 +230,7 @@ func runCreateTenant(addr string, args []string) error {
 	maxQPS := fs.Float64("max-qps", 0, "rate limit: max requests/sec for this tenant (0 = unlimited)")
 	dim := fs.Int("dim", 0, "vector dimension (0 = the server's -dim)")
 	metricFlag := fs.String("metric", "", "cosine, l2 or dot (default: the server's -metric)")
-	index := fs.String("index", "", "hnsw or pq (default: the server's -index)")
+	index := fs.String("index", "", "hnsw, sq8 or pq (default: the server's -index)")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
 	_ = fs.Parse(args) // flag.ExitOnError means Parse never returns on error
 

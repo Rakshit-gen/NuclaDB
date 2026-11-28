@@ -188,7 +188,7 @@ func migrateLegacyDefault(rootDir string, cfg hnsw.Config) error {
 			return err
 		}
 	}
-	cfg.PQ = false // root data predates pq, so its snapshot is a graph
+	cfg.PQ, cfg.SQ = false, false // root data predates pq and sq8
 	if err := saveIndex(dir, cfg); err != nil {
 		return err
 	}
@@ -241,12 +241,12 @@ func (s *Store) CreateTenant(tenantID string, quota Quota) error {
 type IndexSpec struct {
 	Dim    int
 	Metric string // "cosine", "l2" or "dot"
-	Index  string // "hnsw" or "pq"
+	Index  string // "hnsw", "pq" or "sq8"
 }
 
 // ErrBadIndexSpec is returned for a negative dimension, an unknown metric
-// or index kind, or a pq index with the dot metric.
-var ErrBadIndexSpec = errors.New("engine: dim must be positive, metric one of cosine, l2, dot, and index hnsw or pq (pq needs cosine or l2)")
+// or index kind, or a pq or sq8 index with the dot metric.
+var ErrBadIndexSpec = errors.New("engine: dim must be positive, metric one of cosine, l2, dot, and index hnsw, pq or sq8 (pq and sq8 need cosine or l2)")
 
 // CreateTenantWithIndex is CreateTenant with the tenant's own dimension and
 // metric. They're fixed for the tenant's life: the graph's links depend on
@@ -277,8 +277,8 @@ func (s *Store) CreateTenantWithIndex(tenantID string, quota Quota, spec IndexSp
 	}
 	switch spec.Index {
 	case "":
-	case "hnsw", "pq":
-		cfg.PQ = spec.Index == "pq"
+	case "hnsw", "pq", "sq8":
+		cfg.PQ, cfg.SQ = spec.Index == "pq", spec.Index == "sq8"
 	default:
 		return ErrBadIndexSpec
 	}
@@ -316,10 +316,11 @@ func (s *Store) createTenantLocked(tenantID string, quota Quota, cfg hnsw.Config
 	return nil
 }
 
-// checkPQMetric refuses a pq index with the dot metric: its codes rank by
-// L2 distance, which matches cosine on unit vectors but not dot products.
+// checkPQMetric refuses a pq or sq8 index with the dot metric: their codes
+// rank by L2 distance, which matches cosine on unit vectors but not dot
+// products.
 func checkPQMetric(cfg hnsw.Config) error {
-	if cfg.PQ && cfg.Metric != nil && cfg.Metric.Name() == "dot" {
+	if (cfg.PQ || cfg.SQ) && cfg.Metric != nil && cfg.Metric.Name() == "dot" {
 		return ErrBadIndexSpec
 	}
 	return nil
@@ -337,7 +338,7 @@ type indexJSON struct {
 }
 
 func loadIndex(dir string, def hnsw.Config) (hnsw.Config, error) {
-	def.PQ = false
+	def.PQ, def.SQ = false, false
 	b, err := os.ReadFile(filepath.Join(dir, indexFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return def, nil
@@ -351,8 +352,8 @@ func loadIndex(dir string, def hnsw.Config) (hnsw.Config, error) {
 	}
 	m, ok := hnsw.MetricByName(ij.Metric)
 	cfg := def
-	cfg.Dim, cfg.Metric, cfg.PQ = ij.Dim, m, ij.Index == "pq"
-	if !ok || ij.Dim <= 0 || (ij.Index != "" && ij.Index != "hnsw" && ij.Index != "pq") || checkPQMetric(cfg) != nil {
+	cfg.Dim, cfg.Metric, cfg.PQ, cfg.SQ = ij.Dim, m, ij.Index == "pq", ij.Index == "sq8"
+	if !ok || ij.Dim <= 0 || (ij.Index != "" && ij.Index != "hnsw" && ij.Index != "pq" && ij.Index != "sq8") || checkPQMetric(cfg) != nil {
 		return def, fmt.Errorf("%s: %w", filepath.Join(dir, indexFile), ErrBadIndexSpec)
 	}
 	return cfg, nil
@@ -393,8 +394,11 @@ func (t *tenant) spec() IndexSpec {
 }
 
 func indexName(cfg hnsw.Config) string {
-	if cfg.PQ {
+	switch {
+	case cfg.PQ:
 		return "pq"
+	case cfg.SQ:
+		return "sq8"
 	}
 	return "hnsw"
 }

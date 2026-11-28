@@ -2,6 +2,7 @@ package hnsw
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"math/rand"
 	"os"
@@ -87,8 +88,7 @@ func loadFvecs(tb testing.TB, path string) [][]float32 {
 	return out
 }
 
-// BenchmarkSearchSIFTSmall runs the SIFT-small queries one at a time at
-// ef 200, the setting where bench/results.md shows Qdrant ahead.
+// BenchmarkSearchSIFTSmall runs the SIFT-small queries one at a time.
 func BenchmarkSearchSIFTSmall(b *testing.B) {
 	vecs := loadFvecs(b, "../../../bench/data/siftsmall/siftsmall_base.fvecs")
 	queries := loadFvecs(b, "../../../bench/data/siftsmall/siftsmall_query.fvecs")
@@ -98,11 +98,14 @@ func BenchmarkSearchSIFTSmall(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := range b.N {
-		if _, err := g.Search(queries[i%len(queries)], 10, 200); err != nil {
-			b.Fatal(err)
-		}
+	for _, ef := range []int{10, 30, 50, 200} {
+		b.Run(fmt.Sprint("ef", ef), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := range b.N {
+				if _, err := g.Search(queries[i%len(queries)], 10, ef); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

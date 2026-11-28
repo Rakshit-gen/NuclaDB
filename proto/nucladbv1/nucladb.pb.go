@@ -204,7 +204,8 @@ type CreateTenantRequest struct {
 	Quota    *TenantQuota           `protobuf:"bytes,2,opt,name=quota,proto3" json:"quota,omitempty"`
 	Dim      int32                  `protobuf:"varint,3,opt,name=dim,proto3" json:"dim,omitempty"`
 	Metric   DistanceMetric         `protobuf:"varint,4,opt,name=metric,proto3,enum=nucladb.v1.DistanceMetric" json:"metric,omitempty"`
-	// "hnsw" (graph, the default) or "pq" (compressed codes, no graph).
+	// "hnsw" (graph, the default), "sq8" (graph searched on 8-bit codes)
+	// or "pq" (compressed codes, no graph).
 	Index         string `protobuf:"bytes,5,opt,name=index,proto3" json:"index,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

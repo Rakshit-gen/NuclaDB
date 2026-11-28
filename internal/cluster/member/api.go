@@ -80,7 +80,7 @@ func (m *Member) CreateTenant(ctx context.Context, req *pb.CreateTenantRequest) 
 	if spec.Index == "" {
 		spec.Index = "hnsw"
 	}
-	if _, ok := hnsw.MetricByName(spec.Metric); !ok || (spec.Index != "hnsw" && spec.Index != "pq") || (spec.Index == "pq" && spec.Metric == "dot") {
+	if _, ok := hnsw.MetricByName(spec.Metric); !ok || (spec.Index != "hnsw" && spec.Index != "pq" && spec.Index != "sq8") || (spec.Index != "hnsw" && spec.Metric == "dot") {
 		return nil, status.Error(codes.InvalidArgument, engine.ErrBadIndexSpec.Error())
 	}
 	if _, err := m.toLeader(ctx, opSetTenant, tenantRequest{Spec: spec, Create: true}); err != nil {

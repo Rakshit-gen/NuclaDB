@@ -100,7 +100,7 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 		return nil, err
 	}
 
-	if cfg.PQ {
+	if cfg.PQ || cfg.SQ {
 		cfg.VectorDir = dir // full vectors in a file; see hnsw.Config
 	}
 	snapshotPath := filepath.Join(dir, snapshotFile)

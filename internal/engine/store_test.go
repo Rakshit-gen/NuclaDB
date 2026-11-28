@@ -686,10 +686,21 @@ func TestStorePerTenantDimAndMetric(t *testing.T) {
 	if err := s.CreateTenantWithIndex("codes", Quota{}, IndexSpec{Index: "pq"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.CreateTenantWithIndex("bytes", Quota{}, IndexSpec{Index: "sq8"}); err != nil {
+		t.Fatal(err)
+	}
+	// Past the point where the 8-bit codes are trained.
+	for i := uint64(1); i <= 1500; i++ {
+		f := float32(i)
+		if err := s.Insert("bytes", i, []float32{f, -f, f / 2, 1}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, spec := range map[string]IndexSpec{
 		"unknown metric": {Metric: "manhattan"},
 		"unknown index":  {Index: "ivf"},
 		"pq with dot":    {Metric: "dot", Index: "pq"},
+		"sq8 with dot":   {Metric: "dot", Index: "sq8"},
 	} {
 		if err := s.CreateTenantWithIndex("bad", Quota{}, spec); err != ErrBadIndexSpec {
 			t.Fatalf("%s: got %v", name, err)
@@ -732,6 +743,7 @@ func TestStorePerTenantDimAndMetric(t *testing.T) {
 	for id, want := range map[string]IndexSpec{
 		"wide":  {Dim: 6, Metric: "cosine", Index: "hnsw"},
 		"codes": {Dim: 4, Metric: "l2", Index: "pq"},
+		"bytes": {Dim: 4, Metric: "l2", Index: "sq8"},
 		"old":   {Dim: 4, Metric: "l2", Index: "hnsw"},
 	} {
 		if spec, _ := s2.IndexOf(id); spec != want {
@@ -740,6 +752,9 @@ func TestStorePerTenantDimAndMetric(t *testing.T) {
 	}
 	if res, err := s2.Search("codes", []float32{0, 0, 1, 0}, 1, 0, nil); err != nil || len(res) != 1 || res[0].ID != 7 {
 		t.Fatalf("pq search after restart: %v, %v", res, err)
+	}
+	if res, err := s2.Search("bytes", []float32{700, -700, 350, 1}, 1, 50, nil); err != nil || len(res) != 1 || res[0].ID != 700 || res[0].Distance != 0 {
+		t.Fatalf("sq8 search after restart: %v, %v", res, err)
 	}
 	res, err := s2.Search("wide", []float32{2, 0, 0, 0, 0, 0}, 1, 0, nil)
 	if err != nil || len(res) != 1 || res[0].Distance > 1e-6 {

@@ -53,7 +53,7 @@ func main() {
 		httpAddr       = flag.String("http-addr", "127.0.0.1:8080", "REST/JSON + /metrics listen address")
 		dim            = flag.Int("dim", 128, "vector dimension for tenants created without their own")
 		metric         = flag.String("metric", "cosine", "distance metric for tenants created without their own: cosine, l2, or dot")
-		index          = flag.String("index", "hnsw", "index kind for tenants created without their own: hnsw, or pq (compressed codes, no graph; cosine or l2 only)")
+		index          = flag.String("index", "hnsw", "index kind for tenants created without their own: hnsw; sq8 (graph searched on 8-bit codes, full vectors in a file; cosine or l2 only); or pq (compressed codes, no graph; cosine or l2 only)")
 		m              = flag.Int("m", 16, "HNSW M: bidirectional links per node above layer 0")
 		efConstruction = flag.Int("ef-construction", 200, "HNSW build-time candidate list size")
 		snapshotEvery  = flag.Duration("snapshot-interval", 5*time.Minute, "how often to snapshot to disk")
@@ -159,8 +159,8 @@ func main() {
 	if !ok {
 		log.Fatalf("nucladbd: unknown metric %q (want cosine, l2, or dot)", *metric)
 	}
-	if *index != "hnsw" && *index != "pq" {
-		log.Fatalf("nucladbd: unknown index %q (want hnsw or pq)", *index)
+	if *index != "hnsw" && *index != "pq" && *index != "sq8" {
+		log.Fatalf("nucladbd: unknown index %q (want hnsw, pq or sq8)", *index)
 	}
 
 	ctx := context.Background()
@@ -186,6 +186,7 @@ func main() {
 		EfConstruction: *efConstruction,
 		Metric:         hnswMetric,
 		PQ:             *index == "pq",
+		SQ:             *index == "sq8",
 	})
 	if err != nil {
 		log.Fatalf("nucladbd: opening store at %s: %v", *dataDir, err)
