@@ -259,11 +259,14 @@ to it, then revoke the old one.
 ```
 $ nucladb-cli delete 4 -tenant docs
 deleted id=4
+
+$ nucladb-cli delete 99 -tenant docs
+no vector with id=99
 ```
 
 Deleting an id that doesn't exist is not an error: deletes are
 idempotent, since replaying the log after a crash may apply the same
-delete again.
+delete again. `-json` reports `"deleted": false` for it.
 
 ## When something goes wrong
 

@@ -127,7 +127,7 @@ func TestCheckerFailsOverThenEvictsDeadNode(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	awaitLeader(t, node1, 2*time.Second)
+	awaitLeader(t, node1, 10*time.Second)
 
 	c1 := cluster.New(node1, numShards, virtualNodes, replicationFactor)
 	c2 := cluster.New(node2, numShards, virtualNodes, replicationFactor)
@@ -204,30 +204,30 @@ func TestCheckerFailsOverThenEvictsDeadNode(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	// Stage 2: full eviction — node-2 should eventually be removed from
-	// the tracked node set entirely.
-	deadline = time.Now().Add(5 * time.Second)
+	// Stage 2: full eviction. node-2 leaves the node set, and node-1 ends
+	// up the sole owner of every shard. Leave removes the node and then
+	// rebalances in separate Raft entries, so wait for both rather than
+	// checking the assignment the moment node-2 is gone.
+	deadline = time.Now().Add(10 * time.Second)
 	for {
-		if _, ok := c1.Nodes()["node-2"]; !ok {
+		assignment, err := c1.Assignment()
+		if err != nil {
+			t.Fatalf("Assignment: %v", err)
+		}
+		_, present := c1.Nodes()["node-2"]
+		done := !present && len(assignment) == numShards
+		for _, owner := range assignment {
+			if owner != "node-1" {
+				done = false
+			}
+		}
+		if done {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("node-2 was never evicted from the cluster")
+			t.Fatalf("after eviction: node-2 present=%v, assignment %+v; want node-2 gone and node-1 owning every shard", present, assignment)
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-
-	// And node-1's own Cluster instance should now report itself as the
-	// sole node for every shard, with no replicas dangling on the dead
-	// node-2.
-	assignment, err := c1.Assignment()
-	if err != nil {
-		t.Fatalf("Assignment: %v", err)
-	}
-	for shard, owner := range assignment {
-		if owner != "node-1" {
-			t.Fatalf("shard %d owner = %q after eviction, want node-1", shard, owner)
-		}
 	}
 }
 

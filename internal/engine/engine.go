@@ -430,10 +430,17 @@ func (e *Engine) applyMeta(rec wal.Record) error {
 // already deleted or never existed; nothing is logged for one, so it costs
 // no fsync. Concurrent deletes and inserts share group commits.
 func (e *Engine) Delete(id uint64) error {
+	_, err := e.DeleteIfPresent(id)
+	return err
+}
+
+// DeleteIfPresent is Delete that also reports whether id was stored. Two
+// concurrent deletes of the same id can both report true.
+func (e *Engine) DeleteIfPresent(id uint64) (bool, error) {
 	if e.CountNew([]uint64{id}) == 1 {
-		return nil
+		return false, nil
 	}
-	return e.group(&pendingOp{
+	return true, e.group(&pendingOp{
 		rec:  wal.Record{Op: wal.OpDelete, ID: id},
 		done: make(chan groupResult, 1),
 	})

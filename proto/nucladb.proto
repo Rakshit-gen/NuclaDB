@@ -95,6 +95,7 @@ message DeleteRequest {
 }
 
 message DeleteResponse {
+  // False when the id wasn't stored; deleting it is still not an error.
   bool deleted = 1;
 }
 

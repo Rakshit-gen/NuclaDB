@@ -241,7 +241,7 @@ class Client:
     def delete(self, id: str) -> bool:
         # deletes are idempotent by design (see internal/engine/engine.go's
         # Delete doc comment) — deleting an unknown or already-deleted id
-        # is not an error, and the server always reports Deleted: true.
+        # is not an error; deleted is False when there was nothing to delete.
         resp = self._stub.Delete(
             pb.DeleteRequest(id=id, tenant_id=self.tenant_id)
         )

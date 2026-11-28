@@ -71,6 +71,11 @@ func TestRESTInsertSearchDelete(t *testing.T) {
 	if code != 200 || resp["deleted"] != true {
 		t.Fatalf("delete: code=%d resp=%v", code, resp)
 	}
+	// Again: nothing left to delete, still not an error.
+	code, resp = doJSON(t, h, "DELETE", "/v1/vectors/1", nil)
+	if code != 200 || resp["deleted"] == true {
+		t.Fatalf("second delete: code=%d resp=%v", code, resp)
+	}
 }
 
 func TestRESTBatchUpsert(t *testing.T) {

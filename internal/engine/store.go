@@ -792,15 +792,21 @@ func (s *Store) InsertBatches(batches []TenantBatch) error {
 
 // Delete durably removes id within tenantID.
 func (s *Store) Delete(tenantID string, id uint64) error {
+	_, err := s.DeleteIfPresent(tenantID, id)
+	return err
+}
+
+// DeleteIfPresent is Delete that also reports whether id was stored.
+func (s *Store) DeleteIfPresent(tenantID string, id uint64) (bool, error) {
 	t, err := s.acquire(tenantID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer t.use.RUnlock()
 	if !t.allow(1) {
-		return ErrRateLimited
+		return false, ErrRateLimited
 	}
-	return t.engine.Delete(id)
+	return t.engine.DeleteIfPresent(id)
 }
 
 // Search finds the nearest neighbors of query within tenantID.

@@ -289,12 +289,15 @@ func (s *Server) Delete(ctx context.Context, req *pb.DeleteRequest) (*pb.DeleteR
 	if err != nil {
 		return nil, err
 	}
+	var deleted bool
 	if err := s.localWrite(ctx, req.GetTenantId(), func() error {
-		return toStatus(s.store.Delete(req.GetTenantId(), id))
+		var err error
+		deleted, err = s.store.DeleteIfPresent(req.GetTenantId(), id)
+		return toStatus(err)
 	}); err != nil {
 		return nil, err
 	}
-	return &pb.DeleteResponse{Deleted: true}, nil
+	return &pb.DeleteResponse{Deleted: deleted}, nil
 }
 
 func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchResponse, error) {
