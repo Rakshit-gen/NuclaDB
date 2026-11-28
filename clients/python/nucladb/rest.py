@@ -16,6 +16,7 @@ import warnings
 from typing import Iterable
 
 from .client import DistanceMetric, ScoredVector, Tenant, _is_local
+from .errors import NotFound, RestError, error_for  # noqa: F401  (RestError re-exported)
 
 _METRIC_NAMES = {
     DistanceMetric.UNSPECIFIED: "",
@@ -25,13 +26,27 @@ _METRIC_NAMES = {
 }
 
 
-class RestError(Exception):
-    """A request the server refused, with its HTTP status and reason."""
+_HTTP_CODES = {
+    400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED", 404: "NOT_FOUND",
+    409: "FAILED_PRECONDITION", 413: "INVALID_ARGUMENT", 429: "RESOURCE_EXHAUSTED", 503: "UNAVAILABLE",
+}
 
-    def __init__(self, status: int, message: str):
-        super().__init__(f"HTTP {status}: {message}")
-        self.status = status
-        self.message = message
+
+def _retry_after(header: str | None) -> float:
+    try:
+        return min(max(float(header), 0.1), 30.0)
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _metric(value) -> DistanceMetric:
+    """Tenant listings name the metric ("cosine"); servers before 0.3 sent its number."""
+    if isinstance(value, str):
+        for metric, name in _METRIC_NAMES.items():
+            if name == value:
+                return metric
+        return DistanceMetric.UNSPECIFIED
+    return DistanceMetric(value)
 
 
 class RestClient:
@@ -39,8 +54,9 @@ class RestClient:
 
     batch_upsert sends batch_size vectors per request, because a tenant
     with a rate limit counts every vector and refuses a batch bigger than
-    its limit. When the server answers 429, a call waits and tries again,
-    up to retries times.
+    its limit. When the server answers 429 (rate limited), a call waits for
+    its Retry-After and tries again, up to retries times. Errors are
+    raised as NucladbError subclasses (see nucladb.errors).
     """
 
     def __init__(
@@ -90,16 +106,18 @@ class RestClient:
                     return json.loads(text) if text else {}
             except urllib.error.HTTPError as e:
                 text = e.read().decode(errors="replace")
+                # 429 is a rate limit and clears; a full quota is a 409 and doesn't.
                 if e.code == 429 and attempt < self.retries:
-                    time.sleep(1)
+                    time.sleep(_retry_after(e.headers.get("Retry-After")))
                     continue
                 try:
-                    message = json.loads(text).get("error", text)
-                except ValueError:
-                    message = text
-                raise RestError(e.code, message) from None
+                    body = json.loads(text)
+                    message, code = body.get("error", text), body.get("code", "")
+                except (ValueError, AttributeError):
+                    message, code = text, ""
+                raise error_for(code or _HTTP_CODES.get(e.code, "UNKNOWN"), message, e.code) from None
             except urllib.error.URLError as e:
-                raise RestError(503, f"can't reach {self.url}: {e.reason}") from None
+                raise error_for("UNAVAILABLE", f"can't reach {self.url}: {e.reason}", 503) from None
         raise AssertionError("unreachable")
 
     def _tenant(self) -> dict:
@@ -129,7 +147,7 @@ class RestClient:
                 max_vectors=t.get("quota", {}).get("max_vectors", 0),
                 max_qps=t.get("quota", {}).get("max_qps", 0),
                 dim=t.get("dim", 0),
-                metric=DistanceMetric(t.get("metric", 0)),
+                metric=_metric(t.get("metric", 0)),
                 index=t.get("index") or "hnsw",
             )
             for t in self._call("GET", "/v1/tenants").get("tenants", [])
@@ -158,10 +176,10 @@ class RestClient:
         path = "/v1/vectors/" + urllib.parse.quote(id, safe="")
         try:
             v = self._call("GET", path, query=self._tenant()).get("vector", {})
-        except RestError as e:
-            if e.status == 404:
-                return None
-            raise
+        except NotFound as e:
+            if "tenant not found" in e.message:
+                raise
+            return None
         return v.get("values", []), v.get("metadata", {})
 
     def count(self) -> int:

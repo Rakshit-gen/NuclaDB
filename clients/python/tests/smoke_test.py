@@ -12,10 +12,11 @@ import sys
 import tempfile
 import time
 
-import grpc
-
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from nucladb import Client, DistanceMetric  # noqa: E402
+from nucladb import (  # noqa: E402
+    Client, DistanceMetric, InvalidArgument, NotFound, PermissionDenied, QuotaExceeded, RestClient,
+    Unauthenticated,
+)
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
@@ -67,15 +68,15 @@ def check_api_keys(bin_path: str, tmp: str) -> None:
                 try:
                     user.list_api_keys()
                     raise AssertionError("a tenant key listed keys")
-                except grpc.RpcError as e:
-                    assert e.code() == grpc.StatusCode.PERMISSION_DENIED, e
+                except PermissionDenied:
+                    pass
 
                 admin.revoke_api_key(info.id)
                 try:
                     user.insert("2", [1, 0, 0, 0])
                     raise AssertionError("a revoked key still worked")
-                except grpc.RpcError as e:
-                    assert e.code() == grpc.StatusCode.UNAUTHENTICATED, e
+                except Unauthenticated:
+                    pass
     finally:
         proc.terminate()
         proc.wait(timeout=5)
@@ -144,6 +145,32 @@ def main() -> None:
 
                 after_delete = db.search([1, 0, 0, 0], top_k=10)
                 assert "1" not in [r.id for r in after_delete], after_delete
+
+                # Errors are typed, the same over gRPC and REST.
+                db.create_tenant("full", dim=2, max_vectors=1)
+                rest = RestClient(f"http://127.0.0.1:{http_port}", tenant_id="full")
+                for client in (Client(f"127.0.0.1:{grpc_port}", tenant_id="full"), rest):
+                    client.batch_upsert([("1", [1, 0], None)])
+                    started = time.time()
+                    try:
+                        client.batch_upsert([("2", [0, 1], None)])
+                        raise AssertionError("insert past the quota worked")
+                    except QuotaExceeded as e:
+                        assert e.code == "FAILED_PRECONDITION" and "quota" in e.message, e
+                    # A full quota isn't retried like a rate limit.
+                    assert time.time() - started < 2, "quota error was retried"
+                    try:
+                        client.batch_upsert([("1", [1, 0, 0], None)])  # an existing id: no quota needed
+                        raise AssertionError("a 3-number vector went into a 2-dim tenant")
+                    except InvalidArgument:
+                        pass
+                with Client(f"127.0.0.1:{grpc_port}", tenant_id="nope") as missing:
+                    try:
+                        missing.get("1")
+                        raise AssertionError("get on a missing tenant returned")
+                    except NotFound:
+                        pass
+                assert {t.id: t for t in rest.list_tenants()}["full"].metric == DistanceMetric.L2
 
         finally:
             proc.terminate()

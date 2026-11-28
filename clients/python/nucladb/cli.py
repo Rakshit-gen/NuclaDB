@@ -17,6 +17,7 @@ import grpc
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from .client import Client, DistanceMetric
+from .errors import NucladbError
 
 DEFAULT_ADDR = os.environ.get("NUCLADB_ADDR", "localhost:9090")
 
@@ -162,7 +163,10 @@ def main() -> None:
     ) as client:
         try:
             args.func(client, args)
-        except grpc.RpcError as e:
+        except NucladbError as e:
+            print(f"nucladb: {e.message}", file=sys.stderr)
+            sys.exit(1)
+        except grpc.RpcError as e:  # the health check isn't a NuclaDB call
             print(f"nucladb: {e.code()}: {e.details()}", file=sys.stderr)
             sys.exit(1)
 

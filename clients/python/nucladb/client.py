@@ -18,6 +18,7 @@ import grpc
 
 from . import nucladb_pb2 as pb
 from . import nucladb_pb2_grpc as pb_grpc
+from .errors import NotFound, error_for
 
 
 class DistanceMetric(IntEnum):
@@ -94,7 +95,10 @@ class _Defaults(grpc.UnaryUnaryClientInterceptor):
             metadata=tuple(details.metadata or ()) + self._metadata,
             timeout=details.timeout if details.timeout is not None else self._timeout,
         )
-        return continuation(details, request)
+        outcome = continuation(details, request)
+        if outcome.code() != grpc.StatusCode.OK:
+            raise error_for(outcome.code().name, outcome.details() or "") from None
+        return outcome
 
 
 def _is_local(address: str) -> bool:
@@ -251,8 +255,8 @@ class Client:
         """Returns (vector, metadata), or None if id isn't stored."""
         try:
             resp = self._stub.Get(pb.GetRequest(id=id, tenant_id=self.tenant_id))
-        except grpc.RpcError as e:
-            if e.code() == grpc.StatusCode.NOT_FOUND:
+        except NotFound as e:
+            if "tenant not found" not in e.message:
                 return None
             raise
         return list(resp.vector.values), dict(resp.vector.metadata)

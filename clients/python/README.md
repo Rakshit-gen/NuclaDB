@@ -49,9 +49,9 @@ serves TLS.
 ```python
 from nucladb import Client, DistanceMetric
 
-with Client("localhost:9090") as db:
+with Client("localhost:9090", tenant_id="docs") as db:
     db.insert("1", [1.0, 0.0, 0.0, 0.0], metadata={"team": "search", "year": "2025"})
-    for match in db.search([1.0, 0.0, 0.0, 0.0], top_k=3, metric=DistanceMetric.L2):
+    for match in db.search([1.0, 0.0, 0.0, 0.0], top_k=3):
         print(match.id, match.score, match.metadata)
 
     # where clauses: (key, op) or (key, op, value); all must match
@@ -82,6 +82,36 @@ hash of it.
 `tls=True` connects with the system's root certificates, and `timeout` is
 each call's deadline in seconds (`None` waits forever). A key sent without
 TLS to anything but localhost logs a warning.
+
+### Errors
+
+`Client` and `RestClient` raise the same exceptions, all subclasses of
+`nucladb.NucladbError`, which carries `.code` (the gRPC status name, such
+as `"NOT_FOUND"`), `.message`, and `.status` (the HTTP status, for
+`RestClient`):
+
+| Exception | When | Retry? |
+|---|---|---|
+| `InvalidArgument` | wrong vector length, bad filter, bad id | no |
+| `NotFound` | tenant missing (a missing vector makes `get` return `None`) | no |
+| `AlreadyExists` | `create_tenant` with a taken id | no |
+| `Unauthenticated` | no key, or an unknown or expired one | no |
+| `PermissionDenied` | the key doesn't cover the tenant or call | no |
+| `QuotaExceeded` | the tenant is at `max_vectors` | no; delete or raise the quota |
+| `RateLimited` | the tenant is over `max_qps` | yes, after a second |
+| `Unavailable` | server or shard unreachable; a write may or may not have landed | yes, upserts are idempotent |
+
+```python
+from nucladb import QuotaExceeded
+
+try:
+    db.insert("2", vector)
+except QuotaExceeded:
+    ...
+```
+
+`RestClient` retries `RateLimited` itself, waiting for the server's
+`Retry-After`. `RestError` is kept as another name for `NucladbError`.
 
 ## MCP server
 

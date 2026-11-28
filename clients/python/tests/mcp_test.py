@@ -196,10 +196,10 @@ def check_rest(bin_path: str, tmp: str) -> None:
 
         short = build(db, lambda texts: [v[:3] for v in embed(texts)])
         msg = fails(short, "add_texts", texts=["cat"])
-        assert "HTTP 400" in msg and "embedding model" in msg, msg
+        assert "INVALID_ARGUMENT" in msg and "embedding model" in msg, msg
 
         other = RestClient(url, tenant_id="default", api_key=key)
-        assert "HTTP 403" in fails(build(other, embed), "count")
+        assert "PERMISSION_DENIED" in fails(build(other, embed), "count")
         print("OK: REST transport with a scoped key, 10/s tenant batching and 429 retries, "
               "size probe and error passthrough verified against a real nucladbd subprocess")
     finally:

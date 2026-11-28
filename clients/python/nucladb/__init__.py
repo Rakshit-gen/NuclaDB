@@ -1,4 +1,21 @@
 from .client import APIKey, Client, DistanceMetric, ScoredVector, Tenant
-from .rest import RestClient, RestError
+from .errors import (
+    AlreadyExists,
+    FailedPrecondition,
+    InvalidArgument,
+    NotFound,
+    NucladbError,
+    PermissionDenied,
+    QuotaExceeded,
+    RateLimited,
+    RestError,
+    Unauthenticated,
+    Unavailable,
+)
+from .rest import RestClient
 
-__all__ = ["APIKey", "Client", "DistanceMetric", "RestClient", "RestError", "ScoredVector", "Tenant"]
+__all__ = [
+    "APIKey", "AlreadyExists", "Client", "DistanceMetric", "FailedPrecondition", "InvalidArgument",
+    "NotFound", "NucladbError", "PermissionDenied", "QuotaExceeded", "RateLimited", "RestClient",
+    "RestError", "ScoredVector", "Tenant", "Unauthenticated", "Unavailable",
+]

@@ -17,13 +17,13 @@ import hashlib
 import os
 from typing import Callable, Iterator
 
-import grpc
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
 from .client import Client, DistanceMetric
-from .rest import RestClient, RestError
+from .errors import NucladbError, PermissionDenied, Unauthenticated
+from .rest import RestClient
 
 # texts in, one vector per text out
 Embedder = Callable[[list[str]], list[list[float]]]
@@ -52,10 +52,8 @@ def _rpc() -> Iterator[None]:
     # tool", so pass the server's own reason through instead.
     try:
         yield
-    except grpc.RpcError as e:
-        raise ToolError(_explain(f"nucladb: {e.code().name}: {e.details()}")) from e
-    except RestError as e:
-        raise ToolError(_explain(f"nucladb: {e}")) from e
+    except NucladbError as e:
+        raise ToolError(_explain(f"nucladb: {e.code}: {e.message}")) from e
 
 
 def _explain(msg: str) -> str:
@@ -152,9 +150,7 @@ def sentence_transformer(model_name: str) -> Embedder:
 
 
 def _refused(e: Exception) -> bool:
-    if isinstance(e, grpc.RpcError):
-        return e.code() in (grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.UNAUTHENTICATED)
-    return isinstance(e, RestError) and e.status in (401, 403)
+    return isinstance(e, (PermissionDenied, Unauthenticated))
 
 
 def _mismatch(name: str, have: int, dim: int) -> SystemExit:
@@ -173,16 +169,15 @@ def check_tenant(db: Client | RestClient, dim: int) -> None:
     name = db.tenant_id or "default"
     try:
         tenants = {t.id: t for t in db.list_tenants()}
-    except (grpc.RpcError, RestError) as e:
+    except NucladbError as e:
         if not _refused(e):
             raise
         # Listing tenants is an admin call. With a tenant-scoped key, one
         # search with a vector of the model's size shows whether it fits.
         try:
             db.search([1.0] + [0.0] * (dim - 1), top_k=1)
-        except (grpc.RpcError, RestError) as e:
-            detail = e.details() if isinstance(e, grpc.RpcError) else e.message
-            if "dimension mismatch" in (detail or ""):
+        except NucladbError as e:
+            if "dimension mismatch" in e.message:
                 raise SystemExit(
                     f"nucladb-mcp: tenant {name!r} wasn't made for the embedding model's "
                     f"{dim}-dim vectors; use a tenant created with dim {dim}"
