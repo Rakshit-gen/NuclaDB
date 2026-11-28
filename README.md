@@ -1,104 +1,133 @@
-# NuclaDB
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img alt="NuclaDB" src="docs/logo-light.svg" width="96" height="96">
+  </picture>
+</p>
 
-NuclaDB is a vector database. You store lists of numbers (vectors), and it
-quickly finds the ones closest to a list you ask about.
+<h1 align="center">NuclaDB</h1>
 
-That's how "find similar" works in most apps today. An embedding model
-turns a piece of text, an image or a product into a vector, so that
-similar things get similar numbers. A vector database keeps millions of
-these and answers "what's most like this?" in a fraction of a millisecond.
-It's what powers semantic search, recommendations, and the memory that
-AI assistants look things up in.
+<p align="center">
+  <b>A vector database, written from scratch in Go</b>
+</p>
 
-NuclaDB is written from scratch in Go. The search index, the storage that
-survives crashes and the cluster that copies data between servers are all
-in this repo, not borrowed from another database.
+<p align="center">
+  <a href="https://github.com/Rakshit-gen/NuclaDB/actions/workflows/ci.yml"><img src="https://github.com/Rakshit-gen/NuclaDB/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Rakshit-gen/NuclaDB/releases/latest"><img src="https://img.shields.io/github/v/release/Rakshit-gen/NuclaDB" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
 
-## What you get
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="docs/cli.md">CLI</a> ·
+  <a href="docs/server.md">API reference</a> ·
+  <a href="docs/benchmarks.md">Benchmarks</a> ·
+  <a href="docs/deploy.md">Deployment</a>
+</p>
 
-- **Fast search.** On the standard SIFT test of 1 million vectors it
-  answers 1.6 to 2.3 times more searches per second than Qdrant, a popular
-  open-source vector database, while finding the same results.
-  [How that was measured](docs/benchmarks.md).
-- **No lost writes.** Every write is on disk before the server says OK,
-  and crash tests check that nothing confirmed goes missing.
-- **Separate collections.** Each collection (called a tenant) has its own
-  vector size, limits and access keys, and can't see the others.
-- **Less memory when you need it.** Start the server with `-index sq8` and
-  it uses about half the memory, at the same speed and accuracy.
-- **Filters.** Search only among items whose metadata matches, such as
-  `year >= 2024` or `team in (search, ads)`.
-- **Many ways in.** A command-line tool, an HTTP/JSON API, gRPC, a
-  Python client, and an MCP server so AI agents like Claude can save and
-  search notes.
-- **A cluster mode** that spreads data over several servers and keeps a
-  second copy, so losing one server loses nothing. It's tested with
-  several servers on one machine, not yet across a real network.
+**NuclaDB** is a vector similarity search engine and database. It stores
+vectors, the numeric representations that embedding models produce for
+text, images and other data, together with metadata, and returns the
+stored items most similar to a query. It is suited to semantic search,
+recommendations, deduplication and retrieval for AI applications.
 
-## Try it in two minutes
+Every component is implemented in this repository: the HNSW search index,
+the write-ahead log and snapshots that make writes durable, scalar and
+product quantization, multi-tenancy, and a Raft-coordinated cluster mode.
+NuclaDB is benchmarked against Qdrant on the standard SIFT-1M dataset,
+where it serves 1.6 to 2.3 times as many searches per second at equal
+recall ([results](docs/benchmarks.md)).
 
-Install (Linux or macOS):
+## Getting started
+
+### 1. Install
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/main/install.sh | sh
 ```
 
-This puts two programs in `~/.local/bin`: `nucladbd`, the server, and
-`nucladb-cli`, the tool you type commands into. To see a short demo,
-run `nucladb-cli quickstart`.
+The script installs two binaries into `~/.local/bin`: `nucladbd`, the
+server, and `nucladb-cli`, the command-line client. Release builds are
+available for Linux and macOS on amd64 and arm64, and checksums are
+verified on download. To run with Docker instead, use
+`docker compose up` from a clone of this repository.
 
-Or do it by hand. Start a server in one terminal (it saves to `./data`):
+### 2. Start the server
 
 ```sh
 nucladbd
 ```
 
-In another terminal, store two items and search:
+The server stores its data in `./data` and listens for gRPC on port 9090
+and HTTP on port 8080. Without API keys configured, it accepts
+connections from the local machine only.
+
+### 3. Add vectors
 
 ```sh
 nucladb-cli insert 1 0.1,0.2,0.3 title=hello -tenant docs
 nucladb-cli insert 2 0.9,-0.1,0.3 title=world -tenant docs
+```
+
+Each item has an id, a vector and optional `key=value` metadata. Items
+belong to a tenant, an isolated collection; the first insert creates the
+`docs` tenant and fixes its vectors at three dimensions. Embedding models
+produce vectors of several hundred dimensions, which are used in exactly
+the same way.
+
+To load many items, write them to a file with one JSON object per line
+and import it:
+
+```json
+{"id": "3", "vector": [0.2, 0.1, 0.4], "metadata": {"title": "three"}}
+```
+
+```sh
+nucladb-cli import items.jsonl -tenant docs
+```
+
+### 4. Search
+
+```sh
 nucladb-cli search 0.1,0.2,0.3 -tenant docs -k 2
 ```
 
 ```
 #  ID  SCORE     METADATA
 1  1   0.000000  title=hello
-2  2   0.551735  title=world
+2  3   0.066861  title=three
 ```
 
-Each insert gives an id, the vector and any labels you like. The first
-insert creates the `docs` collection, sized for 3-number vectors. The
-search returns the closest items first. The score is a distance: 0 is an
-exact match and lower means closer. The default way of measuring it,
-cosine, compares the direction of the vectors and ignores their length. Real vectors from an embedding model have hundreds of numbers, not
-three, but everything works the same way.
+Results are ordered from most to least similar. The score is a distance,
+so 0 is an exact match. Tenants use cosine distance by default; `l2` and
+`dot` are also available.
 
-To load many items at once, put them in a file, one JSON object per line,
-and run `nucladb-cli import items.jsonl -tenant docs`:
-
-```json
-{"id": "3", "vector": [0.2, 0.1, 0.4], "metadata": {"title": "three"}}
-```
-
-Every command is explained in the [CLI guide](docs/cli.md).
-
-## Use it from code
-
-The server also listens for HTTP on port 8080:
+The same search over HTTP:
 
 ```sh
-curl -s localhost:8080/v1/search -d '{"tenant_id": "docs", "query": [0.1, 0.2, 0.3], "top_k": 2}'
+curl -s localhost:8080/v1/search \
+  -d '{"tenant_id": "docs", "query": [0.1, 0.2, 0.3], "top_k": 2}'
 ```
 
 ```json
 {"matches":[{"id":"1","score":0,"metadata":{"title":"hello"}},{"id":"3","score":0.06686103,"metadata":{"title":"three"}}]}
 ```
 
-Requests without a tenant use the `default` one, whose vectors have the
-server's `-dim` numbers (128 unless you set it).
+The [CLI reference](docs/cli.md) covers every command, and
+`nucladb-cli quickstart` runs a short guided demo against a temporary
+server.
 
-From Python (`pip install ./clients/python`):
+## Clients and APIs
+
+| Interface | Use | Reference |
+|---|---|---|
+| HTTP/JSON | any language, `curl` | [docs/server.md](docs/server.md#api) |
+| gRPC | typed clients, lowest overhead | [`proto/nucladb.proto`](proto/nucladb.proto) |
+| `nucladb-cli` | the terminal and shell scripts | [docs/cli.md](docs/cli.md) |
+| Python | `pip install ./clients/python` | [clients/python](clients/python) |
+| MCP server | lets AI agents such as Claude store and search notes | [docs/features/mcp.md](docs/features/mcp.md) |
+
+A Python example:
 
 ```python
 from nucladb import Client
@@ -109,73 +138,125 @@ with Client("localhost:9090", tenant_id="docs") as db:
         print(match.id, match.score, match.metadata)
 ```
 
-Every HTTP route, filters and API keys: [server reference](docs/server.md).
-Python details: [`clients/python`](clients/python).
+[`examples/semantic_search_docs.py`](examples/semantic_search_docs.py)
+is a complete application: it embeds this repository's documentation
+with a local model and searches it by meaning.
 
-## Words you'll see
+## Features
 
-| Word | Meaning |
-|---|---|
-| vector | a list of numbers that stands for one item |
-| dim | how many numbers each vector has; fixed per collection |
-| metric | how closeness is measured: `cosine` (angle), `l2` (straight-line distance) or `dot` |
-| tenant | a separate collection with its own vectors, settings and keys |
-| top_k, `-k` | how many results to return |
-| ef | how hard a search looks. Higher finds more of the true closest items, but is slower. Default 64 |
-| recall@10 | of the true 10 closest items, the share a search found. 0.95 means 9.5 of 10 |
-| QPS | searches answered per second |
+### Approximate nearest-neighbour search
 
-## How fast is it
+Search runs on an HNSW graph, the index used by most production vector
+databases. The `ef` parameter sets how much of the graph each search
+explores, trading speed for recall, and can be set per request.
+[Details](docs/features/search.md).
 
-1 million vectors (the SIFT-1M test set), one search at a time, Apple M4,
-measured 2026-11-28. Both find the same share of the true closest items:
+### Metadata filtering
 
-| Search effort (ef) | Accuracy (recall@10) | NuclaDB searches/s | Qdrant searches/s |
-|---|---|---|---|
-| 10 | 0.72 | 8,230 | 5,108 |
-| 50 | 0.955 | 5,689 | 2,493 |
-| 200 | 0.997 | 1,713 | 996 |
+Searches can be restricted to items whose metadata matches a set of
+conditions, such as `year >= 2024` or `team in (search, ads)`. Supported
+operators are `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte` and
+`exists`. When a filter matches few items, those items are compared
+exactly, so selective filters still return a complete result.
 
-Where Qdrant still does better: its memory footprint is smaller (about
-110 MB against 155 to 165 MB with `-index sq8`), and on small collections
-of around 10,000 vectors Qdrant with its own compression turned on is
-faster than `-index sq8` at high effort. Every number, the settings that
-make the comparison fair, and the history of how they got here are in
-[docs/benchmarks.md](docs/benchmarks.md).
+### Quantization
 
-## Learn more
+Two compressed index types reduce memory use. `sq8` stores each dimension
+in one byte and keeps full-precision vectors on disk for a final
+re-check; on SIFT-1M it uses about half the memory of the default index
+at the same recall and speed. `pq` (product quantization) compresses
+further, at the cost of slower searches.
+[Details](docs/features/compression.md).
 
-| If you want to | Read |
-|---|---|
-| use every CLI command | [docs/cli.md](docs/cli.md) |
-| understand each feature, in plain words | [docs/features](docs/features/README.md) |
-| see the HTTP API, API keys, limits, tracing | [docs/server.md](docs/server.md) |
-| run it on a server or as a cluster, take backups | [docs/deploy.md](docs/deploy.md) |
-| see the full benchmark results | [docs/benchmarks.md](docs/benchmarks.md) |
-| read why it's built the way it is | [docs/writeups](docs/writeups) |
+### Durability
 
-A hosted demo of the HTTP API runs at https://nucladb-demo.onrender.com/.
-It's on a free plan, so the first request after a quiet spell can take
-about 30 seconds, and its data resets when it restarts.
+Every write is recorded in a write-ahead log and flushed to disk before
+it is acknowledged. Periodic snapshots keep restarts fast. Crash tests in
+[`test/chaos`](test/chaos) kill the server mid-write and verify that no
+acknowledged write is lost. [Details](docs/features/durability.md).
 
-## Status and limits
+### Multi-tenancy and access control
 
-Done and tested: search, crash-safe storage, tenants with quotas and
-rate limits, filters, API keys and TLS, the CLI, Python client and MCP
-server, Docker packaging, and the sq8 and PQ compressed indexes. CI runs
-the full test suite with Go's race detector on every push.
+Each tenant has its own index, storage files, vector dimension, distance
+metric, vector quota and request-rate limit. API keys can be limited to
+specific tenants, issued and revoked at runtime, and are stored only as
+hashes. The server supports TLS for both gRPC and HTTP.
+[Details](docs/features/tenants.md).
 
-Limits worth knowing:
+### Distributed deployment
 
-- The PQ index (`-index pq`) uses less than half the memory of the
-  default, but searches 5 to 11 times slower. Prefer sq8.
-- Cluster mode is tested with real server processes on one machine, not
-  yet on separate machines. A cluster's number of shards is fixed when it
-  first starts.
+In cluster mode, each tenant is split into shards that are replicated
+across servers over mutual TLS, with membership coordinated by Raft. A
+write is acknowledged once a second replica has it on disk, a failed
+shard leader is replaced automatically, and servers can join or leave a
+running cluster. [Details](docs/features/cluster.md).
 
-To build from source: `go build ./cmd/...`. To run the tests:
-`go test ./... -race`.
+### Observability
+
+The server exposes Prometheus metrics at `/metrics`, a health check at
+`/healthz` and the standard gRPC health service, and can export
+OpenTelemetry traces. [Details](docs/server.md#tracing-and-metrics).
+
+## Benchmarks
+
+SIFT-1M (1,000,000 vectors of 128 dimensions, 10,000 queries), one client
+issuing queries sequentially over gRPC against Qdrant 1.19 with
+equivalent index settings, on an Apple M4. Measured 2026-11-28.
+
+| ef | Recall@10, NuclaDB | Recall@10, Qdrant | Queries/s, NuclaDB | Queries/s, Qdrant |
+|---|---|---|---|---|
+| 10 | 0.724 | 0.723 | 8,230 | 5,108 |
+| 50 | 0.955 | 0.954 | 5,689 | 2,493 |
+| 100 | 0.986 | 0.988 | 2,786 | 1,615 |
+| 200 | 0.997 | 0.996 | 1,713 | 996 |
+
+Qdrant keeps a smaller memory footprint, and on small collections its
+int8 quantization is faster than NuclaDB's `sq8` at high `ef`. The
+[full results](docs/benchmarks.md) cover both indexes, memory, build
+times, concurrent load and the settings used to keep the comparison fair.
+
+## Documentation
+
+- [CLI reference](docs/cli.md)
+- [Feature guides](docs/features/README.md)
+- [Server and API reference](docs/server.md)
+- [Running in production, clusters and backups](docs/deploy.md)
+- [Benchmarks](docs/benchmarks.md)
+- Design notes: [durability](docs/writeups/01-wal-then-snapshot.md),
+  [HNSW tuning](docs/writeups/02-hnsw-ef-tuning.md),
+  [product quantization](docs/writeups/03-product-quantization-cost.md),
+  [Raft](docs/writeups/04-what-raft-gave-and-cost.md)
+
+A hosted instance of the HTTP API runs at
+https://nucladb-demo.onrender.com/. It uses a free plan, so the first
+request after a period of inactivity can take about 30 seconds, and its
+data is reset on restart.
+
+## Project status
+
+Single-server operation is complete and covered by unit, crash and
+race-detector tests in CI. Known limitations:
+
+- Cluster mode has been tested with multiple server processes on one
+  machine, not yet across separate machines. The shard count is fixed
+  when a cluster is created.
+- The `pq` index searches 5 to 11 times slower than the default index;
+  `sq8` is the recommended way to reduce memory.
+
+## Building from source
+
+Requires Go 1.26 or later.
+
+```sh
+git clone https://github.com/Rakshit-gen/NuclaDB.git
+cd NuclaDB
+go build -o bin/ ./cmd/nucladbd ./cmd/nucladb-cli
+go test -race ./...
+```
+
+Contributions are welcome. Please open an issue to discuss larger changes
+before submitting a pull request.
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE).
+NuclaDB is released under the [MIT License](LICENSE).
