@@ -33,6 +33,7 @@ var (
 	ErrDefaultTenant   = errors.New("engine: the default tenant can't be deleted")
 	ErrInvalidQuota    = errors.New("engine: quota values must be finite and non-negative")
 	ErrStoreClosed     = errors.New("engine: store is closed")
+	ErrDataDirLocked   = errors.New("engine: data directory locked")
 )
 
 // Quota bounds one tenant's resource usage. A zero value for either field
@@ -74,6 +75,7 @@ type Store struct {
 
 	exactFilterLimit int // 0 = engine default
 	closed           atomic.Bool
+	lock             *os.File // held while open; see lockDir
 }
 
 // SetExactFilterLimit sets every tenant's exact filter limit (see
@@ -103,6 +105,22 @@ func OpenStore(rootDir string, cfg hnsw.Config) (*Store, error) {
 	if err := os.MkdirAll(rootDir, 0o755); err != nil {
 		return nil, err
 	}
+	lock, err := lockDir(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	s, err := openStoreLocked(rootDir, cfg)
+	if err != nil {
+		if lock != nil {
+			_ = lock.Close()
+		}
+		return nil, err
+	}
+	s.lock = lock
+	return s, nil
+}
+
+func openStoreLocked(rootDir string, cfg hnsw.Config) (*Store, error) {
 	if err := migrateLegacyDefault(rootDir, cfg); err != nil {
 		return nil, err
 	}
@@ -923,6 +941,9 @@ func (s *Store) Close() error {
 		}
 		t.engine = nil
 		t.use.Unlock()
+	}
+	if s.lock != nil {
+		_ = s.lock.Close()
 	}
 	return errors.Join(errs...)
 }

@@ -761,3 +761,22 @@ func TestStorePerTenantDimAndMetric(t *testing.T) {
 		t.Fatalf("cosine search in wide: %v, %v", res, err)
 	}
 }
+
+func TestOpenStoreLocksDataDir(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir, testStoreConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStore(dir, testStoreConfig()); !errors.Is(err, ErrDataDirLocked) {
+		t.Fatalf("second open: got %v, want ErrDataDirLocked", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := OpenStore(dir, testStoreConfig())
+	if err != nil {
+		t.Fatalf("reopen after Close: %v", err)
+	}
+	_ = s2.Close()
+}
