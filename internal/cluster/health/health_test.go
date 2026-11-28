@@ -46,6 +46,11 @@ func newTCPNode(t *testing.T, id string) (*crraft.Node, string) {
 	if err != nil {
 		t.Fatalf("DiskDeps: %v", err)
 	}
+	// The 100ms/50ms package defaults lose leadership whenever -race on
+	// a busy machine stalls a node for 50ms, failing joins and failovers
+	// with "leadership lost while committing log". No test here kills a
+	// Raft leader, so slower timeouts cost only the first election.
+	deps.Timeouts = crraft.Timeouts{Heartbeat: 400 * time.Millisecond, Election: 400 * time.Millisecond, LeaderLease: 200 * time.Millisecond}
 	node, err := crraft.New(id, deps)
 	if err != nil {
 		t.Fatalf("New(%q): %v", id, err)
@@ -140,12 +145,26 @@ func TestCheckerFailsOverThenEvictsDeadNode(t *testing.T) {
 	node2APIAddr, node2Srv := startHealthServer(t)
 	node1APIAddr, _ := startHealthServer(t)
 
-	if err := c1.Join("node-1", addr1, node1APIAddr, 2*time.Second); err != nil {
-		t.Fatalf("Join(node-1 self): %v", err)
+	// Test clusters use a 50ms leader lease, which -race on a busy machine
+	// can outlast mid-join ("leadership lost while committing log"). A
+	// join is idempotent, so retry it on whichever node leads now.
+	join := func(id, raftAddr, apiAddr string) {
+		var err error
+		for range 10 {
+			leader := c1
+			if c2.IsLeader() {
+				leader = c2
+			}
+			if err = leader.Join(id, raftAddr, apiAddr, 2*time.Second); err == nil {
+				return
+			}
+			t.Logf("join %s retried: %v", id, err)
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("Join(%s): %v", id, err)
 	}
-	if err := c1.Join("node-2", addr2, node2APIAddr, 2*time.Second); err != nil {
-		t.Fatalf("Join(node-2): %v", err)
-	}
+	join("node-1", addr1, node1APIAddr)
+	join("node-2", addr2, node2APIAddr)
 
 	// Sanity: with 2 nodes and replicationFactor=2, node-2 must lead at
 	// least one shard, or this test would trivially pass without ever

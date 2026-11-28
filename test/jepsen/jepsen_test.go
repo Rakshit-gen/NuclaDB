@@ -13,6 +13,7 @@ package jepsen
 
 import (
 	"context"
+	"maps"
 	"math/rand"
 	"net"
 	"sync"
@@ -154,6 +155,11 @@ func startMember(t *testing.T, id string) *member {
 	if err != nil {
 		t.Fatalf("DiskDeps: %v", err)
 	}
+	// The 100ms/50ms package defaults lose leadership whenever -race on
+	// a busy machine stalls a node for 50ms, failing joins and failovers
+	// with "leadership lost while committing log". No test here kills a
+	// Raft leader, so slower timeouts cost only the first election.
+	deps.Timeouts = crraft.Timeouts{Heartbeat: 400 * time.Millisecond, Election: 400 * time.Millisecond, LeaderLease: 200 * time.Millisecond}
 	raftNode, err := crraft.New(id, deps)
 	if err != nil {
 		t.Fatalf("New(%q): %v", id, err)
@@ -231,12 +237,25 @@ func newCluster(t *testing.T) (m1, m2 *member, shardLeaderID string) {
 			if err = leader.Join(m.id, m.raftAddr, m.apiAddr, 2*time.Second); err == nil {
 				return
 			}
+			t.Logf("join %s retried: %v", m.id, err)
 			time.Sleep(100 * time.Millisecond)
 		}
 		t.Fatalf("Join(%s): %v", m.id, err)
 	}
 	join(m1)
 	join(m2)
+	// A retried join must leave both nodes agreeing on who is in the
+	// cluster; if they don't, the retry hid a real problem.
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		n1, n2 := m1.raftNode.State().Nodes, m2.raftNode.State().Nodes
+		if len(n1) == 2 && maps.Equal(n1, n2) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("nodes disagree on membership after join: %v vs %v", n1, n2)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	for {
