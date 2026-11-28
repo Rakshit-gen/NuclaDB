@@ -34,11 +34,12 @@ curl -s localhost:8080/v1/tenants -d '{"tenant_id":"acme","dim":384,"metric":"co
 ## Limits
 
 - **Vector limit.** A write that would go over `max_vectors` is rejected
-  before it reaches the log, so nothing is half applied.
+  before it reaches the log, so nothing is half applied. It gets
+  `FailedPrecondition` (gRPC) or HTTP 409, since retrying won't help.
 - **Request rate.** Each tenant has a token bucket refilled at `max_qps`
   per second. A batch of 500 vectors costs 500 tokens, so batches cannot
   be used to get around the limit. Requests over the limit get
-  `ResourceExhausted` (gRPC) or HTTP 429.
+  `ResourceExhausted` (gRPC) or HTTP 429 with a `Retry-After` header.
 - Limits can be changed at any time with `set-quota` or
   `PUT /v1/tenants/{id}/quota`, and they survive restarts.
 

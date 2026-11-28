@@ -17,6 +17,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	site "github.com/Rakshit-gen/nucladb/docs/site"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
@@ -165,11 +166,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		Id:       r.PathValue("id"),
 		TenantId: r.URL.Query().Get("tenant_id"),
 	})
-	if err != nil {
-		writeResult(w, nil, err)
-		return
-	}
-	writeResult(w, map[string]bool{"deleted": resp.GetDeleted()}, nil)
+	writeResult(w, resp, err)
 }
 
 // Filters is the short form, equality only. Where takes any operator:
@@ -219,22 +216,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.Search(r.Context(), &pb.SearchRequest{
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,
 	})
-	if err != nil {
-		writeResult(w, nil, err)
-		return
-	}
-	// Written by hand: the generated struct's omitempty drops a score of 0,
-	// which is an exact match.
-	type match struct {
-		ID       string            `json:"id"`
-		Score    float32           `json:"score"`
-		Metadata map[string]string `json:"metadata,omitempty"`
-	}
-	matches := make([]match, len(resp.GetMatches()))
-	for i, m := range resp.GetMatches() {
-		matches[i] = match{m.GetId(), m.GetScore(), m.GetMetadata()}
-	}
-	writeResult(w, map[string]any{"matches": matches}, nil)
+	writeResult(w, resp, err)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -273,11 +255,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) count(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.Count(r.Context(), &pb.CountRequest{TenantId: r.URL.Query().Get("tenant_id")})
-	if err != nil {
-		writeResult(w, nil, err)
-		return
-	}
-	writeResult(w, map[string]int64{"count": resp.GetCount()}, nil)
+	writeResult(w, resp, err)
 }
 
 func (h *Handler) listTenants(w http.ResponseWriter, r *http.Request) {
@@ -345,19 +323,29 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-func writeResult(w http.ResponseWriter, resp any, err error) {
+// writeResult writes resp as JSON with every field present (see
+// protoJSON), or err as an error body.
+func writeResult(w http.ResponseWriter, resp proto.Message, err error) {
 	if err != nil {
-		writeError(w, statusCodeFor(err), err.Error())
+		st := status.Convert(err)
+		if st.Code() == codes.ResourceExhausted {
+			w.Header().Set("Retry-After", "1") // rate limits refill every second
+		}
+		writeErrorCode(w, statusCodeFor(err), st.Code().String(), st.Message())
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	_ = json.NewEncoder(w).Encode(protoJSON(resp.ProtoReflect()))
 }
 
 func statusCodeFor(err error) int {
 	switch status.Code(err) {
-	case codes.InvalidArgument, codes.FailedPrecondition:
+	case codes.InvalidArgument:
 		return http.StatusBadRequest
+	case codes.FailedPrecondition:
+		return http.StatusConflict // e.g. a full quota or a damaged tenant
+	case codes.Unavailable:
+		return http.StatusServiceUnavailable
 	case codes.NotFound:
 		return http.StatusNotFound
 	case codes.AlreadyExists:
@@ -373,8 +361,28 @@ func statusCodeFor(err error) int {
 	}
 }
 
+// writeError writes {"error": msg, "code": "INVALID_ARGUMENT"}: the
+// message as a plain string, and the gRPC status name to switch on.
+// Only request-decoding problems come through here, so the code is
+// always INVALID_ARGUMENT.
 func writeError(w http.ResponseWriter, code int, msg string) {
+	writeErrorCode(w, code, codes.InvalidArgument.String(), msg)
+}
+
+func writeErrorCode(w http.ResponseWriter, code int, grpcCode, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": grpcCodeName(grpcCode)})
+}
+
+// grpcCodeName is "NOT_FOUND" for codes.NotFound's String(), "NotFound".
+func grpcCodeName(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if i > 0 && r >= 'A' && r <= 'Z' {
+			b.WriteByte('_')
+		}
+		b.WriteRune(r)
+	}
+	return strings.ToUpper(b.String())
 }

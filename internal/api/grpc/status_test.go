@@ -19,7 +19,8 @@ func TestToStatusUsesSentinelsThroughWrapping(t *testing.T) {
 		engine.ErrTenantNotFound:  codes.NotFound,
 		engine.ErrTenantExists:    codes.AlreadyExists,
 		hnsw.ErrDimensionMismatch: codes.InvalidArgument,
-		engine.ErrQuotaExceeded:   codes.ResourceExhausted,
+		engine.ErrQuotaExceeded:   codes.FailedPrecondition,
+		engine.ErrRateLimited:     codes.ResourceExhausted,
 		fmt.Errorf("disk full"):   codes.Internal,
 		// A message that merely mentions "not found" is not a NotFound.
 		fmt.Errorf("file not found"): codes.Internal,

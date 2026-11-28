@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	grpcapi "github.com/Rakshit-gen/nucladb/internal/api/grpc"
@@ -149,7 +151,7 @@ func TestRESTGetListCountUpdateAndTenantAdmin(t *testing.T) {
 		t.Fatalf("list page 1: %d %v", code, resp)
 	}
 	code, resp = doJSON(t, h, "GET", "/v1/vectors?page_size=2&page_token=3", nil)
-	if code != 200 || len(resp["ids"].([]any)) != 1 || resp["next_page_token"] != nil {
+	if code != 200 || len(resp["ids"].([]any)) != 1 || resp["next_page_token"] != "" {
 		t.Fatalf("list page 2: %d %v", code, resp)
 	}
 	if code, resp = doJSON(t, h, "GET", "/v1/vectors:count", nil); code != 200 || resp["count"] != float64(3) {
@@ -360,4 +362,59 @@ func TestRESTChecksKeyBeforeReadingBody(t *testing.T) {
 			t.Fatalf("key %q: code %d, want 401", key, rec.Code)
 		}
 	}
+}
+
+func TestRESTErrorAndListingShapes(t *testing.T) {
+	h := newTestHandler(t)
+	code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "tiny", "max_vectors": 1, "dim": 2})
+	if code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	vec := func(id string) map[string]any {
+		return map[string]any{"tenant_id": "tiny", "id": id, "values": []float32{1, 2}}
+	}
+	if code, resp = doJSON(t, h, "POST", "/v1/vectors", vec("1")); code != 200 {
+		t.Fatalf("insert: %d %v", code, resp)
+	}
+	// A full quota won't clear by waiting, so it isn't a 429.
+	code, resp = doJSON(t, h, "POST", "/v1/vectors", vec("2"))
+	if code != 409 || resp["code"] != "FAILED_PRECONDITION" || resp["error"] != "tenant storage quota exceeded" {
+		t.Fatalf("over quota: %d %v", code, resp)
+	}
+	code, resp = doJSON(t, h, "GET", "/v1/vectors:count?tenant_id=nope", nil)
+	if code != 404 || resp["code"] != "NOT_FOUND" || strings.Contains(resp["error"].(string), "rpc error") {
+		t.Fatalf("missing tenant: %d %v", code, resp)
+	}
+	code, resp = doJSON(t, h, "GET", "/v1/tenants", nil)
+	if code != 200 {
+		t.Fatalf("list tenants: %d %v", code, resp)
+	}
+	for _, ti := range resp["tenants"].([]any) {
+		ti := ti.(map[string]any)
+		if m := ti["metric"]; m != "cosine" && m != "l2" && m != "dot" {
+			t.Errorf("%v: metric %v, want a name such as \"cosine\"", ti["tenant_id"], m)
+		}
+		if _, ok := ti["vector_count"].(float64); !ok {
+			t.Errorf("%v: vector_count missing or not a number: %v", ti["tenant_id"], ti)
+		}
+	}
+}
+
+func TestRESTRateLimitSetsRetryAfter(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "slow", "max_qps": 1, "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	for i := 0; i < 5; i++ {
+		body, _ := json.Marshal(map[string]any{"tenant_id": "slow", "id": strconv.Itoa(i + 1), "values": []float32{1, 2}})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/vectors", bytes.NewReader(body)))
+		if rec.Code == 429 {
+			if rec.Header().Get("Retry-After") == "" {
+				t.Fatal("429 without Retry-After")
+			}
+			return
+		}
+	}
+	t.Fatal("never rate limited")
 }

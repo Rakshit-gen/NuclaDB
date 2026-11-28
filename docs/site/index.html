@@ -502,20 +502,22 @@ deleted=true</span>
 deleted=true
 
 $ nucladb delete --id 1
-deleted=true    <span style="color:#8c8a99"># still true, deleting twice is fine</span></span></code></pre>
+deleted=false   <span style="color:#8c8a99"># nothing to delete; still not an error</span></span></code></pre>
     </section>
 
     <section id="errors">
       <h2>Errors you'll hit</h2>
       <p>Two show up in normal use, both standard gRPC status codes rather than custom error shapes:</p>
       <pre><code>$ nucladb-cli insert -id=4 -tenant=acme -vector=1,1,1,1
-nucladb-cli: rpc error: code = ResourceExhausted desc = engine: tenant storage quota exceeded
+nucladb-cli: tenant storage quota exceeded
 
 $ nucladb-cli insert -id=5 -tenant=doesnotexist -vector=1,1,1,1
-nucladb-cli: rpc error: code = NotFound desc = engine: tenant not found</code></pre>
+nucladb-cli: tenant not found</code></pre>
       <p>
-        Exceeding <code>max-qps</code> returns the same <code>ResourceExhausted</code>
-        code with a "rate limit exceeded" message instead. On a server with
+        The first is <code>FailedPrecondition</code> (HTTP 409); waiting won't
+        clear it. Exceeding <code>max-qps</code> returns <code>ResourceExhausted</code>
+        (HTTP 429 with <code>Retry-After</code>) and a "rate limit exceeded"
+        message; that one clears in a second. On a server with
         <code>-api-keys</code>, a missing or unknown key gets
         <code>Unauthenticated</code> and a key that doesn't cover the tenant
         gets <code>PermissionDenied</code>.
@@ -561,7 +563,7 @@ GET    /backup                   (tar of every tenant, admin key)</code></pre>
 
 <span class="kw">with</span> Client(<span style="color:#8fd3a0">"localhost:9090"</span>) <span class="kw">as</span> db:
     db.insert(<span style="color:#8fd3a0">"1"</span>, [1.0, 0.0, 0.0, 0.0], metadata={<span style="color:#8fd3a0">"team"</span>: <span style="color:#8fd3a0">"search"</span>})
-    <span class="kw">for</span> match <span class="kw">in</span> db.search([1.0, 0.0, 0.0, 0.0], top_k=3, metric=DistanceMetric.L2):
+    <span class="kw">for</span> match <span class="kw">in</span> db.search([1.0, 0.0, 0.0, 0.0], top_k=3):
         print(match.id, match.score, match.metadata)
     db.search([1.0, 0.0, 0.0, 0.0], where=[(<span style="color:#8fd3a0">"year"</span>, <span style="color:#8fd3a0">"gte"</span>, 2024)])
     db.get(<span style="color:#8fd3a0">"1"</span>)

@@ -11,6 +11,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -590,6 +591,17 @@ func keyStoreStatus(err error, code codes.Code) error {
 	return status.Error(code, err.Error())
 }
 
+// plain is err's message without the Go package prefixes the engine
+// packages put on their errors ("engine: ", "hnsw: "), which mean nothing
+// to a caller.
+func plain(err error) string {
+	msg := err.Error()
+	for _, p := range []string{"engine: ", "hnsw: ", "segment: ", "wal: "} {
+		msg = strings.ReplaceAll(msg, p, "")
+	}
+	return msg
+}
+
 func toStatus(err error) error {
 	if err == nil {
 		return nil
@@ -603,23 +615,27 @@ func toStatus(err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "request deadline exceeded")
 	case errors.Is(err, engine.ErrTenantNotFound):
-		return status.Error(codes.NotFound, err.Error())
+		return status.Error(codes.NotFound, plain(err))
 	case errors.Is(err, engine.ErrTenantExists):
-		return status.Error(codes.AlreadyExists, err.Error())
+		return status.Error(codes.AlreadyExists, plain(err))
 	case errors.Is(err, engine.ErrInvalidTenantID), errors.Is(err, engine.ErrInvalidQuota),
 		errors.Is(err, hnsw.ErrDimensionMismatch),
 		errors.Is(err, hnsw.ErrNonFiniteVector),
 		errors.Is(err, engine.ErrDefaultTenant), errors.Is(err, engine.ErrBadFilter),
 		errors.Is(err, engine.ErrBadIndexSpec), errors.Is(err, engine.ErrMetadataTooLarge),
 		errors.Is(err, engine.ErrBatchTooLarge):
-		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, engine.ErrQuotaExceeded), errors.Is(err, engine.ErrRateLimited):
-		return status.Error(codes.ResourceExhausted, err.Error())
+		return status.Error(codes.InvalidArgument, plain(err))
+	case errors.Is(err, engine.ErrQuotaExceeded):
+		// Not ResourceExhausted: that means retry later, and a full
+		// quota stays full until something is deleted or it's raised.
+		return status.Error(codes.FailedPrecondition, plain(err))
+	case errors.Is(err, engine.ErrRateLimited):
+		return status.Error(codes.ResourceExhausted, plain(err))
 	case errors.Is(err, engine.ErrNotFound), errors.Is(err, hnsw.ErrNotFound):
-		return status.Error(codes.NotFound, err.Error())
+		return status.Error(codes.NotFound, plain(err))
 	case errors.Is(err, engine.ErrCorrupt):
 		// Already logged by the store when the open failed.
-		return status.Error(codes.FailedPrecondition, err.Error()+"; see the durability docs for recovery")
+		return status.Error(codes.FailedPrecondition, plain(err)+"; see the durability docs for recovery")
 	}
 	log.Printf("nucladbd: internal error: %v", err)
 	return status.Error(codes.Internal, "internal server error; the server log has the cause")

@@ -36,7 +36,7 @@ for you to inspect.
 The server keeps serving every other tenant. Tenants open on first use,
 so the damage shows up the first time the tenant is used after a start:
 
-- every call to it fails with `FailedPrecondition` (HTTP 400) and a
+- every call to it fails with `FailedPrecondition` (HTTP 409) and a
   message naming the file and the byte where the damage starts;
 - the server log has a line starting `nucladbd: can't open tenant`;
 - `GET /v1/tenants` lists the tenant with an `open_error`;

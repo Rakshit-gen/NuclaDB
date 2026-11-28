@@ -295,9 +295,10 @@ nucladb-cli: can't reach a server at 127.0.0.1:1.
 ```
 
 Exceeding a tenant's `-max-vectors` fails with
-`engine: tenant storage quota exceeded`.
-Exceeding `-max-qps` returns the same `ResourceExhausted` code with a
-"rate limit exceeded" message. Each vector in a batch counts as one
+`tenant storage quota exceeded` (`FailedPrecondition`, HTTP 409): waiting
+won't help, so delete vectors or raise the quota. Exceeding `-max-qps`
+returns `ResourceExhausted` (HTTP 429 with `Retry-After: 1`) and a
+"rate limit exceeded" message; retrying after a moment works. Each vector in a batch counts as one
 request, so a tenant with `-max-qps=10` takes at most 10 vectors per batch;
 a bigger batch fails with `InvalidArgument` because retrying it would never
 succeed.
