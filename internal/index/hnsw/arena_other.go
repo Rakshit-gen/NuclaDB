@@ -15,4 +15,6 @@ func mapFile(*os.File, int64, int) ([]byte, error) {
 	return nil, errors.New("hnsw: file-backed vectors need unix")
 }
 
+func syncBlock([]byte) {}
+
 func remapFile([]byte, *os.File, int64) error { return nil }

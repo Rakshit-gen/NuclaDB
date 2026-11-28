@@ -31,6 +31,9 @@ func mapFile(f *os.File, off int64, n int) ([]byte, error) {
 	return syscall.Mmap(int(f.Fd()), off, n, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 }
 
+// syncBlock writes a shared file mapping's dirty pages back.
+func syncBlock(b []byte) { _ = unix.Msync(b, unix.MS_SYNC) }
+
 // remapFile writes b back to f and maps the same file range over it again
 // at the same address, which drops b's pages from the process. Unlike
 // madvise, this works the same on Linux and macOS.

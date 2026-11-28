@@ -14,6 +14,8 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"time"
+	"unsafe"
 )
 
 // ErrDimensionMismatch is returned when a vector's length does not match
@@ -55,7 +57,10 @@ type Config struct {
 	SQ bool
 	// VectorDir, in PQ or SQ mode, keeps full vectors in a scratch file in
 	// this directory instead of memory. A search reads only the vectors it
-	// rescores, so the OS pages the rest out. Empty keeps them in memory.
+	// rescores, so the OS pages the rest out. In SQ mode searches read
+	// those with pread, and codes and layer-0 links go in the file too:
+	// they stay in memory, but are written back once writes pause, so the
+	// OS can drop them under pressure. Empty keeps everything in memory.
 	VectorDir string
 }
 
@@ -128,6 +133,12 @@ type Graph struct {
 	// for the GC, which took a 1M-vector server from 1.7 to 2.8 GB RSS.
 	data       [][]float32
 	blockShift uint
+	// dataOff[b] is where data[b] starts in the vector file, or -1 for a
+	// block in memory. readVec reads from there.
+	dataOff []int64
+	// idleRelease drops file-backed vectors from memory once writes stop
+	// for a moment; see appendVec.
+	idleRelease *time.Timer
 	dead       []bool
 	// links0 holds every slot's layer-0 links in blocks of the same slot
 	// count as data: per slot, a count and then 2M slots. Layer 0 is where
@@ -228,7 +239,11 @@ const (
 // score is g.dist(q, g.vec(slot)) without the indirect call for the
 // built-in metrics.
 func (g *Graph) score(q []float32, slot uint32) float32 {
-	v := g.vec(slot)
+	return g.scoreVec(q, g.vec(slot))
+}
+
+// scoreVec is score against a vector already in hand.
+func (g *Graph) scoreVec(q, v []float32) float32 {
 	switch g.kind {
 	case kindL2:
 		return l2(q, v)
@@ -257,6 +272,25 @@ func (g *Graph) vec(slot uint32) []float32 {
 	return b[i : i+g.cfg.Dim : i+g.cfg.Dim]
 }
 
+// readVec returns slot's vector like vec, but reads a file-backed one into
+// buf with pread instead of through the mapping, so it doesn't bring the
+// file's pages back into the process. For the few vectors a search
+// rescores, that costs about a microsecond each and keeps the full
+// vectors out of memory for good.
+func (g *Graph) readVec(slot uint32, buf []float32) []float32 {
+	bi := slot >> g.blockShift
+	off := g.dataOff[bi]
+	if off < 0 {
+		return g.vec(slot)
+	}
+	b := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(buf))), 4*len(buf))
+	off += int64(slot&(1<<g.blockShift-1)) * int64(4*g.cfg.Dim)
+	if _, err := g.mem.file.ReadAt(b, off); err != nil {
+		return g.vec(slot)
+	}
+	return buf
+}
+
 // appendVec stores the vector for the next new slot, len(g.ids) before
 // that node is appended, and an empty layer-0 link list for it. Each block
 // is allocated whole from g.mem; untouched pages of a mostly empty block
@@ -269,9 +303,17 @@ func (g *Graph) appendVec(vec []float32) {
 			g.mem.release(g.data[bi-1]) // full now; only searches read it again
 		}
 		g.data = append(g.data, g.mem.fileFloat32s(per*g.cfg.Dim))
-		g.links0 = append(g.links0, g.mem.uint32s(per*g.linkStride))
+		off, ok := g.mem.fileOffset(g.data[bi])
+		if !ok {
+			off = -1
+		}
+		g.dataOff = append(g.dataOff, off)
 		if g.cfg.SQ {
-			g.codes = append(g.codes, g.mem.bytes(per*g.cfg.Dim))
+			// In the file too, so an idle flush leaves them clean.
+			g.links0 = append(g.links0, g.mem.fileUint32s(per*g.linkStride))
+			g.codes = append(g.codes, g.mem.fileBytes(per*g.cfg.Dim))
+		} else {
+			g.links0 = append(g.links0, g.mem.uint32s(per*g.linkStride))
 		}
 	}
 	g.data[bi] = append(g.data[bi], vec...) // within capacity, never copies
@@ -287,9 +329,23 @@ func (g *Graph) appendVec(vec []float32) {
 		// Inserts read neighbors' full vectors, which pulls file pages
 		// back into memory; drop them now and then so a bulk load doesn't
 		// end with every vector resident. Writers hold wmu here.
-		if g.mem.file != nil && int(slot)-g.sqReleased >= 1<<16 {
-			g.releaseVectors()
-			g.sqReleased = int(slot)
+		if g.mem.file != nil {
+			if int(slot)-g.sqReleased >= 1<<16 {
+				g.releaseVectors()
+				g.sqReleased = int(slot)
+			}
+			// And once writes stop, so the end of a load doesn't stay
+			// resident until the next one.
+			if g.idleRelease == nil {
+				g.idleRelease = time.AfterFunc(2*time.Second, func() {
+					g.wmu.Lock()
+					g.releaseVectors()
+					g.mem.flush() // links and codes stay mapped, now clean
+					g.wmu.Unlock()
+				})
+			} else {
+				g.idleRelease.Reset(2 * time.Second)
+			}
 		}
 	}
 }

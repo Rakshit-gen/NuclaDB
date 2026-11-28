@@ -150,3 +150,37 @@ func TestSQRecallEmbeddings(t *testing.T) {
 		}
 	}
 }
+
+// TestReadVecMatchesMapping checks that pread sees what writes through the
+// mapping stored, including an overwrite by a reinsert.
+func TestReadVecMatchesMapping(t *testing.T) {
+	g := New(Config{Dim: 8, M: 8, EfConstruction: 32, Metric: L2(), Seed: 1, SQ: true, VectorDir: t.TempDir()})
+	vec := func(i, k int) []float32 {
+		v := make([]float32, 8)
+		for j := range v {
+			v[j] = float32(i*k + j)
+		}
+		return v
+	}
+	for i := range 3000 {
+		if err := g.Insert(uint64(i), vec(i, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.Insert(7, vec(7, 3)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]float32, 8)
+	for _, id := range []uint64{0, 7, 1500, 2999} {
+		slot := g.slots[id]
+		got, want := g.readVec(slot, buf), g.vec(slot)
+		if &got[0] == &want[0] {
+			t.Fatal("readVec read through the mapping, not the file")
+		}
+		for j := range want {
+			if got[j] != want[j] {
+				t.Fatalf("id %d: readVec %v, mapping %v", id, got, want)
+			}
+		}
+	}
+}

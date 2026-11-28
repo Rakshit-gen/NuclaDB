@@ -21,7 +21,7 @@ const sqTrainAt = 1024
 
 // sqRecheck is how many candidates per result are rescored against full
 // vectors. Rescoring all ef of them gave SIFT-small the same recall, but
-// with the vectors paged out each rescore can cost a page fault.
+// each rescore reads a vector from the file (see readVec).
 const sqRecheck = 3
 
 type sqState struct {
@@ -143,8 +143,9 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 		cands[i] = results.pop()
 	}
 	cands = cands[:min(len(cands), sqRecheck*topK)]
+	buf := make([]float32, g.cfg.Dim)
 	for i := range cands {
-		cands[i].dist = g.score(query, cands[i].id)
+		cands[i].dist = g.scoreVec(query, g.readVec(cands[i].id, buf))
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].dist < cands[j].dist })
 	cands = cands[:min(len(cands), topK)]

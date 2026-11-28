@@ -43,13 +43,13 @@ func (a *arena) float32s(n int) []float32 {
 	return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), n)[:0]
 }
 
-// fileFloat32s is float32s backed by a's file, or by memory when a has no
-// file or the file can't be mapped.
-func (a *arena) fileFloat32s(n int) []float32 {
+// fileBytes is bytes backed by a's file, or by memory when a has no file
+// or the file can't be mapped.
+func (a *arena) fileBytes(n int) []byte {
 	var b []byte
 	a.mu.Lock()
 	if a.file != nil {
-		if m, err := mapFile(a.file, a.size, 4*n); err == nil {
+		if m, err := mapFile(a.file, a.size, n); err == nil {
 			b = m
 			a.mapped = append(a.mapped, b)
 			a.offset[&b[0]] = a.size
@@ -58,9 +58,33 @@ func (a *arena) fileFloat32s(n int) []float32 {
 	}
 	a.mu.Unlock()
 	if b == nil {
-		return a.float32s(n)
+		return a.bytes(n)
 	}
+	return b
+}
+
+// fileFloat32s is float32s backed by a's file when it has one.
+func (a *arena) fileFloat32s(n int) []float32 {
+	b := a.fileBytes(4 * n)
 	return unsafe.Slice((*float32)(unsafe.Pointer(&b[0])), n)[:0]
+}
+
+// fileUint32s is uint32s backed by a's file when it has one.
+func (a *arena) fileUint32s(n int) []uint32 {
+	b := a.fileBytes(4 * n)
+	return unsafe.Slice((*uint32)(unsafe.Pointer(&b[0])), n)[:0]
+}
+
+// flush writes every file block back, so their pages are clean: still in
+// memory, but the OS can drop them under pressure instead of swapping.
+func (a *arena) flush() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, b := range a.mapped {
+		if _, ok := a.offset[&b[0]]; ok {
+			syncBlock(b)
+		}
+	}
 }
 
 // release writes a file block back and drops its pages from memory. The
@@ -76,6 +100,19 @@ func (a *arena) release(block []float32) {
 	if off, ok := a.offset[&b[0]]; ok {
 		_ = remapFile(b, a.file, off)
 	}
+}
+
+// fileOffset returns where a block from fileFloat32s starts in the file,
+// or false for a block in memory.
+func (a *arena) fileOffset(block []float32) (int64, bool) {
+	if cap(block) == 0 {
+		return 0, false
+	}
+	p := (*byte)(unsafe.Pointer(unsafe.SliceData(block[:1])))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	off, ok := a.offset[p]
+	return off, ok
 }
 
 // useFile backs later vector blocks with an unlinked file in dir.
