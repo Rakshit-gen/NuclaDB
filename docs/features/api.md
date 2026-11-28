@@ -79,6 +79,9 @@ results: [`bench/results-loadtest.md`](../../bench/results-loadtest.md).
 - A single request or gRPC message can be up to 64 MiB
   (`-max-message-bytes`).
 - `top_k` is capped at 1,000 and `ef_search` at 10,000.
+- `SearchBatch` takes up to 100 searches and `GetBatch` up to 1,000 ids.
+  Each search in a batch counts as one request against the tenant's rate
+  limit, and so does each id.
 - An id is any string of 1 to 512 bytes. A whole number such as `42` is
   stored as that number. Any other string is stored under a 64-bit hash
   of it, with the string kept alongside. If two different ids ever hash

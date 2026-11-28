@@ -156,6 +156,7 @@ lower.
 | `-filter`       | `key=value` metadata the result must match; repeat for AND      |
 | `-where`        | `key:op` or `key:op:value`, op one of `eq ne in not_in gt gte lt lte exists`; `in`/`not_in` take comma-separated values; repeatable |
 | `-max-score`    | Drop matches scored above this, so a query with nothing close returns fewer than `-k`, or none |
+| `-with-vectors` | Show each match's stored vector                                |
 | `-tenant`       | Tenant (default: `default`)                                     |
 
 ```
@@ -192,13 +193,24 @@ matches sit far from the query, that search stops once it has cost as
 much as an exact scan of the matches would, and the scan runs instead.
 (`pq` tenants post-filter a widened search.)
 
-## `get <id>`, `update-metadata <id> [key=value ...]`, `list`, `count`
+## `get <id> [<id> ...]`, `update-metadata <id> [key=value ...]`, `list`, `count`
 
 ```
 $ nucladb-cli get 2 -tenant docs
 id:       2
 vector:   [0.94345635 -0.10482849 0.3144855]
 metadata: title=world year=2025
+
+$ nucladb-cli get 1 3 9 -tenant docs
+id:       1
+vector:   [0.26726124 0.5345225 0.80178374]
+metadata: title=hello
+
+id:       3
+vector:   [0.4364358 0.2182179 0.8728716]
+metadata: title=three
+
+not found: 9
 
 $ nucladb-cli update-metadata 2 title=world year=2026 -tenant docs
 updated id=2
@@ -340,6 +352,8 @@ DELETE /v1/vectors/{id}          (Delete)
 GET    /v1/vectors               (List, ?page_size=&page_token=)
 GET    /v1/vectors:count         (Count)
 POST   /v1/search                (Search, filters in "where")
+POST   /v1/search:batch          (SearchBatch: {"searches": [...]}, up to 100)
+POST   /v1/vectors:get           (GetBatch: {"ids": [...]}, up to 1000)
 ```
 
 Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>`.

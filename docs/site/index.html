@@ -543,6 +543,8 @@ DELETE /v1/vectors/{id}          (Delete)
 GET    /v1/vectors               (List)
 GET    /v1/vectors:count         (Count)
 POST   /v1/search                (Search, filters in "where")
+POST   /v1/search:batch          (SearchBatch: {"searches": [...]}, up to 100)
+POST   /v1/vectors:get           (GetBatch: {"ids": [...]}, up to 1000)
 GET    /backup                   (tar of every tenant, admin key)</code></pre>
       <p>
         Send an API key as <code>Authorization: Bearer &lt;key&gt;</code> or

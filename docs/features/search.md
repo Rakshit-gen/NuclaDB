@@ -155,6 +155,47 @@ queries you know the answer to and look at the scores. The same field is
 what the search found, so it never makes a search slower or return
 items outside the `top_k` closest.
 
+## Getting the vectors back: `with_vectors`
+
+Matches carry their id, score and metadata. With `with_vectors` they
+also carry the stored vector (`-with-vectors` in the CLI). For cosine
+tenants that is the vector scaled to unit length:
+
+```
+$ nucladb-cli search 0.1,0.2,0.3 -tenant docs -k 2 -with-vectors
+#  ID  SCORE     VECTOR                             METADATA
+1  1   0.000000  [0.26726124 0.5345225 0.80178374]  title=hello
+2  3   0.066861  [0.4364358 0.2182179 0.8728716]    title=three
+```
+
+## Many searches or reads in one call
+
+`SearchBatch` (REST `POST /v1/search:batch`) runs up to 100 searches,
+each with its own query, tenant, filters and settings, and answers them
+in order. If one fails, the call fails and the error names it:
+
+```sh
+curl -s localhost:8080/v1/search:batch -d '{"searches": [
+  {"tenant_id": "docs", "query": [0.1, 0.2, 0.3], "top_k": 1},
+  {"tenant_id": "docs", "query": [0.9, -0.1, 0.3], "top_k": 1}]}'
+```
+
+```json
+{"results":[{"matches":[{"id":"1","metadata":{"title":"hello"},"score":0}]},{"matches":[{"id":"2","metadata":{"title":"world"},"score":0}]}]}
+```
+
+`GetBatch` (REST `POST /v1/vectors:get`, CLI `get 1 3 9`) reads up to
+1,000 ids from one tenant. It returns the stored ones in request order
+and lists the rest under `missing`:
+
+```sh
+curl -s localhost:8080/v1/vectors:get -d '{"tenant_id": "docs", "ids": ["2", "9"]}'
+```
+
+```json
+{"missing":["9"],"vectors":[{"id":"2","metadata":{"title":"world"},"tenant_id":"docs","values":[0.94345635,-0.10482849,0.3144855]}]}
+```
+
 ## Settings
 
 | Flag | Default | What it changes |
