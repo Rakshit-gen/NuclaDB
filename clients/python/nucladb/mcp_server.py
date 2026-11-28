@@ -22,7 +22,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
 from .client import Client, DistanceMetric
-from .errors import NucladbError, PermissionDenied, Unauthenticated
+from .errors import NotFound, NucladbError, PermissionDenied, Unauthenticated
 from .rest import RestClient
 
 # texts in, one vector per text out
@@ -85,11 +85,25 @@ def build(db: Client | RestClient, embed: Embedder) -> MCPServer:
         ids = [text_id(t) for t in texts]
         vectors = embed(texts)
         with _rpc():
+            # An id is the text's hash, so adding a stored text again
+            # replaces it. Without new metadata, keep what it had.
+            metas = [metadata] * len(ids) if metadata is not None else [_stored_meta(i) for i in ids]
             db.batch_upsert(
-                (i, v, {**(metadata or {}), "text": t})
-                for i, v, t in zip(ids, vectors, texts)
+                (i, v, {**m, "text": t})
+                for i, v, t, m in zip(ids, vectors, texts, metas)
             )
         return ids
+
+    def _stored_meta(id: str) -> dict[str, str]:
+        try:
+            found = db.get(id)
+        except NotFound:  # the tenant doesn't exist yet
+            return {}
+        if found is None:
+            return {}
+        meta = dict(found[1])
+        meta.pop("text", None)
+        return meta
 
     @server.tool(annotations=READ_ONLY)
     def search(

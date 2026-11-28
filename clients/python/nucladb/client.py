@@ -50,6 +50,14 @@ class Tenant:
     dim: int
     metric: DistanceMetric
     index: str = "hnsw"
+    # Set when the server couldn't open this tenant's files; its data calls
+    # fail with FailedPrecondition until they are repaired.
+    open_error: str = ""
+
+    @property
+    def tenant_id(self) -> str:
+        """The same as id, under the name the API uses."""
+        return self.id
 
 
 @dataclass
@@ -185,6 +193,7 @@ class Client:
                 dim=t.dim,
                 metric=DistanceMetric(t.metric),
                 index=t.index or "hnsw",
+                open_error=t.open_error,
             )
             for t in resp.tenants
         ]

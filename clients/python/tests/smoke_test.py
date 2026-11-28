@@ -134,6 +134,7 @@ def main() -> None:
                 db.create_tenant("small", dim=2, metric=DistanceMetric.COSINE, index="pq")
                 db.set_quota("small", max_vectors=10)
                 small = {t.id: t for t in db.list_tenants()}["small"]
+                assert small.tenant_id == "small" and small.open_error == "", small
                 assert (small.dim, small.metric, small.index, small.max_vectors) == (2, DistanceMetric.COSINE, "pq", 10), small
                 db.delete_tenant("small")
                 assert "small" not in {t.id for t in db.list_tenants()}
@@ -171,6 +172,7 @@ def main() -> None:
                     except NotFound:
                         pass
                 assert {t.id: t for t in rest.list_tenants()}["full"].metric == DistanceMetric.L2
+                assert {t.id: t for t in rest.list_tenants()}["full"].open_error == ""
 
         finally:
             proc.terminate()

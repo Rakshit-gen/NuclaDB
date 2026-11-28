@@ -149,6 +149,7 @@ class RestClient:
                 dim=t.get("dim", 0),
                 metric=_metric(t.get("metric", 0)),
                 index=t.get("index") or "hnsw",
+                open_error=t.get("open_error", ""),
             )
             for t in self._call("GET", "/v1/tenants").get("tenants", [])
         ]

@@ -803,7 +803,7 @@ func (s *Store) InsertBatches(batches []TenantBatch) error {
 		}
 		defer t.use.RUnlock()
 		for _, it := range b.Items {
-			if err := validateFiniteVector(it.Vector, t.cfg); err != nil {
+			if err := validateStoredVector(it.Vector, t.cfg); err != nil {
 				return err
 			}
 		}

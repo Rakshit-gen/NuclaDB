@@ -94,6 +94,13 @@ def main() -> None:
                 only_notes = call(server, "search", query="dog", filters={"source": "notes"})
                 assert [m["text"] for m in only_notes] == ["a dog in a car"], only_notes
                 assert only_notes[0]["metadata"] == {"source": "notes"}, only_notes
+                # adding it again without metadata keeps the metadata it had
+                call(server, "add_texts", texts=["a dog in a car"])
+                kept = call(server, "search", query="dog", filters={"source": "notes"})
+                assert kept and kept[0]["metadata"] == {"source": "notes"}, kept
+                # an explicit {} clears it
+                call(server, "add_texts", texts=["a dog in a car"], metadata={})
+                assert call(server, "search", query="dog", filters={"source": "notes"}) == []
 
                 got = call(server, "get", id=ids[1])
                 assert got == {"id": ids[1], "text": "a dog chased the ball", "metadata": {}}, got

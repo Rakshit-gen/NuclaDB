@@ -871,3 +871,48 @@ func TestLoadMetadataReadsPre03Format(t *testing.T) {
 		t.Fatalf("got %v, %v", m, err)
 	}
 }
+
+func TestCountIsRateLimited(t *testing.T) {
+	s, err := OpenStore(t.TempDir(), testStoreConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.CreateTenant("r", Quota{MaxQPS: 0.0001}); err != nil {
+		t.Fatal(err)
+	}
+	var limited bool
+	for range 5 {
+		if _, err := s.Stats("r"); errors.Is(err, ErrRateLimited) {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("Stats never hit the tenant's rate limit")
+	}
+}
+
+func TestZeroVectorRefusedOnlyWhenStoredInCosine(t *testing.T) {
+	s, err := OpenStore(t.TempDir(), testStoreConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.CreateTenantWithIndex("c", Quota{}, IndexSpec{Metric: "cosine"}); err != nil {
+		t.Fatal(err)
+	}
+	zero := []float32{0, 0, 0, 0}
+	if err := s.Insert("c", 1, zero, nil); !errors.Is(err, ErrZeroVector) {
+		t.Fatalf("cosine insert: got %v, want ErrZeroVector", err)
+	}
+	if err := s.InsertBatch("c", []InsertItem{{ID: 1, Vector: zero}}); !errors.Is(err, ErrZeroVector) {
+		t.Fatalf("cosine batch: got %v, want ErrZeroVector", err)
+	}
+	if _, err := s.Search("c", zero, 1, 0, nil); err != nil {
+		t.Fatalf("a zero query stores nothing and should be allowed: %v", err)
+	}
+	if err := s.Insert("", 1, zero, nil); err != nil { // default tenant is l2 here
+		t.Fatalf("l2 insert: %v", err)
+	}
+}

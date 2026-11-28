@@ -218,12 +218,25 @@ func newCluster(t *testing.T) (m1, m2 *member, shardLeaderID string) {
 	go m1.cluster.Watch(ctx)
 	go m2.cluster.Watch(ctx)
 
-	if err := m1.cluster.Join(m1.id, m1.raftAddr, m1.apiAddr, 2*time.Second); err != nil {
-		t.Fatalf("Join(%s): %v", m1.id, err)
+	// Under load a new Raft group can re-elect mid-join ("leadership lost
+	// while committing log"). A join is safe to repeat, so retry it on
+	// whichever node leads now.
+	join := func(m *member) {
+		var err error
+		for range 10 {
+			leader := m1.cluster
+			if m2.cluster.IsLeader() {
+				leader = m2.cluster
+			}
+			if err = leader.Join(m.id, m.raftAddr, m.apiAddr, 2*time.Second); err == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("Join(%s): %v", m.id, err)
 	}
-	if err := m1.cluster.Join(m2.id, m2.raftAddr, m2.apiAddr, 2*time.Second); err != nil {
-		t.Fatalf("Join(%s): %v", m2.id, err)
-	}
+	join(m1)
+	join(m2)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for {

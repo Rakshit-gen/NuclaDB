@@ -216,7 +216,7 @@ func (e *Engine) SetExactFilterLimit(n int) {
 // insert, same as before; under N concurrent writers it is roughly one per
 // round instead of N.
 func (e *Engine) Insert(id uint64, vector []float32, metadata map[string]string) error {
-	if err := validateFiniteVector(vector, e.cfg); err != nil {
+	if err := validateStoredVector(vector, e.cfg); err != nil {
 		return err
 	}
 	if err := validateMetadata(metadata); err != nil {
@@ -323,7 +323,7 @@ func (e *Engine) InsertBatch(items []InsertItem) error {
 	// Validate everything before logging anything. A record the graph
 	// rejects would also be rejected on replay, and Open would fail forever.
 	for _, it := range items {
-		if err := validateFiniteVector(it.Vector, e.cfg); err != nil {
+		if err := validateStoredVector(it.Vector, e.cfg); err != nil {
 			return err
 		}
 		if err := validateMetadata(it.Metadata); err != nil {
@@ -1325,16 +1325,24 @@ func validateFiniteVector(v []float32, cfg hnsw.Config) error {
 	if len(v) != cfg.Dim {
 		return fmt.Errorf("%w: this tenant's vectors have %d numbers, got %d", hnsw.ErrDimensionMismatch, cfg.Dim, len(v))
 	}
-	zero := true
 	for _, x := range v {
 		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
 			return hnsw.ErrNonFiniteVector
 		}
-		zero = zero && x == 0
 	}
-	if zero && cfg.Metric != nil && cfg.Metric.Name() == "cosine" {
-		// It has no direction, so it sits at distance 1 from everything;
-		// usually an embedding call that failed and returned zeros.
+	return nil
+}
+
+// validateStoredVector is validateFiniteVector for a vector about to be
+// stored, which in a cosine tenant also can't be all zeros: it has no
+// direction, so it would sit at distance 1 from everything. It is usually
+// an embedding call that failed and returned zeros. A zero query is
+// allowed, since it stores nothing.
+func validateStoredVector(v []float32, cfg hnsw.Config) error {
+	if err := validateFiniteVector(v, cfg); err != nil {
+		return err
+	}
+	if cfg.Metric != nil && cfg.Metric.Name() == "cosine" && !slices.ContainsFunc(v, func(x float32) bool { return x != 0 }) {
 		return ErrZeroVector
 	}
 	return nil
