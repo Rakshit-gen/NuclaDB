@@ -137,11 +137,10 @@ def main() -> None:
                 db.delete_tenant("small")
                 assert "small" not in {t.id for t in db.list_tenants()}
 
-                # deletes are idempotent by design (internal/engine's own
-                # doc comment) — a second delete of the same id still
-                # reports success, not failure.
+                # Deletes are idempotent: a second delete of the same id is
+                # not an error, it just reports that nothing was deleted.
                 assert db.delete("1") is True
-                assert db.delete("1") is True
+                assert db.delete("1") is False
 
                 after_delete = db.search([1, 0, 0, 0], top_k=10)
                 assert "1" not in [r.id for r in after_delete], after_delete

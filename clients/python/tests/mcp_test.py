@@ -102,7 +102,7 @@ def main() -> None:
                 assert call(server, "delete", id=ids[1]) is True
                 assert call(server, "get", id=ids[1]) is None
                 assert ids[1] not in [m["id"] for m in call(server, "search", query="dog", top_k=10)]
-                assert call(server, "delete", id=ids[1]) is True  # idempotent, like the client
+                assert call(server, "delete", id=ids[1]) is False  # already gone: not an error
 
                 assert "empty" in fails(server, "add_texts", texts=[])
                 assert "non-whitespace" in fails(server, "add_texts", texts=["ok", "  "])

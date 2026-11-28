@@ -129,7 +129,7 @@ def build(db: Client | RestClient, embed: Embedder) -> MCPServer:
 
     @server.tool(annotations=DESTRUCTIVE)
     def delete(id: str) -> bool:
-        """Forget one stored text. Deleting an unknown id is not an error."""
+        """Forget one stored text. Returns False, not an error, if the id was not stored."""
         with _rpc():
             return db.delete(id)
 
