@@ -1000,13 +1000,11 @@ func (s *Store) Close() error {
 		return nil
 	}
 	var errs []error
-	s.mu.RLock()
-	tenants := make([]*tenant, 0, len(s.tenants))
+	// t.engine is written under s.mu everywhere else (acquire, CloseIdle),
+	// so hold it here too. Callers still using an engine hold only t.use.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, t := range s.tenants {
-		tenants = append(tenants, t)
-	}
-	s.mu.RUnlock()
-	for _, t := range tenants {
 		t.use.Lock()
 		if t.engine == nil {
 			t.use.Unlock()
