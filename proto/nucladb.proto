@@ -142,6 +142,11 @@ message SearchRequest {
   int32 ef_search = 4;
   repeated MetadataFilter filters = 5;
   string tenant_id = 6;
+  // When set, only matches with score <= max_score are returned, so a
+  // query with nothing close comes back with fewer than top_k matches, or
+  // none. Scores are distances: 1 - cosine similarity, squared L2, or
+  // -dot product.
+  optional float max_score = 7;
 }
 
 message ScoredVector {

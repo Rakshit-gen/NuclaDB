@@ -139,20 +139,22 @@ class MetadataFilter(_message.Message):
     def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ..., op: _Optional[_Union[FilterOp, str]] = ..., values: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SearchRequest(_message.Message):
-    __slots__ = ("query", "top_k", "metric", "ef_search", "filters", "tenant_id")
+    __slots__ = ("query", "top_k", "metric", "ef_search", "filters", "tenant_id", "max_score")
     QUERY_FIELD_NUMBER: _ClassVar[int]
     TOP_K_FIELD_NUMBER: _ClassVar[int]
     METRIC_FIELD_NUMBER: _ClassVar[int]
     EF_SEARCH_FIELD_NUMBER: _ClassVar[int]
     FILTERS_FIELD_NUMBER: _ClassVar[int]
     TENANT_ID_FIELD_NUMBER: _ClassVar[int]
+    MAX_SCORE_FIELD_NUMBER: _ClassVar[int]
     query: _containers.RepeatedScalarFieldContainer[float]
     top_k: int
     metric: DistanceMetric
     ef_search: int
     filters: _containers.RepeatedCompositeFieldContainer[MetadataFilter]
     tenant_id: str
-    def __init__(self, query: _Optional[_Iterable[float]] = ..., top_k: _Optional[int] = ..., metric: _Optional[_Union[DistanceMetric, str]] = ..., ef_search: _Optional[int] = ..., filters: _Optional[_Iterable[_Union[MetadataFilter, _Mapping]]] = ..., tenant_id: _Optional[str] = ...) -> None: ...
+    max_score: float
+    def __init__(self, query: _Optional[_Iterable[float]] = ..., top_k: _Optional[int] = ..., metric: _Optional[_Union[DistanceMetric, str]] = ..., ef_search: _Optional[int] = ..., filters: _Optional[_Iterable[_Union[MetadataFilter, _Mapping]]] = ..., tenant_id: _Optional[str] = ..., max_score: _Optional[float] = ...) -> None: ...
 
 class ScoredVector(_message.Message):
     __slots__ = ("id", "score", "metadata")

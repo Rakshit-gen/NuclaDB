@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -352,6 +353,9 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
 	}
+	if req.MaxScore != nil && math.IsNaN(float64(req.GetMaxScore())) {
+		return nil, status.Error(codes.InvalidArgument, "max_score must be a number")
+	}
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.Search(forward(ctx), req)
 	}
@@ -391,10 +395,13 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		return nil, toStatus(err)
 	}
 
-	matches := make([]*pb.ScoredVector, len(results))
-	for i, r := range results {
+	matches := make([]*pb.ScoredVector, 0, len(results))
+	for _, r := range results {
+		if req.MaxScore != nil && r.Distance > req.GetMaxScore() {
+			break // results are sorted by distance
+		}
 		id, md := engine.ExternalID(r.ID, r.Metadata)
-		matches[i] = &pb.ScoredVector{Id: id, Score: r.Distance, Metadata: md}
+		matches = append(matches, &pb.ScoredVector{Id: id, Score: r.Distance, Metadata: md})
 	}
 	return &pb.SearchResponse{Matches: matches}, nil
 }

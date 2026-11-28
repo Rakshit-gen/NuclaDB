@@ -182,6 +182,7 @@ type searchJSON struct {
 	Query    []float32                     `json:"query"`
 	TopK     int32                         `json:"top_k"`
 	EfSearch int32                         `json:"ef_search,omitempty"`
+	MaxScore *float32                      `json:"max_score,omitempty"`
 	Filters  map[string]engine.FilterValue `json:"filters,omitempty"`
 	Where    []whereJSON                   `json:"where,omitempty"`
 	TenantID string                        `json:"tenant_id,omitempty"`
@@ -225,6 +226,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := h.svc.Search(r.Context(), &pb.SearchRequest{
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,
+		MaxScore: body.MaxScore,
 	})
 	writeResult(w, resp, err)
 }

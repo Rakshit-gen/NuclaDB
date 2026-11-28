@@ -504,3 +504,22 @@ func TestRESTTypedMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestRESTSearchMaxScore(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "docs", "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	for id, v := range map[string][]float32{"near": {1, 0}, "far": {0, 1}} {
+		if code, resp := doJSON(t, h, "POST", "/v1/vectors", map[string]any{"tenant_id": "docs", "id": id, "values": v}); code != 200 {
+			t.Fatalf("insert %s: %d %v", id, code, resp)
+		}
+	}
+	code, resp := doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "docs", "query": []float32{1, 0}, "top_k": 10, "max_score": 0.5})
+	if code != 200 {
+		t.Fatalf("search: %d %v", code, resp)
+	}
+	if m, _ := resp["matches"].([]any); len(m) != 1 || m[0].(map[string]any)["id"] != "near" {
+		t.Fatalf("max_score 0.5 returned %v", resp["matches"])
+	}
+}

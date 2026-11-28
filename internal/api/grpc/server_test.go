@@ -4,6 +4,7 @@ import (
 	"context"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -215,5 +216,38 @@ func TestGRPCIDCollisionIsRefused(t *testing.T) {
 	}
 	if got, err := client.Get(ctx, &pb.GetRequest{Id: num}); err != nil || got.GetVector().GetValues()[0] != 1 {
 		t.Fatalf("the numeric id was disturbed: %v %v", got, err)
+	}
+}
+
+func TestGRPCSearchMaxScore(t *testing.T) {
+	client := startTestServer(t)
+	ctx := context.Background()
+	for id, v := range map[string][]float32{"near": {1, 0, 0, 0}, "far": {0, 1, 0, 0}} {
+		if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: id, Values: v}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := func(max *float32) ([]*pb.ScoredVector, error) {
+		resp, err := client.Search(ctx, &pb.SearchRequest{Query: []float32{1, 0, 0, 0}, TopK: 10, MaxScore: max})
+		return resp.GetMatches(), err
+	}
+	f := func(v float32) *float32 { return &v }
+
+	if m, err := search(nil); err != nil || len(m) != 2 {
+		t.Fatalf("no threshold: %v, %v", m, err)
+	}
+	if m, err := search(f(0.5)); err != nil || len(m) != 1 || m[0].GetId() != "near" {
+		t.Fatalf("max 0.5: %v, %v", m, err)
+	}
+	if m, err := search(f(-1)); err != nil || len(m) != 0 {
+		t.Fatalf("max -1: %v, %v", m, err)
+	}
+	// A match scored exactly at the threshold stays.
+	if m, err := search(f(0)); err != nil || len(m) != 1 {
+		t.Fatalf("max 0: %v, %v", m, err)
+	}
+	nan := float32(math.NaN())
+	if _, err := search(&nan); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("NaN max_score: %v, want InvalidArgument", err)
 	}
 }

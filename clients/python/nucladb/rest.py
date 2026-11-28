@@ -196,10 +196,13 @@ class RestClient:
         top_k: int = 10,
         ef_search: int = 0,
         filters: dict | None = None,
+        max_score: float | None = None,
     ) -> list[ScoredVector]:
         body = {"query": list(query), "top_k": top_k, **self._tenant()}
         if ef_search:
             body["ef_search"] = ef_search
+        if max_score is not None:
+            body["max_score"] = max_score
         if filters:
             body["filters"] = filters
         return [

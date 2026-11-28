@@ -58,6 +58,7 @@ with Client("localhost:9090", tenant_id="docs") as db:
     # where clauses: (key, op) or (key, op, value); all must match
     db.search([1.0, 0.0, 0.0, 0.0], where=[("year", "gte", 2024), ("team", "in", ["search", "ads"])])
     db.search([1.0, 0.0, 0.0, 0.0], filters={"tags": "db"})  # any list item matches
+    db.search([1.0, 0.0, 0.0, 0.0], max_score=0.3)  # drop matches scored above 0.3
 
     db.get("1")                                 # (vector, metadata), or None
     db.update_metadata("1", {"team": "infra"})  # replaces all metadata

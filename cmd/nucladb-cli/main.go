@@ -595,6 +595,7 @@ func runSearch(addr string, args []string) error {
 	fs.Var(&filters, "filter", "metadata key=value the result must match; repeatable")
 	var where kvFlags
 	fs.Var(&where, "where", "filter as key:op[:value], e.g. year:gte:2024 or team:in:a,b; repeatable")
+	maxScore := fs.String("max-score", "", "drop matches scored above this distance, e.g. 0.3")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a table")
 	pos := parseArgs(fs, args)
 
@@ -623,9 +624,20 @@ func runSearch(addr string, args []string) error {
 		pbFilters = append(pbFilters, f)
 	}
 
+	var maxp *float32
+	if *maxScore != "" {
+		v, err := strconv.ParseFloat(*maxScore, 32)
+		if err != nil {
+			return fmt.Errorf("-max-score: %q is not a number", *maxScore)
+		}
+		f := float32(v)
+		maxp = &f
+	}
+
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		resp, err := c.Search(ctx, &pb.SearchRequest{
 			Query: query, TopK: int32(*topK), EfSearch: int32(*ef), Filters: pbFilters, TenantId: *tenant,
+			MaxScore: maxp,
 		})
 		if err != nil {
 			return err

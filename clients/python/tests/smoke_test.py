@@ -115,6 +115,8 @@ def main() -> None:
 
                 top = db.search([1, 0, 0, 0], top_k=1, metric=DistanceMetric.L2)
                 assert len(top) == 1 and top[0].id == "1", top
+                close = db.search([1, 0, 0, 0], top_k=10, metric=DistanceMetric.L2, max_score=1)
+                assert [r.id for r in close] == ["1"], close
 
                 filtered = db.search([0, 0, 0, 0], top_k=10, filters={"color": "red"})
                 assert [r.id for r in filtered] == ["2"], filtered
@@ -197,6 +199,7 @@ def main() -> None:
                     assert [m.id for m in c.search([1, 0], filters={"tags": "db"})] == ["1"]
                     assert [m.id for m in c.search([1, 0], filters={"draft": True})] == ["2"]
                     assert [m.id for m in c.search([1, 0], filters={"year": 2024})] == ["1"]
+                    assert c.search([1, 0], max_score=-1) == []
                     assert c.search([1, 0], filters={"tags": "db"})[0].metadata["year"] == 2024
                 assert [m.id for m in grpc_typed.search([1, 0], where=[("w", "gt", 1.0)])] == ["2"]
                 try:

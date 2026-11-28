@@ -132,6 +132,29 @@ exact check once that becomes cheaper. On 80,000 clustered vectors with a
 filter matching 4,896 of them away from the query, recall@10 is 1.000 at
 every `ef` from the default up, at about 1 ms per search.
 
+## Dropping weak matches: `max_score`
+
+A search always returns its `top_k` closest items, even when none of them
+is close. `max_score` drops every match scored above it, so a question
+about something the collection doesn't hold comes back with fewer
+results, or none:
+
+```sh
+curl -s localhost:8080/v1/search \
+  -d '{"tenant_id": "docs", "query": [0.1, 0.2, 0.3], "top_k": 3, "max_score": 0.1}'
+```
+
+```json
+{"matches":[{"id":"1","metadata":{"title":"hello"},"score":0},{"id":"3","metadata":{"title":"three"},"score":0.06686103}]}
+```
+
+The third item, at 0.55, is left out. Scores are distances, so the right
+threshold depends on the metric and the embedding model: try a few
+queries you know the answer to and look at the scores. The same field is
+`max_score` in gRPC and Python and `-max-score` in the CLI. It filters
+what the search found, so it never makes a search slower or return
+items outside the `top_k` closest.
+
 ## Settings
 
 | Flag | Default | What it changes |

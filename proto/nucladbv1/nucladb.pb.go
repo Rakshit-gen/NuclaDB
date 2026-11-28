@@ -751,13 +751,18 @@ func (x *MetadataFilter) GetValues() []string {
 }
 
 type SearchRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Query         []float32              `protobuf:"fixed32,1,rep,packed,name=query,proto3" json:"query,omitempty"`
-	TopK          int32                  `protobuf:"varint,2,opt,name=top_k,json=topK,proto3" json:"top_k,omitempty"`
-	Metric        DistanceMetric         `protobuf:"varint,3,opt,name=metric,proto3,enum=nucladb.v1.DistanceMetric" json:"metric,omitempty"`
-	EfSearch      int32                  `protobuf:"varint,4,opt,name=ef_search,json=efSearch,proto3" json:"ef_search,omitempty"`
-	Filters       []*MetadataFilter      `protobuf:"bytes,5,rep,name=filters,proto3" json:"filters,omitempty"`
-	TenantId      string                 `protobuf:"bytes,6,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Query    []float32              `protobuf:"fixed32,1,rep,packed,name=query,proto3" json:"query,omitempty"`
+	TopK     int32                  `protobuf:"varint,2,opt,name=top_k,json=topK,proto3" json:"top_k,omitempty"`
+	Metric   DistanceMetric         `protobuf:"varint,3,opt,name=metric,proto3,enum=nucladb.v1.DistanceMetric" json:"metric,omitempty"`
+	EfSearch int32                  `protobuf:"varint,4,opt,name=ef_search,json=efSearch,proto3" json:"ef_search,omitempty"`
+	Filters  []*MetadataFilter      `protobuf:"bytes,5,rep,name=filters,proto3" json:"filters,omitempty"`
+	TenantId string                 `protobuf:"bytes,6,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// When set, only matches with score <= max_score are returned, so a
+	// query with nothing close comes back with fewer than top_k matches, or
+	// none. Scores are distances: 1 - cosine similarity, squared L2, or
+	// -dot product.
+	MaxScore      *float32 `protobuf:"fixed32,7,opt,name=max_score,json=maxScore,proto3,oneof" json:"max_score,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -832,6 +837,13 @@ func (x *SearchRequest) GetTenantId() string {
 		return x.TenantId
 	}
 	return ""
+}
+
+func (x *SearchRequest) GetMaxScore() float32 {
+	if x != nil && x.MaxScore != nil {
+		return *x.MaxScore
+	}
+	return 0
 }
 
 type ScoredVector struct {
@@ -2101,14 +2113,17 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12$\n" +
 	"\x02op\x18\x03 \x01(\x0e2\x14.nucladb.v1.FilterOpR\x02op\x12\x16\n" +
-	"\x06values\x18\x04 \x03(\tR\x06values\"\xde\x01\n" +
+	"\x06values\x18\x04 \x03(\tR\x06values\"\x8e\x02\n" +
 	"\rSearchRequest\x12\x14\n" +
 	"\x05query\x18\x01 \x03(\x02R\x05query\x12\x13\n" +
 	"\x05top_k\x18\x02 \x01(\x05R\x04topK\x122\n" +
 	"\x06metric\x18\x03 \x01(\x0e2\x1a.nucladb.v1.DistanceMetricR\x06metric\x12\x1b\n" +
 	"\tef_search\x18\x04 \x01(\x05R\befSearch\x124\n" +
 	"\afilters\x18\x05 \x03(\v2\x1a.nucladb.v1.MetadataFilterR\afilters\x12\x1b\n" +
-	"\ttenant_id\x18\x06 \x01(\tR\btenantId\"\xb5\x01\n" +
+	"\ttenant_id\x18\x06 \x01(\tR\btenantId\x12 \n" +
+	"\tmax_score\x18\a \x01(\x02H\x00R\bmaxScore\x88\x01\x01B\f\n" +
+	"\n" +
+	"_max_score\"\xb5\x01\n" +
 	"\fScoredVector\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x02R\x05score\x12B\n" +
@@ -2338,6 +2353,7 @@ func file_proto_nucladb_proto_init() {
 	if File_proto_nucladb_proto != nil {
 		return
 	}
+	file_proto_nucladb_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

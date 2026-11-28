@@ -155,9 +155,15 @@ lower.
 | `-ef`           | How hard to look: higher finds more true matches, slower (default: 64, or `top-k` if that is larger) |
 | `-filter`       | `key=value` metadata the result must match; repeat for AND      |
 | `-where`        | `key:op` or `key:op:value`, op one of `eq ne in not_in gt gte lt lte exists`; `in`/`not_in` take comma-separated values; repeatable |
+| `-max-score`    | Drop matches scored above this, so a query with nothing close returns fewer than `-k`, or none |
 | `-tenant`       | Tenant (default: `default`)                                     |
 
 ```
+$ nucladb-cli search 0.1,0.2,0.3 -tenant docs -max-score 0.1
+#  ID  SCORE     METADATA
+1  1   0.000000  title=hello
+2  3   0.066861  title=three
+
 $ nucladb-cli search 0.1,0.2,0.3 -tenant docs -where year:gte:2024
 #  ID  SCORE     METADATA
 1  2   0.551735  title=world year=2025

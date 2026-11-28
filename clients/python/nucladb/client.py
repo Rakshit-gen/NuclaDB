@@ -367,11 +367,14 @@ class Client:
         ef_search: int = 0,
         filters: dict | None = None,
         where: Iterable[tuple] = (),
+        max_score: float | None = None,
     ) -> list[ScoredVector]:
         """filters are key=value matches. where takes (key, op) or
         (key, op, value) tuples, op one of eq, ne, in, not_in, gt, gte, lt,
         lte, exists; value is a list for in and not_in. Every filter has
-        to match."""
+        to match. max_score drops matches scored above it (scores are
+        distances, lower is closer), so a search can return fewer than
+        top_k, or none."""
         clauses = [pb.MetadataFilter(key=k, value=_filter_text(v)) for k, v in (filters or {}).items()]
         for key, op, *rest in where:
             if op not in _FILTER_OPS:
@@ -391,6 +394,7 @@ class Client:
                 ef_search=ef_search,
                 filters=clauses,
                 tenant_id=self.tenant_id,
+                max_score=max_score,
             )
         )
         return [
