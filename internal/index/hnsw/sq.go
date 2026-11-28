@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"sort"
+	"sync"
 )
 
 // SQ mode (Config.SQ) builds the same graph as plain HNSW, but searches
@@ -143,10 +144,7 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 		cands[i] = results.pop()
 	}
 	cands = cands[:min(len(cands), sqRecheck*topK)]
-	buf := make([]float32, g.cfg.Dim)
-	for i := range cands {
-		cands[i].dist = g.scoreVec(query, g.readVec(cands[i].id, buf))
-	}
+	g.rescore(query, cands)
 	sort.Slice(cands, func(i, j int) bool { return cands[i].dist < cands[j].dist })
 	cands = cands[:min(len(cands), topK)]
 	out := make([]SearchResult, len(cands))
@@ -154,4 +152,34 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 		out[i] = SearchResult{ID: g.ids[c.id], Distance: c.dist}
 	}
 	return out, nil
+}
+
+// sqReaders is how many goroutines rescore a search's candidates when the
+// vectors are read from the file. Reads that miss the OS's file cache go
+// to the disk, and an SSD answers several at once about as fast as one.
+const sqReaders = 6
+
+// rescore sets each candidate's exact distance.
+func (g *Graph) rescore(query []float32, cands []candidate) {
+	if g.mem.file == nil || len(cands) < 2*sqReaders {
+		buf := make([]float32, g.cfg.Dim)
+		for i := range cands {
+			cands[i].dist = g.scoreVec(query, g.readVec(cands[i].id, buf))
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	per := (len(cands) + sqReaders - 1) / sqReaders
+	for start := 0; start < len(cands); start += per {
+		part := cands[start:min(start+per, len(cands))]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			buf := make([]float32, g.cfg.Dim)
+			for i := range part {
+				part[i].dist = g.scoreVec(query, g.readVec(part[i].id, buf))
+			}
+		}()
+	}
+	wg.Wait()
 }
