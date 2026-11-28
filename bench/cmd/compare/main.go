@@ -31,6 +31,7 @@ func main() {
 		efConstruct = flag.Int("ef-construct", 200, "HNSW build-time candidate list size")
 		out         = flag.String("out", "results.md", "markdown report to write")
 		index       = flag.String("index", "hnsw", "nucladbd -index: hnsw or sq8")
+		qdrantSQ    = flag.Bool("qdrant-sq", false, "turn on Qdrant's int8 scalar quantization, original vectors on disk")
 		threads     = flag.Int("threads", 0, "cap both engines' build threads (nucladbd GOMAXPROCS, Qdrant max_indexing_threads); 0 = all cores")
 	)
 	flag.Parse()
@@ -67,7 +68,7 @@ func main() {
 	defer os.RemoveAll(qdrantStorageDir)
 
 	log.Println("compare: starting qdrant...")
-	qdrantBackend, err := bench.StartQdrant(*qdrantBin, qdrantStorageDir, dim, "Euclid", 19201, 19202, *m, *efConstruct, *threads)
+	qdrantBackend, err := bench.StartQdrant(*qdrantBin, qdrantStorageDir, dim, "Euclid", 19201, 19202, *m, *efConstruct, *threads, *qdrantSQ)
 	must(err)
 	onFatal = func() { _ = qdrantBackend.Close() }
 

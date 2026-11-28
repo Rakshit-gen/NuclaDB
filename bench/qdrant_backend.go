@@ -23,14 +23,18 @@ type QdrantBackend struct {
 	collection string
 	httpClient *http.Client
 	grpc       *qdrant.Client
+	sq         bool
 }
 
 // StartQdrant launches the qdrant binary at binPath with a fresh storage
 // dir and an HNSW config matching NuclaDB's (m, efConstruct), waits for
 // it to accept connections, and creates the benchmark collection.
 // distance must be Qdrant's name for the metric ("Euclid", "Cosine", or
-// "Dot") matching how groundtruth was computed.
-func StartQdrant(binPath, storageDir string, dim int, distance string, httpPort, grpcPort int, m, efConstruct, threads int) (*QdrantBackend, error) {
+// "Dot") matching how groundtruth was computed. sq turns on Qdrant's
+// int8 scalar quantization, kept in RAM with the original vectors on
+// disk, which is its own advice for saving memory; searches rescore 3
+// candidates per result with the originals, as NuclaDB's sq8 does.
+func StartQdrant(binPath, storageDir string, dim int, distance string, httpPort, grpcPort int, m, efConstruct, threads int, sq bool) (*QdrantBackend, error) {
 	cmd := exec.Command(binPath)
 	cmd.Env = append(os.Environ(),
 		fmt.Sprintf("QDRANT__STORAGE__STORAGE_PATH=%s", storageDir),
@@ -47,7 +51,7 @@ func StartQdrant(binPath, storageDir string, dim int, distance string, httpPort,
 	}
 
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", httpPort)
-	b := &QdrantBackend{cmd: cmd, baseURL: baseURL, collection: "bench", httpClient: &http.Client{Timeout: 30 * time.Second}}
+	b := &QdrantBackend{cmd: cmd, baseURL: baseURL, collection: "bench", httpClient: &http.Client{Timeout: 30 * time.Second}, sq: sq}
 
 	if err := b.waitReady(10 * time.Second); err != nil {
 		_ = cmd.Process.Kill()
@@ -125,10 +129,21 @@ func (b *QdrantBackend) createCollection(dim int, distance string, m, efConstruc
 			"max_segment_size":       4_000_000,
 		},
 	}
+	if b.sq {
+		body["vectors"].(map[string]any)["on_disk"] = true
+		body["quantization_config"] = map[string]any{
+			"scalar": map[string]any{"type": "int8", "always_ram": true},
+		}
+	}
 	return b.doJSON(http.MethodPut, "/collections/"+b.collection, body, nil)
 }
 
-func (b *QdrantBackend) Name() string { return "Qdrant" }
+func (b *QdrantBackend) Name() string {
+	if b.sq {
+		return "Qdrant int8"
+	}
+	return "Qdrant"
+}
 
 func (b *QdrantBackend) Upsert(vectors [][]float32) error {
 	const batchSize = 500
@@ -217,11 +232,16 @@ func (b *QdrantBackend) Search(query []float32, topK, ef int) ([]uint64, error) 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	hnswEf := uint64(ef)
+	params := &qdrant.SearchParams{HnswEf: &hnswEf}
+	if b.sq {
+		rescore, oversampling := true, 3.0
+		params.Quantization = &qdrant.QuantizationSearchParams{Rescore: &rescore, Oversampling: &oversampling}
+	}
 	resp, err := b.grpc.GetPointsClient().Search(ctx, &qdrant.SearchPoints{
 		CollectionName: b.collection,
 		Vector:         query,
 		Limit:          uint64(topK),
-		Params:         &qdrant.SearchParams{HnswEf: &hnswEf},
+		Params:         params,
 	})
 	if err != nil {
 		return nil, err
