@@ -50,6 +50,13 @@ func runQuickstart(args []string) error {
 	)
 	cmd.Stdout = nil
 	cmd.Stderr = nil
+	dieWithParent(cmd)
+	// Catch these before the server starts, so closing the terminal (SIGHUP)
+	// or Ctrl+C at any point stops it and removes its data, rather than
+	// killing only this process and leaving the server running.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sig)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("starting nucladbd: %w", err)
 	}
@@ -78,16 +85,15 @@ func runQuickstart(args []string) error {
 		return err
 	}
 
-	fmt.Println("\nThat's the whole loop: insert, search, delete, batch-upsert all work the")
-	fmt.Println("same way against a real nucladbd.")
-	fmt.Printf("\nThe server is still running at %s. Try more commands, in another terminal:\n", grpcAddr)
+	fmt.Println("\nThat's the loop: insert vectors, then search them by similarity.")
+	fmt.Printf("\nThe server is still running: gRPC at %s, HTTP at http://%s.\n", grpcAddr, httpAddr)
+	fmt.Println("Try more commands in another terminal:")
 	fmt.Printf("  export NUCLADB_ADDR=%s\n", grpcAddr)
-	fmt.Println("  nucladb-cli ping")
+	fmt.Println("  nucladb-cli delete 2")
+	fmt.Printf("  curl -s http://%s/v1/search -d '{\"query\": [1,0,0,0], \"top_k\": 2}'\n", httpAddr)
 	fmt.Println("\nRun \"nucladb-cli <command> -h\" for flags, or see docs/cli.md.")
 	fmt.Println("Press Ctrl+C to stop the server.")
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig
 	fmt.Println("\nShutting the throwaway server down.")
 	return nil
