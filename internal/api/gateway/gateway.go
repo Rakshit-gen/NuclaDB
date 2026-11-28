@@ -165,7 +165,11 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		Id:       r.PathValue("id"),
 		TenantId: r.URL.Query().Get("tenant_id"),
 	})
-	writeResult(w, resp, err)
+	if err != nil {
+		writeResult(w, nil, err)
+		return
+	}
+	writeResult(w, map[string]bool{"deleted": resp.GetDeleted()}, nil)
 }
 
 // Filters is the short form, equality only. Where takes any operator:
@@ -215,7 +219,22 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.Search(r.Context(), &pb.SearchRequest{
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,
 	})
-	writeResult(w, resp, err)
+	if err != nil {
+		writeResult(w, nil, err)
+		return
+	}
+	// Written by hand: the generated struct's omitempty drops a score of 0,
+	// which is an exact match.
+	type match struct {
+		ID       string            `json:"id"`
+		Score    float32           `json:"score"`
+		Metadata map[string]string `json:"metadata,omitempty"`
+	}
+	matches := make([]match, len(resp.GetMatches()))
+	for i, m := range resp.GetMatches() {
+		matches[i] = match{m.GetId(), m.GetScore(), m.GetMetadata()}
+	}
+	writeResult(w, map[string]any{"matches": matches}, nil)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +273,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) count(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.Count(r.Context(), &pb.CountRequest{TenantId: r.URL.Query().Get("tenant_id")})
-	writeResult(w, resp, err)
+	if err != nil {
+		writeResult(w, nil, err)
+		return
+	}
+	writeResult(w, map[string]int64{"count": resp.GetCount()}, nil)
 }
 
 func (h *Handler) listTenants(w http.ResponseWriter, r *http.Request) {

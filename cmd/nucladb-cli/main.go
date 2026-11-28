@@ -393,6 +393,7 @@ func runInsert(addr string, args []string) error {
 type importItem struct {
 	ID       string            `json:"id"`
 	Values   []float32         `json:"values"`
+	Vector   []float32         `json:"vector"` // accepted as a synonym for values
 	Metadata map[string]string `json:"metadata"`
 	TenantID string            `json:"tenant_id"`
 }
@@ -420,6 +421,11 @@ func readItems(path string) ([]importItem, error) {
 		if err := dec.Decode(&items); err != nil {
 			return nil, fmt.Errorf("parsing %s: %w", path, err)
 		}
+		for i := range items {
+			if err := items[i].check(path, i+1); err != nil {
+				return nil, err
+			}
+		}
 		return items, nil
 	}
 	for n := 1; ; n++ {
@@ -429,8 +435,22 @@ func readItems(path string) ([]importItem, error) {
 		} else if err != nil {
 			return nil, fmt.Errorf("parsing %s, item %d: %w", path, n, err)
 		}
+		if err := it.check(path, n); err != nil {
+			return nil, err
+		}
 		items = append(items, it)
 	}
+}
+
+// check fills Values from Vector and rejects an item with neither.
+func (it *importItem) check(path string, n int) error {
+	if len(it.Values) == 0 {
+		it.Values = it.Vector
+	}
+	if len(it.Values) == 0 {
+		return fmt.Errorf("%s, item %d (id %q): no vector; give its numbers as \"vector\": [...]", path, n, it.ID)
+	}
+	return nil
 }
 
 // firstNonSpace peeks at the first byte that isn't white space.

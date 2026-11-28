@@ -116,9 +116,11 @@ Adds many vectors from a file, or from stdin with `-`. The file is a JSON
 array or JSON lines (one object per line):
 
 ```json
-{"id": "3", "values": [0.2, 0.2, 0.2]}
-{"id": "4", "values": [-0.5, 0.1, 0.9], "metadata": {"title": "four"}}
+{"id": "3", "vector": [0.2, 0.2, 0.2]}
+{"id": "4", "vector": [-0.5, 0.1, 0.9], "metadata": {"title": "four"}}
 ```
+
+`values` works in place of `vector`.
 
 | Flag      | Description                                                   |
 |-----------|------------------------------------------------------------------|

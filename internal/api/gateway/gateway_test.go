@@ -66,6 +66,9 @@ func TestRESTInsertSearchDelete(t *testing.T) {
 	if len(matches) != 1 {
 		t.Fatalf("search: expected 1 match, got %v", resp)
 	}
+	if m, _ := matches[0].(map[string]any); m["score"] != 0.0 {
+		t.Fatalf("search: an exact match should say score 0, got %v", matches[0])
+	}
 
 	code, resp = doJSON(t, h, "DELETE", "/v1/vectors/1", nil)
 	if code != 200 || resp["deleted"] != true {
@@ -73,7 +76,7 @@ func TestRESTInsertSearchDelete(t *testing.T) {
 	}
 	// Again: nothing left to delete, still not an error.
 	code, resp = doJSON(t, h, "DELETE", "/v1/vectors/1", nil)
-	if code != 200 || resp["deleted"] == true {
+	if code != 200 || resp["deleted"] != false {
 		t.Fatalf("second delete: code=%d resp=%v", code, resp)
 	}
 }

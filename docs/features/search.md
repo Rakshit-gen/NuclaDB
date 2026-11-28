@@ -66,7 +66,7 @@ against Qdrant's 122 MB. Building the index takes 0.40 s for NuclaDB and
 0.82 s for Qdrant.
 
 At 1M vectors the gap is wider: 1.6 to 2.3 times Qdrant's searches per
-second at the same recall ([README](../../README.md#benchmarks)).
+second at the same recall ([benchmarks](../benchmarks.md)).
 
 ## Under load
 

@@ -16,7 +16,7 @@ a file next to the tenant's data. Each search re-checks its best
 `3 x top_k` candidates against them, reading them from the file six at a
 time. It works with the cosine and l2 metrics, not dot.
 
-SIFT-1M against Qdrant, same harness as the [README](../../README.md#benchmarks),
+SIFT-1M against Qdrant, same harness as the [benchmarks](../benchmarks.md),
 measured 2026-11-28
 ([`bench/results-sift1m-sq8.md`](../../bench/results-sift1m-sq8.md)):
 
