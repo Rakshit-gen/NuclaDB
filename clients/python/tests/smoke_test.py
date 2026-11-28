@@ -174,13 +174,34 @@ def main() -> None:
                 assert {t.id: t for t in rest.list_tenants()}["full"].metric == DistanceMetric.L2
                 assert {t.id: t for t in rest.list_tenants()}["full"].open_error == ""
 
+                # Typed metadata reads back with its types, over both
+                # transports, whichever one wrote it.
+                db.create_tenant("typed", dim=2)
+                grpc_typed = Client(f"127.0.0.1:{grpc_port}", tenant_id="typed")
+                rest_typed = RestClient(f"http://127.0.0.1:{http_port}", tenant_id="typed")
+                grpc_typed.insert("1", [1, 0], {"year": 2024, "tags": ["go", "db"], "draft": False, "w": 0.25})
+                rest_typed.batch_upsert([("2", [0, 1], {"year": 2019, "tags": ["py"], "draft": True, "w": 1.5})])
+                for c in (grpc_typed, rest_typed):
+                    assert c.get("1")[1] == {"year": 2024, "tags": ["go", "db"], "draft": False, "w": 0.25}, c.get("1")
+                    assert c.get("2")[1] == {"year": 2019, "tags": ["py"], "draft": True, "w": 1.5}, c.get("2")
+                    assert [m.id for m in c.search([1, 0], filters={"tags": "db"})] == ["1"]
+                    assert [m.id for m in c.search([1, 0], filters={"draft": True})] == ["2"]
+                    assert [m.id for m in c.search([1, 0], filters={"year": 2024})] == ["1"]
+                    assert c.search([1, 0], filters={"tags": "db"})[0].metadata["year"] == 2024
+                assert [m.id for m in grpc_typed.search([1, 0], where=[("w", "gt", 1.0)])] == ["2"]
+                try:
+                    grpc_typed.insert("3", [1, 1], {"bad": {"nested": 1}})
+                    raise AssertionError("a nested object was accepted")
+                except ValueError:
+                    pass
+
         finally:
             proc.terminate()
             proc.wait(timeout=5)
 
         check_api_keys(bin_path, tmp)
         print("OK: insert, batch_upsert, search, filters, get, update_metadata, "
-              "list, count, tenant admin, delete and API keys all verified "
+              "list, count, tenant admin, typed metadata, delete and API keys all verified "
               "against a real nucladbd subprocess")
 
 

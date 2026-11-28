@@ -3,6 +3,8 @@ package gateway
 import (
 	"strings"
 
+	"github.com/Rakshit-gen/nucladb/internal/engine"
+
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -28,7 +30,11 @@ func protoJSON(m protoreflect.Message) map[string]any {
 		case fd.IsMap():
 			mm := map[string]any{}
 			v.Map().Range(func(k protoreflect.MapKey, mv protoreflect.Value) bool {
-				mm[k.String()] = protoValue(fd.MapValue(), mv)
+				if fd.Name() == "metadata" && fd.MapValue().Kind() == protoreflect.StringKind {
+					mm[k.String()] = engine.JSONValue(mv.String()) // typed values back as JSON types
+				} else {
+					mm[k.String()] = protoValue(fd.MapValue(), mv)
+				}
 				return true
 			})
 			out[string(fd.Name())] = mm

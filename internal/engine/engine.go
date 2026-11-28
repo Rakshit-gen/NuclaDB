@@ -35,6 +35,9 @@ const (
 
 // ErrMetadataTooLarge is returned when metadata has more than
 // MaxMetadataKeys keys or more than MaxMetadataBytes of keys and values.
+// ErrBadMetadata is returned for a malformed typed metadata value.
+var ErrBadMetadata = errors.New("engine: bad metadata")
+
 var ErrMetadataTooLarge = fmt.Errorf("engine: metadata is limited to %d keys and %d bytes", MaxMetadataKeys, MaxMetadataBytes)
 
 const (
@@ -1108,7 +1111,9 @@ func buildPostings(metadata map[uint64]map[string]string) map[string]map[uint64]
 	p := make(map[string]map[uint64]struct{})
 	for id, md := range metadata {
 		for k, v := range md {
-			addPosting(p, postingKey(k, v), id)
+			for _, s := range scalars(v) {
+				addPosting(p, postingKey(k, s), id)
+			}
 		}
 	}
 	return p
@@ -1129,10 +1134,12 @@ func (e *Engine) setMeta(id uint64, md map[string]string) {
 	e.metaMu.Lock()
 	defer e.metaMu.Unlock()
 	for k, v := range e.metadata[id] {
-		key := postingKey(k, v)
-		delete(e.postings[key], id)
-		if len(e.postings[key]) == 0 {
-			delete(e.postings, key)
+		for _, s := range scalars(v) {
+			key := postingKey(k, s)
+			delete(e.postings[key], id)
+			if len(e.postings[key]) == 0 {
+				delete(e.postings, key)
+			}
 		}
 	}
 	if len(md) == 0 {
@@ -1141,7 +1148,9 @@ func (e *Engine) setMeta(id uint64, md map[string]string) {
 	}
 	e.metadata[id] = cloneMetadata(md)
 	for k, v := range md {
-		addPosting(e.postings, postingKey(k, v), id)
+		for _, s := range scalars(v) {
+			addPosting(e.postings, postingKey(k, s), id)
+		}
 	}
 }
 
@@ -1328,6 +1337,9 @@ func validateMetadata(md map[string]string) error {
 	n := 0
 	for k, v := range md {
 		n += len(k) + len(v)
+		if err := checkValue(k, v); err != nil {
+			return err
+		}
 	}
 	if n > MaxMetadataBytes {
 		return ErrMetadataTooLarge

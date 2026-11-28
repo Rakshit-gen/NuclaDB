@@ -50,12 +50,14 @@ serves TLS.
 from nucladb import Client, DistanceMetric
 
 with Client("localhost:9090", tenant_id="docs") as db:
-    db.insert("1", [1.0, 0.0, 0.0, 0.0], metadata={"team": "search", "year": "2025"})
+    # metadata values: str, int, float, bool, or a list of str
+    db.insert("1", [1.0, 0.0, 0.0, 0.0], metadata={"team": "search", "year": 2025, "tags": ["go", "db"]})
     for match in db.search([1.0, 0.0, 0.0, 0.0], top_k=3):
         print(match.id, match.score, match.metadata)
 
     # where clauses: (key, op) or (key, op, value); all must match
     db.search([1.0, 0.0, 0.0, 0.0], where=[("year", "gte", 2024), ("team", "in", ["search", "ads"])])
+    db.search([1.0, 0.0, 0.0, 0.0], filters={"tags": "db"})  # any list item matches
 
     db.get("1")                                 # (vector, metadata), or None
     db.update_metadata("1", {"team": "infra"})  # replaces all metadata

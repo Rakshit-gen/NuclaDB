@@ -83,6 +83,27 @@ A one-minute run at 128 connections held 25,103 searches per second with
 zero errors. Past about 32 connections, more clients mostly add waiting
 time rather than throughput.
 
+## Metadata
+
+Each item's metadata is a set of keys with values of these types:
+
+| Type | JSON | Python | CLI |
+|---|---|---|---|
+| string | `"search"` | `"search"` | `team=search` |
+| number | `2024`, `0.5` | `2024`, `0.5` | `year:=2024` |
+| bool | `true` | `True` | `draft:=true` |
+| list of strings | `["go", "db"]` | `["go", "db"]` | `tags:='["go","db"]'` |
+
+Nested objects and `null` are refused; flatten a nested field into a
+dotted key such as `author.name`. Store a date as a number (Unix seconds)
+to filter it by range. Metadata written before version 0.4 is all
+strings and reads back unchanged.
+
+Over gRPC, `metadata` stays a string map. A string travels as itself and
+a typed value as the byte 0x1e, a type letter and the value: `n2024`,
+`btrue`, or `l` followed by the list items separated by the byte 0x1f.
+The Python client does this for you.
+
 ## Filters
 
 You can limit a search to items whose metadata matches, for example only
@@ -91,8 +112,14 @@ You can limit a search to items whose metadata matches, for example only
 ```sh
 curl -s localhost:8080/v1/search -d '{"query":[1,0,0,0],"top_k":5,
   "where":[{"key":"team","op":"eq","value":"search"},
-           {"key":"year","op":"gte","value":"2024"}]}'
+           {"key":"year","op":"gte","value":2024}]}'
 ```
+
+A list matches `eq` and `in` when any of its items does, and `ne` and
+`not_in` when none does, so `{"filters": {"tags": "db"}}` finds every item
+tagged `db`. `eq` on a number compares its shortest form, so `5` and `5.0`
+both match a stored 5. The range operators read strings that hold numbers
+as numbers too, as before.
 
 Operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte` and
 `exists`. When a filter matches only a few items (4,096 or fewer by

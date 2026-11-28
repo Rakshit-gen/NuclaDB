@@ -21,6 +21,7 @@ import (
 
 	site "github.com/Rakshit-gen/nucladb/docs/site"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
+	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
 
@@ -133,10 +134,10 @@ func (h *Handler) createTenant(w http.ResponseWriter, r *http.Request) {
 }
 
 type vectorJSON struct {
-	ID       string            `json:"id"`
-	Values   []float32         `json:"values"`
-	Metadata map[string]string `json:"metadata,omitempty"`
-	TenantID string            `json:"tenant_id,omitempty"`
+	ID       string          `json:"id"`
+	Values   []float32       `json:"values"`
+	Metadata engine.Metadata `json:"metadata,omitempty"`
+	TenantID string          `json:"tenant_id,omitempty"`
 }
 
 func (h *Handler) insert(w http.ResponseWriter, r *http.Request) {
@@ -178,19 +179,19 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 // {"key": "price", "op": "lt", "value": "10"} or
 // {"key": "tier", "op": "in", "values": ["pro", "team"]}.
 type searchJSON struct {
-	Query    []float32         `json:"query"`
-	TopK     int32             `json:"top_k"`
-	EfSearch int32             `json:"ef_search,omitempty"`
-	Filters  map[string]string `json:"filters,omitempty"`
-	Where    []whereJSON       `json:"where,omitempty"`
-	TenantID string            `json:"tenant_id,omitempty"`
+	Query    []float32                     `json:"query"`
+	TopK     int32                         `json:"top_k"`
+	EfSearch int32                         `json:"ef_search,omitempty"`
+	Filters  map[string]engine.FilterValue `json:"filters,omitempty"`
+	Where    []whereJSON                   `json:"where,omitempty"`
+	TenantID string                        `json:"tenant_id,omitempty"`
 }
 
 type whereJSON struct {
-	Key    string   `json:"key"`
-	Op     string   `json:"op"`
-	Value  string   `json:"value,omitempty"`
-	Values []string `json:"values,omitempty"`
+	Key    string               `json:"key"`
+	Op     string               `json:"op"`
+	Value  engine.FilterValue   `json:"value,omitempty"`
+	Values []engine.FilterValue `json:"values,omitempty"`
 }
 
 var filterOps = map[string]pb.FilterOp{
@@ -208,7 +209,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	}
 	filters := make([]*pb.MetadataFilter, 0, len(body.Filters))
 	for k, v := range body.Filters {
-		filters = append(filters, &pb.MetadataFilter{Key: k, Value: v})
+		filters = append(filters, &pb.MetadataFilter{Key: k, Value: string(v)})
 	}
 	for _, f := range body.Where {
 		op, ok := filterOps[f.Op]
@@ -216,7 +217,11 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "unknown filter op "+strconv.Quote(f.Op))
 			return
 		}
-		filters = append(filters, &pb.MetadataFilter{Key: f.Key, Op: op, Value: f.Value, Values: f.Values})
+		values := make([]string, len(f.Values))
+		for i, v := range f.Values {
+			values[i] = string(v)
+		}
+		filters = append(filters, &pb.MetadataFilter{Key: f.Key, Op: op, Value: string(f.Value), Values: values})
 	}
 	resp, err := h.svc.Search(r.Context(), &pb.SearchRequest{
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,
@@ -233,8 +238,8 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) updateMetadata(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Metadata map[string]string `json:"metadata"`
-		TenantID string            `json:"tenant_id,omitempty"`
+		Metadata engine.Metadata `json:"metadata"`
+		TenantID string          `json:"tenant_id,omitempty"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return

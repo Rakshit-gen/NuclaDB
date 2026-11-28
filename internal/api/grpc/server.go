@@ -641,7 +641,7 @@ func toStatus(err error) error {
 		errors.Is(err, hnsw.ErrNonFiniteVector),
 		errors.Is(err, engine.ErrZeroVector),
 		errors.Is(err, engine.ErrDefaultTenant), errors.Is(err, engine.ErrBadFilter),
-		errors.Is(err, engine.ErrBadIndexSpec), errors.Is(err, engine.ErrMetadataTooLarge),
+		errors.Is(err, engine.ErrBadIndexSpec), errors.Is(err, engine.ErrMetadataTooLarge), errors.Is(err, engine.ErrBadMetadata),
 		errors.Is(err, engine.ErrBatchTooLarge):
 		return status.Error(codes.InvalidArgument, plain(err))
 	case errors.Is(err, engine.ErrQuotaExceeded):

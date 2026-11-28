@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -442,5 +443,64 @@ func TestRootRedirectsToDocs(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != 302 || rec.Header().Get("Location") != "/docs" {
 		t.Fatalf("GET /: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestRESTTypedMetadata(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "docs", "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	for id, md := range map[string]map[string]any{
+		"1": {"year": 2024, "score": 0.5, "draft": false, "tags": []string{"go", "db"}, "title": "a"},
+		"2": {"year": 2019, "draft": true, "tags": []string{"py"}},
+	} {
+		if code, resp := doJSON(t, h, "POST", "/v1/vectors", map[string]any{"tenant_id": "docs", "id": id, "values": []float32{1, 0}, "metadata": md}); code != 200 {
+			t.Fatalf("insert %s: %d %v", id, code, resp)
+		}
+	}
+	code, resp := doJSON(t, h, "GET", "/v1/vectors/1?tenant_id=docs", nil)
+	if code != 200 {
+		t.Fatalf("get: %d %v", code, resp)
+	}
+	md := resp["vector"].(map[string]any)["metadata"].(map[string]any)
+	if md["year"] != float64(2024) || md["score"] != 0.5 || md["draft"] != false || md["title"] != "a" {
+		t.Fatalf("metadata came back as %#v", md)
+	}
+	if tags, _ := md["tags"].([]any); len(tags) != 2 || tags[0] != "go" {
+		t.Fatalf("tags came back as %#v", md["tags"])
+	}
+	ids := func(body map[string]any) []any {
+		t.Helper()
+		body["tenant_id"], body["query"], body["top_k"] = "docs", []float32{1, 0}, 10
+		code, resp := doJSON(t, h, "POST", "/v1/search", body)
+		if code != 200 {
+			t.Fatalf("search %v: %d %v", body, code, resp)
+		}
+		var out []any
+		for _, m := range resp["matches"].([]any) {
+			out = append(out, m.(map[string]any)["id"])
+		}
+		return out
+	}
+	for _, c := range []struct {
+		body map[string]any
+		want string
+	}{
+		{map[string]any{"filters": map[string]any{"tags": "db"}}, "[1]"},
+		{map[string]any{"filters": map[string]any{"draft": true}}, "[2]"},
+		{map[string]any{"filters": map[string]any{"year": 2024}}, "[1]"},
+		{map[string]any{"where": []map[string]any{{"key": "year", "op": "lt", "value": 2020}}}, "[2]"},
+		{map[string]any{"where": []map[string]any{{"key": "tags", "op": "in", "values": []string{"py", "rust"}}}}, "[2]"},
+	} {
+		if got := fmt.Sprint(ids(c.body)); got != c.want {
+			t.Errorf("search %v: got %s, want %s", c.body, got, c.want)
+		}
+	}
+	for _, bad := range []any{map[string]any{"a": 1}, nil, []any{1, 2}} {
+		code, resp := doJSON(t, h, "POST", "/v1/vectors", map[string]any{"tenant_id": "docs", "id": "3", "values": []float32{1, 0}, "metadata": map[string]any{"k": bad}})
+		if code != 400 {
+			t.Errorf("metadata value %v: %d %v, want 400", bad, code, resp)
+		}
 	}
 }

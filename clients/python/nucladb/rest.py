@@ -159,7 +159,7 @@ class RestClient:
         ]
 
     def batch_upsert(
-        self, vectors: Iterable[tuple[str, list[float], dict[str, str] | None]]
+        self, vectors: Iterable[tuple[str, list[float], dict | None]]
     ) -> int:
         """vectors is an iterable of (id, vector, metadata) tuples."""
         items = [
@@ -176,7 +176,7 @@ class RestClient:
         path = "/v1/vectors/" + urllib.parse.quote(id, safe="")
         return self._call("DELETE", path, query=self._tenant()).get("deleted", False)
 
-    def get(self, id: str) -> tuple[list[float], dict[str, str]] | None:
+    def get(self, id: str) -> tuple[list[float], dict] | None:
         """Returns (vector, metadata), or None if id isn't stored."""
         path = "/v1/vectors/" + urllib.parse.quote(id, safe="")
         try:
@@ -195,7 +195,7 @@ class RestClient:
         query: list[float],
         top_k: int = 10,
         ef_search: int = 0,
-        filters: dict[str, str] | None = None,
+        filters: dict | None = None,
     ) -> list[ScoredVector]:
         body = {"query": list(query), "top_k": top_k, **self._tenant()}
         if ef_search:

@@ -153,8 +153,9 @@ explores, trading speed for recall, and can be set per request.
 
 ### Metadata filtering
 
-Searches can be restricted to items whose metadata matches a set of
-conditions, such as `year >= 2024` or `team in (search, ads)`. Supported
+Metadata values can be strings, numbers, booleans or lists of strings
+such as tags. Searches can be restricted to items whose metadata matches
+a set of conditions, such as `year >= 2024` or `team in (search, ads)`. Supported
 operators are `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte` and
 `exists`. When a filter matches few items, those items are compared
 exactly, so selective filters still return a complete result.

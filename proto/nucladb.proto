@@ -74,6 +74,10 @@ message CreateTenantResponse {}
 message Vector {
   string id = 1;
   repeated float values = 2;
+  // A plain string is stored as itself. A typed value is 0x1e, a type
+  // letter and the value: "\x1en2024" (number), "\x1ebtrue" (bool), or
+  // "\x1el" and list items joined by 0x1f (list of strings). REST and the
+  // Python client convert to and from native JSON and Python values.
   map<string, string> metadata = 3;
   string tenant_id = 4;
 }

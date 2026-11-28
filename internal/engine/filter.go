@@ -67,23 +67,34 @@ func (f Filter) validate() error {
 	return nil
 }
 
+// match tests md against f. A list value matches eq, in and the numeric
+// ops when any of its items does, and ne and not_in when none does.
 func (f Filter) match(md map[string]string) bool {
 	v, ok := md[f.Key]
-	switch f.Op {
-	case OpEq:
-		return ok && v == f.Values[0]
-	case OpNe:
-		return !ok || v != f.Values[0]
-	case OpIn:
-		return ok && slices.Contains(f.Values, v)
-	case OpNotIn:
-		return !ok || !slices.Contains(f.Values, v)
-	case OpExists:
+	if f.Op == OpExists {
 		return ok
+	}
+	if !ok {
+		return f.Op == OpNe || f.Op == OpNotIn
+	}
+	any := slices.ContainsFunc(scalars(v), func(s string) bool { return f.matchOne(s) })
+	if f.Op == OpNe || f.Op == OpNotIn {
+		return !any
+	}
+	return any
+}
+
+// matchOne tests one value; ne and not_in are tested as eq and in.
+func (f Filter) matchOne(v string) bool {
+	switch f.Op {
+	case OpEq, OpNe:
+		return v == f.Values[0]
+	case OpIn, OpNotIn:
+		return slices.Contains(f.Values, v)
 	}
 	// Numeric comparison. A value that isn't a number never matches.
 	x, err := strconv.ParseFloat(v, 64)
-	if !ok || err != nil {
+	if err != nil {
 		return false
 	}
 	want, _ := strconv.ParseFloat(f.Values[0], 64)

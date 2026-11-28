@@ -102,7 +102,9 @@ created tenant "images": 512 dims, l2, sq8 index
 
 Adds a vector, or replaces the one with the same id. Ids are whole
 numbers. Metadata goes as `key=value` arguments after the vector (or as
-repeated `-meta key=value`).
+repeated `-meta key=value`). Use `key:=value` for a JSON value: a number
+(`year:=2024`), a bool (`draft:=true`) or a list of strings
+(`tags:='["go","db"]'`).
 
 ```
 $ nucladb-cli insert 1 0.1,0.2,0.3 title=hello -tenant docs

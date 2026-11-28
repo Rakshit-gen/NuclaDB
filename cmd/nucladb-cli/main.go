@@ -29,6 +29,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
 
@@ -236,9 +237,12 @@ func parseVector(s string) ([]float32, error) {
 	return out, nil
 }
 
-func parseKV(pairs []string) map[string]string {
+// parseKV reads key=value pairs, where value is a string, and
+// key:=value pairs, where value is JSON: year:=2024, draft:=true,
+// tags:='["go","db"]'.
+func parseKV(pairs []string) (map[string]string, error) {
 	if len(pairs) == 0 {
-		return nil
+		return nil, nil
 	}
 	m := make(map[string]string, len(pairs))
 	for _, p := range pairs {
@@ -246,9 +250,37 @@ func parseKV(pairs []string) map[string]string {
 		if !ok {
 			continue
 		}
+		if typed, found := strings.CutSuffix(k, ":"); found {
+			s, err := engine.ValueFromJSON(json.RawMessage(v))
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", p, err)
+			}
+			k, v = typed, s
+		}
 		m[k] = v
 	}
-	return m
+	return m, nil
+}
+
+// filterKV reads -filter pairs. key:=value is accepted the same as
+// key=value, since filters compare the text form ("2024", "true").
+func filterKV(pairs []string) (map[string]string, error) {
+	m := make(map[string]string, len(pairs))
+	for _, p := range pairs {
+		k, v, ok := strings.Cut(p, "=")
+		if !ok {
+			continue
+		}
+		if typed, found := strings.CutSuffix(k, ":"); found {
+			var f engine.FilterValue
+			if err := f.UnmarshalJSON([]byte(v)); err != nil {
+				return nil, fmt.Errorf("%s: %w", p, err)
+			}
+			k, v = typed, string(f)
+		}
+		m[k] = v
+	}
+	return m, nil
 }
 
 // kvArgs checks that every positional argument is key=value.
@@ -261,7 +293,8 @@ func kvArgs(pos []string) ([]string, error) {
 	return pos, nil
 }
 
-// metaString formats metadata as sorted key=value pairs.
+// metaString formats metadata as sorted key=value pairs, typed values
+// as JSON (year=2024 tags=["go","db"]).
 func metaString(m map[string]string) string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -270,7 +303,12 @@ func metaString(m map[string]string) string {
 	sort.Strings(keys)
 	parts := make([]string, len(keys))
 	for i, k := range keys {
-		parts[i] = k + "=" + m[k]
+		v := m[k]
+		if kind, _, _ := engine.Decode(v); kind != engine.KindString {
+			b, _ := json.Marshal(engine.JSONValue(v))
+			v = string(b)
+		}
+		parts[i] = k + "=" + v
 	}
 	return strings.Join(parts, " ")
 }
@@ -384,7 +422,11 @@ func runInsert(addr string, args []string) error {
 	meta = append(meta, extra...)
 
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
-		req := &pb.InsertRequest{Vector: &pb.Vector{Id: idv, Values: values, Metadata: parseKV(meta), TenantId: *tenant}}
+		md, err := parseKV(meta)
+		if err != nil {
+			return err
+		}
+		req := &pb.InsertRequest{Vector: &pb.Vector{Id: idv, Values: values, Metadata: md, TenantId: *tenant}}
 		resp, err := c.Insert(ctx, req)
 		if autoCreateTenant(ctx, c, err, *tenant, len(values)) {
 			resp, err = c.Insert(ctx, req)
@@ -402,11 +444,11 @@ func runInsert(addr string, args []string) error {
 
 // importItem is one vector in an import file.
 type importItem struct {
-	ID       string            `json:"id"`
-	Values   []float32         `json:"values"`
-	Vector   []float32         `json:"vector"` // accepted as a synonym for values
-	Metadata map[string]string `json:"metadata"`
-	TenantID string            `json:"tenant_id"`
+	ID       string          `json:"id"`
+	Values   []float32       `json:"values"`
+	Vector   []float32       `json:"vector"` // accepted as a synonym for values
+	Metadata engine.Metadata `json:"metadata"`
+	TenantID string          `json:"tenant_id"`
 }
 
 // readItems reads a JSON array of items, or one item per line (JSON
@@ -566,7 +608,11 @@ func runSearch(addr string, args []string) error {
 	}
 
 	var pbFilters []*pb.MetadataFilter
-	for k, v := range parseKV(filters) {
+	fkv, err := filterKV(filters)
+	if err != nil {
+		return err
+	}
+	for k, v := range fkv {
 		pbFilters = append(pbFilters, &pb.MetadataFilter{Key: k, Value: v})
 	}
 	for _, w := range where {
@@ -586,9 +632,9 @@ func runSearch(addr string, args []string) error {
 		}
 		if *jsonOut {
 			type match struct {
-				ID       string            `json:"id"`
-				Score    float32           `json:"score"`
-				Metadata map[string]string `json:"metadata,omitempty"`
+				ID       string          `json:"id"`
+				Score    float32         `json:"score"`
+				Metadata engine.Metadata `json:"metadata,omitempty"`
 			}
 			matches := make([]match, 0, len(resp.GetMatches()))
 			for _, m := range resp.GetMatches() {

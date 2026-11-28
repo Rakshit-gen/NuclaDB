@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import IntEnum
 from typing import Iterable
 
@@ -85,11 +86,72 @@ def _api_key(k) -> APIKey:
     )
 
 
+# Over gRPC, a typed metadata value travels as a string: 0x1e, a type
+# letter (n, b or l) and the value, with list items split by 0x1f. Plain
+# strings travel as themselves. See Vector.metadata in nucladb.proto.
+_MARK, _SEP = "\x1e", "\x1f"
+
+
+def _num_text(x) -> str:
+    """The server's canonical text for a number: 5 for 5.0, 0.1, 1e+21."""
+    if isinstance(x, int):
+        return str(x)
+    if x != x or x in (float("inf"), float("-inf")):
+        raise ValueError("metadata numbers must be finite")
+    if abs(x) >= 1e21:
+        return repr(x)
+    t = format(Decimal(repr(x)), "f")
+    return t.rstrip("0").rstrip(".") if "." in t else t
+
+
+def _filter_text(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return _num_text(v)
+    return str(v)
+
+
+def _encode_meta(md: dict | None) -> dict[str, str]:
+    out = {}
+    for k, v in (md or {}).items():
+        if isinstance(v, bool):
+            out[k] = _MARK + "b" + ("true" if v else "false")
+        elif isinstance(v, (int, float)):
+            out[k] = _MARK + "n" + _num_text(v)
+        elif isinstance(v, (list, tuple)):
+            if not all(isinstance(i, str) and _MARK not in i and _SEP not in i for i in v):
+                raise ValueError(f"metadata {k!r}: a list can only hold strings")
+            out[k] = _MARK + "l" + _SEP.join(v)
+        elif isinstance(v, str):
+            if v.startswith(_MARK):
+                raise ValueError(f"metadata {k!r}: a string can't start with 0x1e")
+            out[k] = v
+        else:
+            raise ValueError(f"metadata {k!r}: {type(v).__name__} isn't a string, number, bool or list of strings")
+    return out
+
+
+def _decode_meta(md) -> dict:
+    out = {}
+    for k, v in md.items():
+        if not v.startswith(_MARK) or len(v) < 2:
+            out[k] = v
+        elif v[1] == "n":
+            body = v[2:]
+            out[k] = float(body) if any(c in body for c in ".eE") else int(body)
+        elif v[1] == "b":
+            out[k] = v[2:] == "true"
+        else:
+            out[k] = v[2:].split(_SEP) if v[2:] else []
+    return out
+
+
 @dataclass
 class ScoredVector:
     id: str
     score: float
-    metadata: dict[str, str]
+    metadata: dict
 
 
 class _Defaults(grpc.UnaryUnaryClientInterceptor):
@@ -239,7 +301,7 @@ class Client:
         self._stub.RevokeAPIKey(pb.RevokeAPIKeyRequest(id=id))
 
     def insert(
-        self, id: str, vector: list[float], metadata: dict[str, str] | None = None
+        self, id: str, vector: list[float], metadata: dict | None = None
     ) -> str:
         resp = self._stub.Insert(
             pb.InsertRequest(vector=self._vector(id, vector, metadata))
@@ -247,7 +309,7 @@ class Client:
         return resp.id
 
     def batch_upsert(
-        self, vectors: Iterable[tuple[str, list[float], dict[str, str] | None]]
+        self, vectors: Iterable[tuple[str, list[float], dict | None]]
     ) -> int:
         """vectors is an iterable of (id, vector, metadata) tuples."""
         resp = self._stub.BatchUpsert(
@@ -266,7 +328,7 @@ class Client:
         )
         return resp.deleted
 
-    def get(self, id: str) -> tuple[list[float], dict[str, str]] | None:
+    def get(self, id: str) -> tuple[list[float], dict] | None:
         """Returns (vector, metadata), or None if id isn't stored."""
         try:
             resp = self._stub.Get(pb.GetRequest(id=id, tenant_id=self.tenant_id))
@@ -274,12 +336,12 @@ class Client:
             if "tenant not found" not in e.message:
                 return None
             raise
-        return list(resp.vector.values), dict(resp.vector.metadata)
+        return list(resp.vector.values), _decode_meta(resp.vector.metadata)
 
-    def update_metadata(self, id: str, metadata: dict[str, str]) -> None:
+    def update_metadata(self, id: str, metadata: dict) -> None:
         """Replaces id's metadata without touching its vector."""
         self._stub.UpdateMetadata(
-            pb.UpdateMetadataRequest(id=id, metadata=metadata, tenant_id=self.tenant_id)
+            pb.UpdateMetadataRequest(id=id, metadata=_encode_meta(metadata), tenant_id=self.tenant_id)
         )
 
     def list(self, page_size: int = 0) -> Iterable[str]:
@@ -303,23 +365,23 @@ class Client:
         top_k: int = 10,
         metric: DistanceMetric = DistanceMetric.UNSPECIFIED,
         ef_search: int = 0,
-        filters: dict[str, str] | None = None,
+        filters: dict | None = None,
         where: Iterable[tuple] = (),
     ) -> list[ScoredVector]:
         """filters are key=value matches. where takes (key, op) or
         (key, op, value) tuples, op one of eq, ne, in, not_in, gt, gte, lt,
         lte, exists; value is a list for in and not_in. Every filter has
         to match."""
-        clauses = [pb.MetadataFilter(key=k, value=v) for k, v in (filters or {}).items()]
+        clauses = [pb.MetadataFilter(key=k, value=_filter_text(v)) for k, v in (filters or {}).items()]
         for key, op, *rest in where:
             if op not in _FILTER_OPS:
                 raise ValueError(f"unknown filter op {op!r}")
             value = rest[0] if rest else None
             clause = pb.MetadataFilter(key=key, op=_FILTER_OPS[op])
             if isinstance(value, (list, tuple)):
-                clause.values.extend(str(v) for v in value)
+                clause.values.extend(_filter_text(v) for v in value)
             elif value is not None:
-                clause.value = str(value)
+                clause.value = _filter_text(value)
             clauses.append(clause)
         resp = self._stub.Search(
             pb.SearchRequest(
@@ -332,16 +394,16 @@ class Client:
             )
         )
         return [
-            ScoredVector(id=m.id, score=m.score, metadata=dict(m.metadata))
+            ScoredVector(id=m.id, score=m.score, metadata=_decode_meta(m.metadata))
             for m in resp.matches
         ]
 
     def _vector(
-        self, id: str, values: list[float], metadata: dict[str, str] | None
+        self, id: str, values: list[float], metadata: dict | None
     ) -> pb.Vector:
         return pb.Vector(
             id=id,
             values=values,
-            metadata=metadata or {},
+            metadata=_encode_meta(metadata),
             tenant_id=self.tenant_id,
         )

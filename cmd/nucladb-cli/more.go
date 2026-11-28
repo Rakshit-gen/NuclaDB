@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
 
@@ -81,7 +82,7 @@ func runGet(addr string, args []string) error {
 		}
 		v := resp.GetVector()
 		if *jsonOut {
-			return printJSON(map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": v.GetMetadata()})
+			return printJSON(map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": engine.Metadata(v.GetMetadata())})
 		}
 		fmt.Printf("id:       %s\nvector:   %v\nmetadata: %s\n", v.GetId(), v.GetValues(), metaString(v.GetMetadata()))
 		return nil
@@ -108,7 +109,11 @@ func runUpdateMetadata(addr string, args []string) error {
 	}
 	meta = append(meta, extra...)
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
-		if _, err := c.UpdateMetadata(ctx, &pb.UpdateMetadataRequest{Id: idv, Metadata: parseKV(meta), TenantId: *tenant}); err != nil {
+		md, err := parseKV(meta)
+		if err != nil {
+			return err
+		}
+		if _, err := c.UpdateMetadata(ctx, &pb.UpdateMetadataRequest{Id: idv, Metadata: md, TenantId: *tenant}); err != nil {
 			return err
 		}
 		fmt.Printf("updated id=%s\n", idv)
