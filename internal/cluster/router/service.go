@@ -95,9 +95,12 @@ func (s *Service) numShards() (int, error) {
 
 // retryable is a failure a call to the shard's next leader may not have:
 // the node is down, or it isn't (or is no longer) the shard's leader.
+// Nodes before 0.3 said "doesn't lead shard" with FailedPrecondition,
+// which now also means a full quota, and that one is final.
 func retryable(err error) bool {
-	c := status.Code(err)
-	return c == codes.Unavailable || c == codes.FailedPrecondition
+	st := status.Convert(err)
+	return st.Code() == codes.Unavailable ||
+		(st.Code() == codes.FailedPrecondition && strings.Contains(st.Message(), "doesn't lead shard"))
 }
 
 // onShard runs call against shard's current leader, resolving the leader
@@ -114,16 +117,31 @@ func (s *Service) onShard(ctx context.Context, shard int, call func(pb.NuclaDBCl
 		} else {
 			err = call(c)
 		}
-		if err == nil || !retryable(err) || time.Now().After(deadline) {
+		if err == nil || !retryable(err) {
 			return err
+		}
+		if time.Now().After(deadline) {
+			return gaveUp(shard, err)
 		}
 		select {
 		case <-ctx.Done():
-			return err
+			return gaveUp(shard, err)
 		case <-time.After(wait):
 		}
 		wait = min(2*wait, 500*time.Millisecond)
 	}
+}
+
+// gaveUp is the error for a shard whose leader couldn't be reached in
+// time. It says what the caller needs to decide: a write sent there may
+// or may not have been applied, and since every write is an idempotent
+// upsert, delete or metadata replace, retrying is safe.
+func gaveUp(shard int, err error) error {
+	msg := status.Convert(err).Message()
+	if strings.Contains(msg, "retrying it is safe") {
+		return status.Error(codes.Unavailable, msg)
+	}
+	return status.Errorf(codes.Unavailable, "shard %d has no reachable leader (%s); a write may or may not have been applied, and retrying it is safe", shard, msg)
 }
 
 func (s *Service) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertResponse, error) {

@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -54,5 +57,16 @@ func TestReadItemsVectorField(t *testing.T) {
 	}
 	if _, err := readItems(write("b.json", `[{"id":"1","vec":[1,2]}]`)); err == nil || !strings.Contains(err.Error(), "no vector") {
 		t.Fatalf("want a no-vector error, got %v", err)
+	}
+}
+
+func TestConnFailureOnlyForConnections(t *testing.T) {
+	dial := status.Error(codes.Unavailable, `connection error: desc = "transport: Error while dialing: dial tcp 127.0.0.1:1: connect: connection refused"`)
+	shard := status.Error(codes.Unavailable, "shard 2 has no reachable leader (this node doesn't lead shard 2); a write may or may not have been applied, and retrying it is safe")
+	if !connFailure(dial) {
+		t.Error("dial failure not recognized")
+	}
+	if connFailure(shard) {
+		t.Error("a server's Unavailable answer was treated as a connection failure")
 	}
 }

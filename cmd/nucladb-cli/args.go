@@ -113,6 +113,23 @@ func hint(err error) string {
 	return ""
 }
 
+// connFailure reports whether err means this client couldn't connect,
+// as opposed to a server answering Unavailable for something behind it,
+// such as a cluster shard whose leader is down.
+func connFailure(err error) bool {
+	st, ok := status.FromError(err)
+	if !ok || st.Code() != codes.Unavailable {
+		return false
+	}
+	msg := st.Message()
+	for _, s := range []string{"connection error", "transport:", "dial tcp", "no such host", "connection refused"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
 // errorText is err without gRPC's "rpc error: code = X desc =" prefix.
 func errorText(err error) string {
 	if st, ok := status.FromError(err); ok {

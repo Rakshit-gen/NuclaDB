@@ -174,7 +174,9 @@ func (m *Member) BeforeWrite(tenantID string) error {
 	}
 	st := m.state.Load()
 	if st == nil || st.ShardLeader[shard] != m.cfg.Self.ID {
-		return status.Errorf(codes.FailedPrecondition, "this node doesn't lead shard %d", shard)
+		// Unavailable, not FailedPrecondition: it clears once the caller
+		// finds the new leader, and FailedPrecondition means it won't.
+		return status.Errorf(codes.Unavailable, "this node doesn't lead shard %d", shard)
 	}
 	if st.Moving[shard] != "" {
 		return status.Errorf(codes.Unavailable, "shard %d is moving to %s", shard, st.Moving[shard])

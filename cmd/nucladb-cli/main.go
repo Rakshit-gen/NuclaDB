@@ -120,7 +120,7 @@ func main() {
 	}
 
 	if err != nil {
-		if status.Code(err) == codes.Unavailable {
+		if connFailure(err) {
 			fmt.Fprintf(os.Stderr, "nucladb-cli: can't reach a server at %s.\n", addr)
 			fmt.Fprintln(os.Stderr, "  Start one with \"nucladbd\" (data goes to ./data),")
 			fmt.Fprintln(os.Stderr, "  or try \"nucladb-cli quickstart\" for a throwaway one.")
