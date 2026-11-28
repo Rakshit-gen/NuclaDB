@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"syscall"
@@ -171,6 +173,8 @@ func main() {
 			log.Printf("nucladbd: tracing shutdown: %v", err)
 		}
 	}()
+
+	go returnIdleMemory()
 
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
@@ -461,6 +465,19 @@ func periodicMetricsRefresh(store *engine.Store, metrics *telemetry.Metrics, int
 			seen = current
 		case <-stop:
 			return
+		}
+	}
+}
+
+// returnIdleMemory hands freed heap back to the OS once it piles up. A
+// bulk load leaves well over 100 MB of freed heap at 1M vectors, which Go
+// otherwise keeps for minutes and which counts toward resident memory.
+func returnIdleMemory() {
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/free:bytes"}}
+	for range time.Tick(10 * time.Second) {
+		metrics.Read(sample)
+		if sample[0].Value.Kind() == metrics.KindUint64 && sample[0].Value.Uint64() > 64<<20 {
+			debug.FreeOSMemory()
 		}
 	}
 }

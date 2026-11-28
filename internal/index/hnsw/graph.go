@@ -564,7 +564,7 @@ func (g *Graph) greedyClosest(entry uint32, entryDist float32, query []float32, 
 	for improved {
 		improved = false
 		for _, nbrID := range g.links(best, l) {
-			d := g.dist(query, g.vec(nbrID))
+			d := g.score(query, nbrID)
 			if d < bestDist {
 				bestDist = d
 				best = nbrID
@@ -577,10 +577,12 @@ func (g *Graph) greedyClosest(entry uint32, entryDist float32, query []float32, 
 
 // visitedSet marks slots seen during one traversal. A slot is visited when
 // marks[slot] == gen, so starting a new traversal is gen++ rather than
-// clearing anything; this is hnswlib's VisitedList.
+// clearing anything; this is hnswlib's VisitedList. Marks are 16 bits, as
+// in hnswlib: one set per search thread costs 2.5 bytes per vector, and
+// the clear on wraparound comes once every 65,535 searches.
 type visitedSet struct {
-	marks []uint32
-	gen   uint32
+	marks []uint16
+	gen   uint16
 	fresh []uint32 // scratch for searchLayer's per-node neighbor batch
 	// searchLayer's heaps, kept so their backing arrays are reused instead
 	// of regrown from empty on every call.
@@ -591,7 +593,7 @@ type visitedSet struct {
 
 func (v *visitedSet) reset(n int) {
 	if len(v.marks) < n {
-		v.marks = make([]uint32, n+n/4)
+		v.marks = make([]uint16, n+n/4)
 		v.gen = 0
 	}
 	v.gen++

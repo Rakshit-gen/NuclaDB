@@ -37,3 +37,17 @@ func TestHeaps(t *testing.T) {
 		}
 	}
 }
+
+// TestVisitedWraps runs a visited set past its 16-bit generation counter.
+func TestVisitedWraps(t *testing.T) {
+	var v visitedSet
+	for i := 0; i < 70000; i++ {
+		v.reset(8)
+		if v.visit(3) {
+			t.Fatalf("reset %d: slot 3 already marked", i)
+		}
+		if !v.visit(3) {
+			t.Fatalf("reset %d: mark lost", i)
+		}
+	}
+}
