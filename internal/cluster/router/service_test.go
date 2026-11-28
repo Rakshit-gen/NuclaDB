@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"net"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -128,8 +129,31 @@ func TestServiceRoutesToShardTenants(t *testing.T) {
 	if _, err := down.Search(ctx, &pb.SearchRequest{Query: []float32{0, 0, 0, 0}, TopK: 1}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("search with a shard down: %v, want Unavailable", err)
 	}
-	if _, err := svc.Get(ctx, &pb.GetRequest{Id: "x"}); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("bad id: %v", err)
+	if _, err := svc.Get(ctx, &pb.GetRequest{Id: ""}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("empty id: %v", err)
+	}
+
+	// String ids route, read, list and search by their own name.
+	for _, id := range []string{"doc-a", "doc-b", "9f86d081-884c-4d63-a45b-7ea5c2d1e1f0"} {
+		if _, err := svc.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: id, Values: []float32{9, 9, 9, 9}, TenantId: "acme"}}); err != nil {
+			t.Fatalf("insert %q: %v", id, err)
+		}
+	}
+	if got, err := svc.Get(ctx, &pb.GetRequest{Id: "doc-b", TenantId: "acme"}); err != nil || got.GetVector().GetId() != "doc-b" {
+		t.Fatalf("get doc-b: %v %v", got, err)
+	}
+	res, err = svc.Search(ctx, &pb.SearchRequest{Query: []float32{9, 9, 9, 9}, TopK: 3, TenantId: "acme"})
+	if err != nil || len(res.GetMatches()) != 3 {
+		t.Fatalf("string id search: %v %v", res, err)
+	}
+	for _, m := range res.GetMatches() {
+		if _, err := strconv.ParseUint(m.GetId(), 10, 64); err == nil {
+			t.Fatalf("search returned the internal number %s instead of the string id", m.GetId())
+		}
+	}
+	page, err := svc.List(ctx, &pb.ListRequest{TenantId: "acme"})
+	if err != nil || len(page.GetIds()) != 8 || !slices.Contains(page.GetIds(), "doc-a") {
+		t.Fatalf("acme list: %v %v", page.GetIds(), err)
 	}
 }
 

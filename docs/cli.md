@@ -100,8 +100,8 @@ created tenant "images": 512 dims, l2, sq8 index
 
 ## `insert <id> <vector> [key=value ...]`
 
-Adds a vector, or replaces the one with the same id. Ids are whole
-numbers. Metadata goes as `key=value` arguments after the vector (or as
+Adds a vector, or replaces the one with the same id. An id is any
+string up to 512 bytes, such as `42`, a UUID or `docs/intro.md#3`. Metadata goes as `key=value` arguments after the vector (or as
 repeated `-meta key=value`). Use `key:=value` for a JSON value: a number
 (`year:=2024`), a bool (`draft:=true`) or a list of strings
 (`tags:='["go","db"]'`).

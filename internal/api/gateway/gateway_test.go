@@ -101,10 +101,10 @@ func TestRESTBatchUpsert(t *testing.T) {
 func TestRESTBadRequest(t *testing.T) {
 	h := newTestHandler(t)
 	code, resp := doJSON(t, h, "POST", "/v1/vectors", map[string]any{
-		"id": "not-a-number", "values": []float32{1, 0, 0, 0},
+		"id": "", "values": []float32{1, 0, 0, 0},
 	})
 	if code != 400 {
-		t.Fatalf("expected 400 for a non-numeric id, got %d (%v)", code, resp)
+		t.Fatalf("expected 400 for an empty id, got %d (%v)", code, resp)
 	}
 }
 

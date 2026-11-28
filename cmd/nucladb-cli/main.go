@@ -392,7 +392,7 @@ func autoCreateTenant(ctx context.Context, c pb.NuclaDBClient, err error, tenant
 
 func runInsert(addr string, args []string) error {
 	fs := flag.NewFlagSet("insert", flag.ExitOnError)
-	id := fs.String("id", "", "vector id, a whole number (or the first argument)")
+	id := fs.String("id", "", "vector id: any string up to 512 bytes (or the first argument)")
 	vec := fs.String("vector", "", "numbers like 0.1,0.2,0.3 (or the second argument)")
 	tenant := fs.String("tenant", "", "tenant to write to; created if it doesn't exist (default: \"default\")")
 	var meta kvFlags

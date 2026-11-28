@@ -237,6 +237,9 @@ func (e *Engine) Insert(id uint64, vector []float32, metadata map[string]string)
 	if err := validateMetadata(metadata); err != nil {
 		return err
 	}
+	if err := e.checkOwner(id, metadata); err != nil {
+		return err
+	}
 	var extra []byte
 	if len(metadata) > 0 {
 		b, err := json.Marshal(metadata)
@@ -344,6 +347,9 @@ func (e *Engine) InsertBatch(items []InsertItem) error {
 		if err := validateMetadata(it.Metadata); err != nil {
 			return err
 		}
+		if err := e.checkOwner(it.ID, it.Metadata); err != nil {
+			return err
+		}
 	}
 
 	records := make([]wal.Record, len(items))
@@ -417,6 +423,9 @@ func (e *Engine) UpdateMetadata(id uint64, metadata map[string]string) error {
 	}
 	if e.CountNew([]uint64{id}) == 1 {
 		return ErrNotFound
+	}
+	if err := e.checkOwner(id, metadata); err != nil {
+		return err
 	}
 	var extra []byte
 	if len(metadata) > 0 {

@@ -79,6 +79,13 @@ results: [`bench/results-loadtest.md`](../../bench/results-loadtest.md).
 - A single request or gRPC message can be up to 64 MiB
   (`-max-message-bytes`).
 - `top_k` is capped at 1,000 and `ef_search` at 10,000.
+- An id is any string of 1 to 512 bytes. A whole number such as `42` is
+  stored as that number. Any other string is stored under a 64-bit hash
+  of it, with the string kept alongside. If two different ids ever hash
+  to the same value, the second write fails with `AlreadyExists` instead
+  of replacing the first; with a million string ids in a tenant the
+  chance of that is about 5 in 100 million. `list` returns string ids in
+  hash order, not alphabetical order.
 
 ## Watching it run
 

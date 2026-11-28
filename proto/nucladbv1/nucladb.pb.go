@@ -325,9 +325,12 @@ func (*CreateTenantResponse) Descriptor() ([]byte, []int) {
 }
 
 type Vector struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Values []float32              `protobuf:"fixed32,2,rep,packed,name=values,proto3" json:"values,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Any string of 1 to 512 bytes: "42", a UUID, "docs/intro.md#3". A
+	// whole number is stored as that number, so ids written before string
+	// ids existed are unchanged.
+	Id     string    `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Values []float32 `protobuf:"fixed32,2,rep,packed,name=values,proto3" json:"values,omitempty"`
 	// A plain string is stored as itself. A typed value is 0x1e, a type
 	// letter and the value: "\x1en2024" (number), "\x1ebtrue" (bool), or
 	// "\x1el" and list items joined by 0x1f (list of strings). REST and the

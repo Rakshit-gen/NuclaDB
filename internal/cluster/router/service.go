@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
 
@@ -77,10 +78,12 @@ func NewService(resolver ShardResolver, opts ...grpc.DialOption) *Service {
 // Close closes every pooled connection.
 func (s *Service) Close() error { return s.r.Close() }
 
+// parseID is the engine number id routes by (see engine.ParseID). The
+// shard gets the id as given and does the rest.
 func parseID(id string) (uint64, error) {
-	n, err := strconv.ParseUint(id, 10, 64)
+	n, _, err := engine.ParseID(id)
 	if err != nil {
-		return 0, status.Errorf(codes.InvalidArgument, "id must be a decimal uint64, got %q", id)
+		return 0, status.Error(codes.InvalidArgument, err.Error())
 	}
 	return n, nil
 }
@@ -277,7 +280,7 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (*pb.Search
 	}
 	out := make([]*pb.ScoredVector, len(matches))
 	for i, m := range matches {
-		out[i] = &pb.ScoredVector{Id: strconv.FormatUint(m.ID, 10), Score: m.Score, Metadata: m.Metadata}
+		out[i] = &pb.ScoredVector{Id: m.Key, Score: m.Score, Metadata: m.Metadata}
 	}
 	return &pb.SearchResponse{Matches: out}, nil
 }
@@ -342,6 +345,7 @@ func (s *Service) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespon
 	}
 	var mu sync.Mutex
 	var ids []uint64
+	keys := map[uint64]string{}
 	more := false
 	err := s.eachShard(ctx, func(shard int, c pb.NuclaDBClient) error {
 		resp, err := c.List(ctx, &pb.ListRequest{TenantId: ShardTenant(req.GetTenantId(), shard), PageToken: req.GetPageToken(), PageSize: req.GetPageSize()})
@@ -352,11 +356,12 @@ func (s *Service) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespon
 		defer mu.Unlock()
 		more = more || resp.GetNextPageToken() != ""
 		for _, id := range resp.GetIds() {
-			n, err := strconv.ParseUint(id, 10, 64)
+			n, _, err := engine.ParseID(id)
 			if err != nil {
 				return status.Errorf(codes.Internal, "shard %d listed id %q", shard, id)
 			}
 			ids = append(ids, n)
+			keys[n] = id
 		}
 		return nil
 	})
@@ -369,7 +374,7 @@ func (s *Service) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespon
 	}
 	resp := &pb.ListResponse{Ids: make([]string, len(ids))}
 	for i, id := range ids {
-		resp.Ids[i] = strconv.FormatUint(id, 10)
+		resp.Ids[i] = keys[id]
 	}
 	if more && len(ids) > 0 {
 		resp.NextPageToken = strconv.FormatUint(ids[len(ids)-1]+1, 10)

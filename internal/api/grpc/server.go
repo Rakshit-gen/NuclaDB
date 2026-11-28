@@ -158,13 +158,31 @@ const (
 	MaxEf   = 10000
 )
 
-func parseID(s string) (uint64, error) {
-	id, err := strconv.ParseUint(s, 10, 64)
+// parseID maps an API id to the engine's number and the owner string a
+// stored vector there must carry (see engine.ParseID).
+func parseID(s string) (uint64, string, error) {
+	id, owner, err := engine.ParseID(s)
 	if err != nil {
-		return 0, status.Errorf(codes.InvalidArgument, "id must be a decimal uint64, got %q", s)
+		return 0, "", status.Error(codes.InvalidArgument, err.Error())
 	}
-	return id, nil
+	return id, owner, nil
 }
+
+// writeMeta is md as stored for a write to an id with this owner. Keys
+// starting with 0x1e are reserved for the server.
+func writeMeta(md map[string]string, owner string) (map[string]string, error) {
+	for k := range md {
+		if strings.HasPrefix(k, "\x1e") {
+			return nil, status.Errorf(codes.InvalidArgument, "metadata key %q: keys can't start with the byte 0x1e", k)
+		}
+	}
+	return engine.WithOwner(md, owner), nil
+}
+
+// ownedBy reports whether a stored vector's metadata says it belongs to
+// the API id with this owner, as opposed to a different id that hashes
+// to the same number.
+func ownedBy(md map[string]string, owner string) bool { return md[engine.IDKey] == owner }
 
 func (s *Server) CreateTenant(ctx context.Context, req *pb.CreateTenantRequest) (*pb.CreateTenantResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), true); err != nil {
@@ -206,12 +224,16 @@ func (s *Server) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertR
 	if s.routed(v.GetTenantId()) {
 		return s.cluster.Insert(forward(ctx), req)
 	}
-	id, err := parseID(v.GetId())
+	id, owner, err := parseID(v.GetId())
+	if err != nil {
+		return nil, err
+	}
+	md, err := writeMeta(v.GetMetadata(), owner)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.localWrite(ctx, v.GetTenantId(), func() error {
-		return toStatus(s.store.Insert(v.GetTenantId(), id, v.GetValues(), v.GetMetadata()))
+		return toStatus(s.store.Insert(v.GetTenantId(), id, v.GetValues(), md))
 	}); err != nil {
 		return nil, err
 	}
@@ -236,7 +258,7 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 	var routed []*pb.Vector
 	routedAllowed := map[string]bool{}
 	for _, v := range req.GetVectors() {
-		id, err := parseID(v.GetId())
+		id, owner, err := parseID(v.GetId())
 		if err != nil {
 			return nil, err
 		}
@@ -257,10 +279,14 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 			}
 			tenantOrder = append(tenantOrder, tenantID)
 		}
+		md, err := writeMeta(v.GetMetadata(), owner)
+		if err != nil {
+			return nil, err
+		}
 		byTenant[tenantID] = append(byTenant[tenantID], engine.InsertItem{
 			ID:       id,
 			Vector:   v.GetValues(),
-			Metadata: v.GetMetadata(),
+			Metadata: md,
 		})
 	}
 
@@ -303,12 +329,16 @@ func (s *Server) Delete(ctx context.Context, req *pb.DeleteRequest) (*pb.DeleteR
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.Delete(forward(ctx), req)
 	}
-	id, err := parseID(req.GetId())
+	id, owner, err := parseID(req.GetId())
 	if err != nil {
 		return nil, err
 	}
 	var deleted bool
 	if err := s.localWrite(ctx, req.GetTenantId(), func() error {
+		// A vector here that belongs to a different id isn't this one.
+		if _, md, err := s.store.Get(req.GetTenantId(), id); err == nil && !ownedBy(md, owner) {
+			return nil
+		}
 		var err error
 		deleted, err = s.store.DeleteIfPresent(req.GetTenantId(), id)
 		return toStatus(err)
@@ -363,11 +393,8 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 
 	matches := make([]*pb.ScoredVector, len(results))
 	for i, r := range results {
-		matches[i] = &pb.ScoredVector{
-			Id:       strconv.FormatUint(r.ID, 10),
-			Score:    r.Distance,
-			Metadata: r.Metadata,
-		}
+		id, md := engine.ExternalID(r.ID, r.Metadata)
+		matches[i] = &pb.ScoredVector{Id: id, Score: r.Distance, Metadata: md}
 	}
 	return &pb.SearchResponse{Matches: matches}, nil
 }
@@ -379,7 +406,7 @@ func (s *Server) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, 
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.Get(forward(ctx), req)
 	}
-	id, err := parseID(req.GetId())
+	id, owner, err := parseID(req.GetId())
 	if err != nil {
 		return nil, err
 	}
@@ -387,6 +414,10 @@ func (s *Server) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, 
 	if err != nil {
 		return nil, toStatus(err)
 	}
+	if !ownedBy(md, owner) {
+		return nil, toStatus(engine.ErrNotFound)
+	}
+	_, md = engine.ExternalID(id, md)
 	return &pb.GetResponse{Vector: &pb.Vector{
 		Id: req.GetId(), Values: v, Metadata: md, TenantId: req.GetTenantId(),
 	}}, nil
@@ -423,6 +454,11 @@ func (s *Server) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespons
 	resp := &pb.ListResponse{Ids: make([]string, len(ids))}
 	for i, id := range ids {
 		resp.Ids[i] = strconv.FormatUint(id, 10)
+		if id >= 1<<63 { // may be a string id
+			if _, md, err := s.store.Get(req.GetTenantId(), id); err == nil {
+				resp.Ids[i], _ = engine.ExternalID(id, md)
+			}
+		}
 	}
 	if more {
 		resp.NextPageToken = strconv.FormatUint(ids[len(ids)-1]+1, 10)
@@ -451,12 +487,20 @@ func (s *Server) UpdateMetadata(ctx context.Context, req *pb.UpdateMetadataReque
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.UpdateMetadata(forward(ctx), req)
 	}
-	id, err := parseID(req.GetId())
+	id, owner, err := parseID(req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	md, err := writeMeta(req.GetMetadata(), owner)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.localWrite(ctx, req.GetTenantId(), func() error {
-		return toStatus(s.store.UpdateMetadata(req.GetTenantId(), id, req.GetMetadata()))
+		err := s.store.UpdateMetadata(req.GetTenantId(), id, md)
+		if errors.Is(err, engine.ErrIDCollision) {
+			err = engine.ErrNotFound // the vector there is a different id's
+		}
+		return toStatus(err)
 	}); err != nil {
 		return nil, err
 	}
@@ -636,6 +680,8 @@ func toStatus(err error) error {
 		return status.Error(codes.NotFound, plain(err))
 	case errors.Is(err, engine.ErrTenantExists):
 		return status.Error(codes.AlreadyExists, plain(err))
+	case errors.Is(err, engine.ErrIDCollision):
+		return status.Error(codes.AlreadyExists, plain(err)+"; store this item under a different id")
 	case errors.Is(err, engine.ErrInvalidTenantID), errors.Is(err, engine.ErrInvalidQuota),
 		errors.Is(err, hnsw.ErrDimensionMismatch),
 		errors.Is(err, hnsw.ErrNonFiniteVector),

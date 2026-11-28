@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
 
@@ -206,6 +207,7 @@ func (r *Router) Delete(ctx context.Context, id uint64) error {
 // shards.
 type Match struct {
 	ID       uint64
+	Key      string // the API id: ID in decimal, or a string id
 	Score    float32
 	Metadata map[string]string
 }
@@ -322,11 +324,11 @@ func (r *Router) search(ctx context.Context, req *pb.SearchRequest, tenantFor fu
 			continue
 		}
 		for _, m := range res.matches {
-			id, err := strconv.ParseUint(m.GetId(), 10, 64)
+			id, _, err := engine.ParseID(m.GetId())
 			if err != nil {
 				return nil, fmt.Errorf("shard %d: invalid match id %q: %w", shard, m.GetId(), err)
 			}
-			merged = append(merged, Match{ID: id, Score: m.GetScore(), Metadata: m.GetMetadata()})
+			merged = append(merged, Match{ID: id, Key: m.GetId(), Score: m.GetScore(), Metadata: m.GetMetadata()})
 		}
 	}
 

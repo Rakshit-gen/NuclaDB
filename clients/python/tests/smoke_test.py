@@ -104,7 +104,7 @@ def main() -> None:
             with Client(f"127.0.0.1:{grpc_port}") as db:
                 wait_ready(db)
 
-                # vector ids are decimal uint64 strings (internal/api/grpc
+                # numeric ids; string ids are checked further down (internal/api/grpc
                 # parses them that way), not arbitrary text.
                 assert db.insert("1", [1, 0, 0, 0]) == "1"
                 assert db.insert("2", [0, 1, 0, 0], metadata={"color": "red"}) == "2"
@@ -180,6 +180,16 @@ def main() -> None:
                 grpc_typed = Client(f"127.0.0.1:{grpc_port}", tenant_id="typed")
                 rest_typed = RestClient(f"http://127.0.0.1:{http_port}", tenant_id="typed")
                 grpc_typed.insert("1", [1, 0], {"year": 2024, "tags": ["go", "db"], "draft": False, "w": 0.25})
+                # String ids, over both transports.
+                uid = "3f2b8c1e-9a4d-4e7f-b1c2-5d6e7f8a9b0c"
+                assert grpc_typed.insert(uid, [0.5, 0.5], {"src": "grpc"}) == uid
+                rest_typed.batch_upsert([("notes/2026/a.md#3", [0.4, 0.6], {"src": "rest"})])
+                for c in (grpc_typed, rest_typed):
+                    assert c.get(uid)[1] == {"src": "grpc"}, c.get(uid)
+                    assert c.get("notes/2026/a.md#3")[1] == {"src": "rest"}
+                    assert {m.id for m in c.search([0.5, 0.5], top_k=4)} >= {uid, "notes/2026/a.md#3"}
+                assert set(grpc_typed.list()) == {"1", uid, "notes/2026/a.md#3"}, list(grpc_typed.list())
+                assert grpc_typed.delete(uid) is True and grpc_typed.get(uid) is None
                 rest_typed.batch_upsert([("2", [0, 1], {"year": 2019, "tags": ["py"], "draft": True, "w": 1.5})])
                 for c in (grpc_typed, rest_typed):
                     assert c.get("1")[1] == {"year": 2024, "tags": ["go", "db"], "draft": False, "w": 0.25}, c.get("1")

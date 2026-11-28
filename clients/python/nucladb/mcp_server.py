@@ -42,7 +42,8 @@ ADDITIVE = ToolAnnotations(destructive_hint=False, idempotent_hint=True)
 
 def text_id(text: str) -> str:
     """Same text, same id, so adding it twice upserts instead of storing a
-    duplicate. The server wants decimal uint64 ids; 60 bits of sha256 fit."""
+    duplicate. Kept numeric (60 bits of sha256) so notes stored before
+    the server took string ids keep theirs."""
     return str(int(hashlib.sha256(text.encode()).hexdigest()[:15], 16))
 
 

@@ -2,7 +2,11 @@ package grpc
 
 import (
 	"context"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"net"
+	"strconv"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -128,12 +132,88 @@ func TestGRPCRejectsMismatchedMetric(t *testing.T) {
 	}
 }
 
-func TestGRPCRejectsNonNumericID(t *testing.T) {
+func TestGRPCStringIDs(t *testing.T) {
 	client := startTestServer(t)
 	ctx := context.Background()
+	uuid := "3f2b8c1e-9a4d-4e7f-b1c2-5d6e7f8a9b0c"
+	for _, id := range []string{uuid, "doc-7#chunk3", "42"} {
+		if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: id, Values: []float32{1, 0, 0, 0}, Metadata: map[string]string{"k": id}}}); err != nil {
+			t.Fatalf("insert %q: %v", id, err)
+		}
+	}
+	got, err := client.Get(ctx, &pb.GetRequest{Id: uuid})
+	if err != nil || got.GetVector().GetId() != uuid || len(got.GetVector().GetMetadata()) != 1 || got.GetVector().GetMetadata()["k"] != uuid {
+		t.Fatalf("get %q: %v %v", uuid, got, err)
+	}
+	res, err := client.Search(ctx, &pb.SearchRequest{Query: []float32{1, 0, 0, 0}, TopK: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, m := range res.GetMatches() {
+		seen[m.GetId()] = true
+		if _, leaked := m.GetMetadata()[engine.IDKey]; leaked {
+			t.Fatalf("search result %s shows the internal id key", m.GetId())
+		}
+	}
+	if !seen[uuid] || !seen["doc-7#chunk3"] || !seen["42"] {
+		t.Fatalf("search ids = %v", seen)
+	}
+	list, err := client.List(ctx, &pb.ListRequest{})
+	if err != nil || len(list.GetIds()) != 3 {
+		t.Fatalf("list = %v, %v", list.GetIds(), err)
+	}
+	for _, id := range list.GetIds() {
+		if !seen[id] {
+			t.Fatalf("list returned %q, not an id that was stored", id)
+		}
+	}
+	if _, err := client.UpdateMetadata(ctx, &pb.UpdateMetadataRequest{Id: uuid, Metadata: map[string]string{"k": "new"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := client.Get(ctx, &pb.GetRequest{Id: uuid}); got.GetVector().GetMetadata()["k"] != "new" {
+		t.Fatalf("after update: %v", got)
+	}
+	if del, err := client.Delete(ctx, &pb.DeleteRequest{Id: uuid}); err != nil || !del.GetDeleted() {
+		t.Fatalf("delete: %v %v", del, err)
+	}
+	if _, err := client.Get(ctx, &pb.GetRequest{Id: uuid}); status.Code(err) != codes.NotFound {
+		t.Fatalf("get after delete: %v", err)
+	}
+	for _, bad := range []string{"", strings.Repeat("x", engine.MaxIDLength+1)} {
+		if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: bad, Values: []float32{1, 0, 0, 0}}}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("id of %d bytes: %v", len(bad), err)
+		}
+	}
+	if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: "1", Values: []float32{1, 0, 0, 0}, Metadata: map[string]string{engine.IDKey: "spoof"}}}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("reserved metadata key: %v", err)
+	}
+}
 
-	_, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: "not-a-number", Values: []float32{1, 0, 0, 0}}})
-	if err == nil {
-		t.Fatal("expected an error for a non-numeric id, got nil")
+// A string id whose hash lands on a stored numeric id must not replace,
+// read or delete it.
+func TestGRPCIDCollisionIsRefused(t *testing.T) {
+	client := startTestServer(t)
+	ctx := context.Background()
+	const s = "collider"
+	n, _, _ := engine.ParseID(s)
+	num := strconv.FormatUint(n, 10) // the numeric id with the same slot
+	if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: num, Values: []float32{1, 0, 0, 0}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: s, Values: []float32{0, 1, 0, 0}}}); status.Code(err) != codes.AlreadyExists {
+		t.Fatalf("colliding insert: %v, want AlreadyExists", err)
+	}
+	if _, err := client.Get(ctx, &pb.GetRequest{Id: s}); status.Code(err) != codes.NotFound {
+		t.Fatalf("colliding get: %v, want NotFound", err)
+	}
+	if _, err := client.UpdateMetadata(ctx, &pb.UpdateMetadataRequest{Id: s, Metadata: map[string]string{"a": "b"}}); status.Code(err) != codes.NotFound {
+		t.Fatalf("colliding update: %v, want NotFound", err)
+	}
+	if del, err := client.Delete(ctx, &pb.DeleteRequest{Id: s}); err != nil || del.GetDeleted() {
+		t.Fatalf("colliding delete: %v %v", del, err)
+	}
+	if got, err := client.Get(ctx, &pb.GetRequest{Id: num}); err != nil || got.GetVector().GetValues()[0] != 1 {
+		t.Fatalf("the numeric id was disturbed: %v %v", got, err)
 	}
 }

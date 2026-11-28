@@ -72,6 +72,9 @@ message CreateTenantRequest {
 message CreateTenantResponse {}
 
 message Vector {
+  // Any string of 1 to 512 bytes: "42", a UUID, "docs/intro.md#3". A
+  // whole number is stored as that number, so ids written before string
+  // ids existed are unchanged.
   string id = 1;
   repeated float values = 2;
   // A plain string is stored as itself. A typed value is 0x1e, a type
