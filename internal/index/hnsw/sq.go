@@ -9,8 +9,8 @@ import (
 // SQ mode (Config.SQ) builds the same graph as plain HNSW, but searches
 // walk it on 8-bit codes, one byte per dimension, and only the best few
 // candidates are scored against the full vectors. Codes are a quarter of
-// the size of the vectors, so the walk reads a quarter of the memory; the ef candidates it ends with
-// are then scored against the full vectors, and
+// the size of the vectors, so the walk reads a quarter of the memory; the best few candidates it ends
+// with are then scored against the full vectors, and
 // with Config.VectorDir the full vectors live in a file the OS can page
 // out. One scale for all dimensions keeps the distance a plain sum of
 // squared byte differences, which the CPU does 16 bytes at a time.
@@ -18,6 +18,11 @@ import (
 // sqTrainAt is how many vectors are seen before the scale is fixed and
 // codes start; until then searches score full vectors.
 const sqTrainAt = 1024
+
+// sqRecheck is how many candidates per result are rescored against full
+// vectors. Rescoring all ef of them gave SIFT-small the same recall, but
+// with the vectors paged out each rescore can cost a page fault.
+const sqRecheck = 3
 
 type sqState struct {
 	lo, inv float32 // code = round((x - lo) * inv), clipped to 0..255
@@ -101,10 +106,22 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 		if results.Len() >= ef && c.dist > (*results)[0].dist {
 			break
 		}
+		// Read every unvisited neighbor's code before scoring any, so the
+		// cache misses overlap; see searchLayerContext.
+		fresh := visited.fresh[:0]
+		var touch byte
 		for _, nb := range g.links(c.id, 0) {
-			if visited.visit(nb) {
-				continue
+			if !visited.visit(nb) {
+				fresh = append(fresh, nb)
+				code := g.code(nb)
+				for i := 0; i < len(code); i += 128 {
+					touch += code[i]
+				}
 			}
+		}
+		visited.fresh = fresh
+		visited.sink += float32(touch)
+		for _, nb := range fresh {
 			d := float32(l2u8(q, g.code(nb)))
 			if results.Len() < ef || d < (*results)[0].dist {
 				frontier.push(candidate{id: nb, dist: d})
@@ -119,11 +136,14 @@ func (g *Graph) searchSQ(ctx context.Context, query []float32, topK, ef int) ([]
 		}
 	}
 
-	// Rescore every candidate exactly: codes misorder close calls, and a
-	// float distance costs about as much as a few steps of the walk.
+	// Rescore the best few exactly: codes misorder close calls. The
+	// results heap pops farthest first.
 	cands := make([]candidate, results.Len())
+	for i := len(cands) - 1; i >= 0; i-- {
+		cands[i] = results.pop()
+	}
+	cands = cands[:min(len(cands), sqRecheck*topK)]
 	for i := range cands {
-		cands[i] = (*results)[i]
 		cands[i].dist = g.score(query, cands[i].id)
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].dist < cands[j].dist })
