@@ -1376,6 +1376,9 @@ func validateMetadata(md map[string]string) error {
 		if strings.HasPrefix(k, NamedPrefix) {
 			continue // checked by checkNamed, outside the metadata limit
 		}
+		if k == SparseKey {
+			continue // bounded by MaxSparseEntries instead
+		}
 		n += len(k) + len(v)
 		if err := checkValue(k, v); err != nil {
 			return err

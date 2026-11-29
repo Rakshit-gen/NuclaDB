@@ -23,8 +23,9 @@ metadata keeps them; inserting the id again replaces them.
 - **Text** counts against the 16 KiB metadata limit, so it suits chunks
   of a document rather than whole books.
 - **A sparse vector** has at most 1,024 nonzero entries, with distinct
-  indices and finite values. Zeros are dropped. Sparse vectors from
-  models such as SPLADE fit this shape.
+  indices and finite values, and doesn't count toward the metadata
+  limit. Zeros are dropped. Sparse vectors from models such as SPLADE
+  fit this shape.
 
 Every vector still needs its dense values; text and sparse vectors add
 to it.

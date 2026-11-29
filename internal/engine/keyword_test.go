@@ -129,3 +129,28 @@ func TestSparseEncoding(t *testing.T) {
 		t.Fatalf("length mismatch: %v", err)
 	}
 }
+
+// A sparse vector at the entry limit fits, even though its stored form is
+// larger than the metadata byte limit.
+func TestFullSparseVectorFits(t *testing.T) {
+	e, err := Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	idx := make([]uint32, MaxSparseEntries)
+	val := make([]float32, MaxSparseEntries)
+	for i := range idx {
+		idx[i], val[i] = uint32(1_000_000+i), 0.12345678
+	}
+	sparse, err := EncodeSparse(idx, val)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sparse) <= MaxMetadataBytes {
+		t.Fatalf("stored form is %d bytes; the test needs one over %d", len(sparse), MaxMetadataBytes)
+	}
+	if err := e.Insert(1, make([]float32, 8), WithText(nil, "", sparse)); err != nil {
+		t.Fatal(err)
+	}
+}
