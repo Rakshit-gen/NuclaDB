@@ -88,8 +88,10 @@ hash of it.
 `Client(address, tenant_id="", api_key="", tls=False, timeout=30)`:
 `tenant_id` scopes every data call, `api_key` is sent as a bearer token,
 `tls=True` connects with the system's root certificates, and `timeout` is
-each call's deadline in seconds (`None` waits forever). A key sent without
-TLS to anything but localhost logs a warning.
+each call's deadline in seconds (`None` waits forever). The client refuses
+to send a key without TLS to anything but this machine and raises
+`ValueError`; pass `allow_insecure=True` to do it anyway on a network you
+trust. `RestClient` does the same for `http://` URLs.
 
 ### Errors
 
@@ -212,6 +214,7 @@ All environment variables. `NUCLADB_ADDR`, `NUCLADB_TENANT`,
 | `NUCLADB_API_KEY` | none | With a tenant-scoped key, the startup size check runs one search instead of listing tenants |
 | `NUCLADB_TLS` | off | `1` to connect over TLS (gRPC only; for REST use an `https://` URL) |
 | `NUCLADB_CA` | none | CA certificate file to trust instead of the system's, such as a cluster's `ca.pem`; turns TLS on (gRPC only) |
+| `NUCLADB_ALLOW_INSECURE` | off | `1` to send the API key without TLS to a host other than this machine |
 | `NUCLADB_MCP_MODEL` | `all-MiniLM-L6-v2` | Any sentence-transformers model. A different size needs a tenant made for it |
 
 The `default` tenant takes the server's `-dim`, which is 128 unless you

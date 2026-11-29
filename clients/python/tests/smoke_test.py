@@ -230,6 +230,13 @@ def main() -> None:
             proc.wait(timeout=5)
 
         check_api_keys(bin_path, tmp)
+        for unsafe in (lambda: Client("10.1.2.3:9090", api_key="k"), lambda: RestClient("http://10.1.2.3:8080", api_key="k")):
+            try:
+                unsafe()
+                raise AssertionError("an API key was allowed over plaintext to a remote host")
+            except ValueError:
+                pass
+        Client("10.1.2.3:9090", api_key="k", allow_insecure=True).close()
         print("OK: insert, batch_upsert, search, filters, get, update_metadata, "
               "list, count, tenant admin, typed metadata, delete and API keys all verified "
               "against a real nucladbd subprocess")

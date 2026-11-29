@@ -9,7 +9,6 @@ surface from the reference implementation's own side.
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import IntEnum
@@ -142,8 +141,10 @@ def _decode_meta(md) -> dict:
             out[k] = float(body) if any(c in body for c in ".eE") else int(body)
         elif v[1] == "b":
             out[k] = v[2:] == "true"
-        else:
+        elif v[1] == "l":
             out[k] = v[2:].split(_SEP) if v[2:] else []
+        else:
+            out[k] = v  # a type this client doesn't know: left as stored
     return out
 
 
@@ -216,10 +217,12 @@ class Client:
         tls: bool = False,
         timeout: float | None = 30,
         ca_file: str = "",
+        allow_insecure: bool = False,
     ):
         """timeout is each call's deadline in seconds; None waits forever.
         ca_file trusts that CA certificate instead of the system's, such as a
-        cluster's ca.pem, and turns TLS on."""
+        cluster's ca.pem, and turns TLS on. An API key is only sent without
+        TLS to this machine, unless allow_insecure is set."""
         self.tenant_id = tenant_id
         if ca_file:
             with open(ca_file, "rb") as f:
@@ -228,11 +231,11 @@ class Client:
         elif tls:
             self.channel = grpc.secure_channel(address, grpc.ssl_channel_credentials())
         else:
-            if api_key and not _is_local(address):
-                warnings.warn(
-                    f"sending an API key to {address} without TLS; anyone on the path can read it. "
-                    "Pass tls=True (or set NUCLADB_TLS=1).",
-                    stacklevel=2,
+            if api_key and not _is_local(address) and not allow_insecure:
+                raise ValueError(
+                    f"refusing to send an API key to {address} without TLS; anyone on the path "
+                    "could read it. Pass tls=True (or set NUCLADB_TLS=1), or allow_insecure=True "
+                    "on a network you trust."
                 )
             self.channel = grpc.insecure_channel(address)
         channel = grpc.intercept_channel(self.channel, _Defaults(api_key, timeout))

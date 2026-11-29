@@ -58,11 +58,15 @@ func Decode(v string) (kind Kind, text string, items []string) {
 		return KindNumber, body, nil
 	case 'b':
 		return KindBool, body, nil
-	default:
+	case 'l':
 		if body == "" {
 			return KindList, "", []string{}
 		}
 		return KindList, "", strings.Split(body, listSep)
+	default:
+		// A type this version doesn't know (writes refuse one) reads as
+		// the raw string rather than being misread as another type.
+		return KindString, v, nil
 	}
 }
 

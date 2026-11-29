@@ -12,7 +12,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import warnings
 from typing import Iterable
 
 from .client import DistanceMetric, ScoredVector, Tenant, _is_local
@@ -67,6 +66,7 @@ class RestClient:
         timeout: float | None = 60,
         batch_size: int = 10,
         retries: int = 30,
+        allow_insecure: bool = False,
     ):
         self.url = url.rstrip("/")
         self.tenant_id = tenant_id
@@ -77,11 +77,10 @@ class RestClient:
         if api_key:
             self._headers["Authorization"] = "Bearer " + api_key
             host = urllib.parse.urlsplit(self.url).netloc
-            if self.url.startswith("http://") and not _is_local(host):
-                warnings.warn(
-                    f"sending an API key to {self.url} without TLS; anyone on the path can read it. "
-                    "Use an https:// URL.",
-                    stacklevel=2,
+            if self.url.startswith("http://") and not _is_local(host) and not allow_insecure:
+                raise ValueError(
+                    f"refusing to send an API key to {self.url} without TLS; anyone on the path "
+                    "could read it. Use an https:// URL, or allow_insecure=True on a network you trust."
                 )
 
     def __enter__(self) -> "RestClient":

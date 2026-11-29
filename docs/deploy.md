@@ -70,6 +70,15 @@ other servers and clients use to reach that server in `-hosts`.
 Without certificates, cluster mode refuses any address that isn't
 loopback, which is only useful for trying it out on one machine.
 
+Node certificates last 365 days unless `-days` says otherwise. A server
+won't start on an expired certificate. It logs a warning once a
+certificate has less than 30 days left. To renew, run `cluster-certs`
+again for that node and write the new pair over the old files. The
+server picks them up within a second, without a restart. If the new
+files don't load, it keeps the old certificate and logs why. There is
+no certificate revocation: to shut out a node whose key leaked, make a
+new CA and reissue every other node's certificate from it.
+
 ### 2. Start
 
 Each server gets the same peer list, `id=raft,grpc,replication` per

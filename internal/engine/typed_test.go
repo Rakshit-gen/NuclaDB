@@ -100,3 +100,12 @@ func TestDecodeRoundTrip(t *testing.T) {
 		t.Fatalf("plain: %v %q", k, s)
 	}
 }
+
+// TestDecodeUnknownType checks a type letter this version doesn't know
+// reads as the raw string, not as a list.
+func TestDecodeUnknownType(t *testing.T) {
+	v := typedMark + "zfuture"
+	if k, text, items := Decode(v); k != KindString || text != v || items != nil {
+		t.Fatalf("Decode(%q) = %v, %q, %v; want the raw string", v, k, text, items)
+	}
+}

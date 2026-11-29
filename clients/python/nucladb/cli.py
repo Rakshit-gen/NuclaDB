@@ -160,6 +160,7 @@ def main() -> None:
         api_key=os.environ.get("NUCLADB_API_KEY", ""),
         tls=os.environ.get("NUCLADB_TLS") == "1",
         ca_file=os.environ.get("NUCLADB_CA", ""),
+        allow_insecure=os.environ.get("NUCLADB_ALLOW_INSECURE") == "1",
     ) as client:
         try:
             args.func(client, args)

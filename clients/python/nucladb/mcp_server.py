@@ -212,7 +212,7 @@ def main() -> None:
     tenant = os.environ.get("NUCLADB_TENANT", "")
     key = os.environ.get("NUCLADB_API_KEY", "")
     if url := os.environ.get("NUCLADB_URL"):
-        db = RestClient(url, tenant_id=tenant, api_key=key)
+        db = RestClient(url, tenant_id=tenant, api_key=key, allow_insecure=os.environ.get("NUCLADB_ALLOW_INSECURE") == "1")
     else:
         db = Client(
             os.environ.get("NUCLADB_ADDR", "localhost:9090"),
@@ -220,6 +220,7 @@ def main() -> None:
             api_key=key,
             tls=os.environ.get("NUCLADB_TLS") == "1",
             ca_file=os.environ.get("NUCLADB_CA", ""),
+            allow_insecure=os.environ.get("NUCLADB_ALLOW_INSECURE") == "1",
         )
     with db:
         check_tenant(db, len(embed(["dimension probe"])[0]))
