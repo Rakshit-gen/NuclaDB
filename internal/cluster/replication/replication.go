@@ -339,11 +339,12 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 			return err
 		}
 	}
-	return wal.FollowOpened(ctx, e.WALPath(), walFile, fromSeq, pollInterval, e.WALChanged, func(rec wal.Record) error {
-		if _, err := w.Write(wal.EncodeRecord(rec)); err != nil {
-			return err
-		}
-		return w.Flush()
+	// Flush only once caught up with the log: a backlog then reaches the
+	// follower in large writes it applies with one fsync per batch, where a
+	// flush per record would cost it one fsync per record.
+	return wal.FollowOpened(ctx, e.WALPath(), walFile, fromSeq, pollInterval, e.WALChanged, w.Flush, func(rec wal.Record) error {
+		_, err := w.Write(wal.EncodeRecord(rec))
+		return err
 	})
 }
 

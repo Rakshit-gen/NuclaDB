@@ -211,7 +211,7 @@ func TestFollowOpenedDrainsOldWALBeforeFollowingRotation(t *testing.T) {
 	got := make(chan uint64, 3)
 	done := make(chan error, 1)
 	go func() {
-		done <- FollowOpened(ctx, path, opened, 0, time.Millisecond, nil, func(rec Record) error {
+		done <- FollowOpened(ctx, path, opened, 0, time.Millisecond, nil, nil, func(rec Record) error {
 			got <- rec.Seq
 			if rec.Seq == 3 {
 				cancel()

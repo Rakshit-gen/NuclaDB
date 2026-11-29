@@ -641,13 +641,17 @@ func Follow(ctx context.Context, path string, fromSeq uint64, pollInterval time.
 	if err != nil {
 		return err
 	}
-	return FollowOpened(ctx, path, f, fromSeq, pollInterval, changed, fn)
+	return FollowOpened(ctx, path, f, fromSeq, pollInterval, changed, nil, fn)
 }
 
 // FollowOpened is Follow starting from an already-open file descriptor. It
 // lets a caller atomically decide that WAL streaming is sufficient and open
 // that exact WAL before snapshot rotation can replace the path.
-func FollowOpened(ctx context.Context, path string, f *os.File, fromSeq uint64, pollInterval time.Duration, changed func() <-chan struct{}, fn func(Record) error) error {
+//
+// idle, when set, runs each time Follow has passed every record written
+// so far and is about to wait for more: a network stream flushes there,
+// so a backlog goes out in large writes and a live write goes out at once.
+func FollowOpened(ctx context.Context, path string, f *os.File, fromSeq uint64, pollInterval time.Duration, changed func() <-chan struct{}, idle func() error, fn func(Record) error) error {
 	// A closure, not a bound method value: f is reassigned on rotation
 	// below, and this must close whichever file is current when Follow
 	// returns, not the one open when the defer statement ran.
@@ -655,8 +659,17 @@ func FollowOpened(ctx context.Context, path string, f *os.File, fromSeq uint64, 
 
 	var offset int64
 	header := make([]byte, 8)
+	var wake <-chan struct{}
+	wait := func() error {
+		if idle != nil {
+			if err := idle(); err != nil {
+				return err
+			}
+		}
+		return waitOrDone(ctx, pollInterval, wake)
+	}
 	for {
-		var wake <-chan struct{}
+		wake = nil
 		if changed != nil {
 			wake = changed()
 		}
@@ -678,7 +691,7 @@ func FollowOpened(ctx context.Context, path string, f *os.File, fromSeq uint64, 
 					}
 				}
 			}
-			if err := waitOrDone(ctx, pollInterval, wake); err != nil {
+			if err := wait(); err != nil {
 				return err
 			}
 			continue
@@ -692,7 +705,7 @@ func FollowOpened(ctx context.Context, path string, f *os.File, fromSeq uint64, 
 			// so this is rare) — treated as "not written yet", same as a
 			// short header read, rather than fatal: Follow always assumes
 			// more may still be coming.
-			if err := waitOrDone(ctx, pollInterval, wake); err != nil {
+			if err := wait(); err != nil {
 				return err
 			}
 			continue
@@ -704,7 +717,7 @@ func FollowOpened(ctx context.Context, path string, f *os.File, fromSeq uint64, 
 			return err
 		}
 		if pn < len(payload) || crc32.ChecksumIEEE(payload) != wantCRC {
-			if err := waitOrDone(ctx, pollInterval, wake); err != nil {
+			if err := wait(); err != nil {
 				return err
 			}
 			continue
@@ -712,7 +725,7 @@ func FollowOpened(ctx context.Context, path string, f *os.File, fromSeq uint64, 
 
 		rec, err := decodePayload(payload)
 		if err != nil {
-			if err := waitOrDone(ctx, pollInterval, wake); err != nil {
+			if err := wait(); err != nil {
 				return err
 			}
 			continue
