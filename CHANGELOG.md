@@ -1,0 +1,94 @@
+# Changelog
+
+User-visible changes in each release. Versions follow semver; before 1.0
+a minor release may break compatibility. The full commit list for each
+release is on its GitHub release page.
+
+## Unreleased
+
+### Security
+- Releases are gated on vet, race tests and govulncheck, sign
+  `checksums.txt` with Sigstore, attach an SPDX SBOM per archive, and get
+  GitHub build provenance attestations.
+- `install.sh` checks the release signature with `cosign` or `gh` when
+  available, takes `NUCLADB_VERIFY=require` to refuse unchecked installs,
+  builds from source only with `NUCLADB_BUILD_FROM_SOURCE=1` and at the
+  requested version, and fails when it can't find the latest release.
+- Builds use Go 1.26.11 (release builds were on 1.26.0, with standard
+  library vulnerabilities reachable from NuclaDB's code) and
+  OpenTelemetry 1.47.
+- Docker base images move to alpine 3.24, pinned by digest.
+- CI uses a read-only token, keeps no checkout credentials, and pins
+  actions by commit SHA. New govulncheck, dependency review, fuzz and
+  OpenSSF Scorecard workflows.
+
+## 0.5.1 (2026-11-29)
+
+### Fixed
+- Cluster: a read could see a write that hadn't been confirmed by a
+  replica, breaking linearizability across failover. Such reads are now
+  refused until the write is settled.
+- `UpdateMetadata` counts kept fields correctly; cosine tenants refuse
+  all-zero named vectors.
+- `nucladb-cli get -json` includes text, sparse and named vectors.
+
+## 0.5.0 (2026-11-29)
+
+### Added
+- BM25 keyword search, sparse vectors and hybrid search.
+- Named vectors, `group_by`, `max_score`, exists and range filters.
+- Batch search, batch get, and vectors in search results.
+- Filtered listing and delete by filter.
+- TypeScript and Go clients.
+- Cluster fault test workload, runnable on one machine or three servers.
+
+### Changed
+- Cluster writes keep flowing through the loss and return of a node, and
+  shard copies survive a full cluster restart.
+- Filters matching most of a tenant walk the graph instead of scanning.
+
+### Fixed
+- A shard's move is cleared when the fence on its old leader fails.
+- A sparse vector at the 1,024-entry limit fits.
+
+## 0.4.0 (2026-11-29)
+
+### Added
+- Optional per-tenant `fsync=interval` mode for faster single writes.
+- Typed metadata: numbers, bools and lists of strings.
+- Any string is accepted as a vector id.
+
+### Fixed
+- Cluster data loss when a shard changed leader under load.
+- A data race between `Store.Close` and the idle-tenant sweep.
+
+## 0.3.0 (2026-11-29)
+
+### Added
+- `nucladbd -require-tenant` refuses data calls with no `tenant_id`.
+- Typed quota errors and typed Python client exceptions.
+- Python client published to PyPI on release tags.
+
+### Changed
+- Filters are applied during the graph walk instead of after it.
+- The data directory is locked against a second server.
+- Damaged tenants are reported instead of failing with a bare internal
+  error; `metadata.json` is checksummed.
+
+## 0.2.0 (2026-11-29)
+
+### Added
+- sq8 index: a graph searched on 8-bit codes, rescored on full vectors.
+- `nucladb-cli` takes plain arguments and imports JSON lines.
+
+### Changed
+- Faster HNSW search and lower memory use.
+- `Delete` reports whether the id was stored.
+
+## 0.1.0 (2026-11-28)
+
+First release: the HNSW engine with a crash-safe WAL and snapshots,
+gRPC and REST APIs, multi-tenancy with quotas and rate limits, API keys
+and TLS, Raft-managed clusters with per-shard replication, online backup,
+OpenTelemetry tracing and Prometheus metrics, `nucladb-cli` with
+quickstart, and the Python client.
