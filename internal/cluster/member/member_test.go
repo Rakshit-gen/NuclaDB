@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,14 +30,31 @@ import (
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
 
+// nextPort hands out test ports from 20000 to 32767, below the
+// ephemeral ranges of Linux (32768 up) and macOS (49152 up). A port taken
+// from :0 and closed until a node binds it again can meanwhile become
+// the local end of an outgoing connection; these can't. The random start
+// keeps test binaries running at once apart.
+var nextPort = atomic.Int32{}
+
+func init() { nextPort.Store(20000 + rand.Int32N(10000)) }
+
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 1000 {
+		port := nextPort.Add(1)
+		if port > 32767 {
+			nextPort.CompareAndSwap(port, 20000)
+			continue
+		}
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		if ln, err := net.Listen("tcp", addr); err == nil {
+			ln.Close()
+			return addr
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().String()
+	t.Fatal("no free port")
+	return ""
 }
 
 func newPeer(t *testing.T, id string) Peer {
