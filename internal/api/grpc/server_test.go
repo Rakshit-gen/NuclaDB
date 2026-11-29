@@ -345,3 +345,46 @@ func TestGRPCGetBatchCountsEachID(t *testing.T) {
 		t.Fatalf("a 3-id batch under a 3/s limit: %v", err)
 	}
 }
+
+func TestGRPCListAndDeleteByFilter(t *testing.T) {
+	client := startTestServer(t)
+	ctx := context.Background()
+	for i, id := range []string{"doc-a", "doc-b", "7", "8"} {
+		team := "ads"
+		if i%2 == 0 {
+			team = "search"
+		}
+		v := []float32{float32(i + 1), 0, 0, 0}
+		if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: id, Values: v, Metadata: map[string]string{"team": team}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := []*pb.MetadataFilter{{Key: "team", Value: "search"}}
+	resp, err := client.List(ctx, &pb.ListRequest{Filters: search})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Sorted(slices.Values(resp.GetIds()))
+	if !slices.Equal(got, []string{"7", "doc-a"}) {
+		t.Fatalf("list team=search: %v", resp.GetIds())
+	}
+
+	if _, err := client.DeleteByFilter(ctx, &pb.DeleteByFilterRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("delete with no filter: %v, want InvalidArgument", err)
+	}
+	bad := []*pb.MetadataFilter{{Key: "team", Op: pb.FilterOp_FILTER_OP_GT, Value: "x"}}
+	if _, err := client.DeleteByFilter(ctx, &pb.DeleteByFilterRequest{Filters: bad}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("delete with bad filter: %v, want InvalidArgument", err)
+	}
+	del, err := client.DeleteByFilter(ctx, &pb.DeleteByFilterRequest{Filters: search})
+	if err != nil || del.GetDeleted() != 2 {
+		t.Fatalf("delete team=search: %v, %v", del, err)
+	}
+	cnt, err := client.Count(ctx, &pb.CountRequest{})
+	if err != nil || cnt.GetCount() != 2 {
+		t.Fatalf("count after delete: %v, %v", cnt, err)
+	}
+	if _, err := client.Get(ctx, &pb.GetRequest{Id: "doc-a"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("doc-a after delete: %v, want NotFound", err)
+	}
+}

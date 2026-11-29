@@ -205,8 +205,20 @@ def main() -> None:
                     first, second = c.search_batch([{"query": [1, 0], "top_k": 1}, {"query": [1, 0], "top_k": 2, "with_vectors": True}])
                     assert len(first) == 1 and first[0].values == [] and len(second) == 2, (first, second)
                     assert len(second[0].values) == 2, second
+                    assert sorted(c.list(where=[("year", "gte", 2024)])) == ["1"], list(c.list())
                     assert c.search([1, 0], filters={"tags": "db"})[0].metadata["year"] == 2024
                 assert [m.id for m in grpc_typed.search([1, 0], where=[("w", "gt", 1.0)])] == ["2"]
+                assert sorted(rest_typed.list(filters={"draft": True}, page_size=1)) == ["2"]
+                rest_typed.batch_upsert([("4", [1, 1], {"year": 2019})])
+                assert rest_typed.delete_where(where=[("year", "lt", 2020)]) == 2
+                assert grpc_typed.delete_where(filters={"year": 2019}) == 0
+                left = list(grpc_typed.list())
+                assert "1" in left and "2" not in left and "4" not in left, left
+                try:
+                    grpc_typed.delete_where()
+                    raise AssertionError("delete_where with no filter was accepted")
+                except InvalidArgument:
+                    pass
                 try:
                     grpc_typed.insert("3", [1, 1], {"bad": {"nested": 1}})
                     raise AssertionError("a nested object was accepted")

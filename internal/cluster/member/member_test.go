@@ -223,6 +223,29 @@ func TestClusterLifecycle(t *testing.T) {
 		t.Fatal("created acme twice")
 	}
 
+	// Filtered listing and delete by filter reach every shard.
+	var tagged []*pb.Vector
+	for i := 200; i < 210; i++ {
+		v := vec(i, "acme")
+		v.Metadata = map[string]string{"batch": "tmp"}
+		tagged = append(tagged, v)
+	}
+	if _, err := api["n0"].BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: tagged}); err != nil {
+		t.Fatal(err)
+	}
+	tmp := []*pb.MetadataFilter{{Key: "batch", Value: "tmp"}}
+	fl, err := api["n2"].List(ctx, &pb.ListRequest{TenantId: "acme", Filters: tmp, PageSize: 6})
+	if err != nil || len(fl.GetIds()) != 6 || fl.GetIds()[0] != "200" || fl.GetNextPageToken() == "" {
+		t.Fatalf("filtered list: %v, %v", fl, err)
+	}
+	del, err := api["n1"].DeleteByFilter(ctx, &pb.DeleteByFilterRequest{TenantId: "acme", Filters: tmp})
+	if err != nil || del.GetDeleted() != 10 {
+		t.Fatalf("delete by filter: %v, %v", del, err)
+	}
+	if err := countIs(ctx, api["n2"], "acme", 40); err != nil {
+		t.Fatal(err)
+	}
+
 	// A key issued on one node works on another.
 	// Issuing needs a Raft leader; during an election it says to try again.
 	var key string

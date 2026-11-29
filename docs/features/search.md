@@ -196,6 +196,39 @@ curl -s localhost:8080/v1/vectors:get -d '{"tenant_id": "docs", "ids": ["2", "9"
 {"missing":["9"],"vectors":[{"id":"2","metadata":{"title":"world"},"tenant_id":"docs","values":[0.94345635,-0.10482849,0.3144855]}]}
 ```
 
+## Listing and deleting by filter
+
+`List` takes the same `filters` as a search and pages through the
+matching ids in order. Over REST it is `POST /v1/vectors:list`:
+
+```sh
+curl -s localhost:8080/v1/vectors:list -d '{"tenant_id": "docs",
+  "where": [{"key": "year", "op": "gte", "value": 2024}], "page_size": 1}'
+```
+
+```json
+{"ids":["1"],"next_page_token":"2"}
+```
+
+`DeleteByFilter` (REST `POST /v1/vectors:delete`, CLI `delete -where`)
+deletes every vector matching all its filters and returns how many it
+deleted. Without a filter it is refused:
+
+```sh
+curl -s localhost:8080/v1/vectors:delete -d '{"tenant_id": "docs", "filters": {"title": "world"}}'
+```
+
+```json
+{"deleted":1}
+```
+
+An `eq` or `in` filter goes straight to the matching ids. Any other
+filter checks every vector in the tenant, so on large tenants each page
+of a filtered list costs a full pass; start the filter with an `eq` or
+`in` where you can. In a cluster the delete runs on every shard; if one
+shard fails the others may already have deleted their part, and running
+it again is safe.
+
 ## Settings
 
 | Flag | Default | What it changes |

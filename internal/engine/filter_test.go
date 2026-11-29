@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"math/rand"
 	"sort"
 	"strconv"
@@ -273,6 +274,83 @@ func testFilterClustered(t *testing.T, sq bool) {
 		}
 		if recall := float64(hits) / 300; recall < 0.98 {
 			t.Errorf("ef=%d: recall %.3f, want >= 0.98", ef, recall)
+		}
+	}
+}
+
+// TestDeleteAndListMatching checks filtered listing pages in id order and
+// that a delete by filter removes exactly the matches and survives a
+// restart.
+func TestDeleteAndListMatching(t *testing.T) {
+	dir := t.TempDir()
+	e, err := Open(dir, testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := uint64(1); id <= 20; id++ {
+		v := make([]float32, 8)
+		v[id%8] = float32(id)
+		team := "search"
+		if id%2 == 0 {
+			team = "ads"
+		}
+		if err := e.Insert(id, v, map[string]string{"team": team, "n": fmt.Sprint(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Range filter, no postings: scans. Two pages of 3, then the rest.
+	gt := []Filter{{Key: "n", Op: OpGt, Values: []string{"12"}}}
+	var got []uint64
+	start := uint64(0)
+	for {
+		ids, more, err := e.ListMatching(start, 3, gt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, ids...)
+		if !more {
+			break
+		}
+		start = ids[len(ids)-1] + 1
+	}
+	if fmt.Sprint(got) != "[13 14 15 16 17 18 19 20]" {
+		t.Fatalf("list n>12: %v", got)
+	}
+
+	if _, err := e.DeleteMatching(nil); !errors.Is(err, ErrBadFilter) {
+		t.Fatalf("delete with no filter: %v, want ErrBadFilter", err)
+	}
+	n, err := e.DeleteMatching([]Filter{{Key: "team", Op: OpEq, Values: []string{"ads"}}})
+	if err != nil || n != 10 {
+		t.Fatalf("delete team=ads: %d, %v", n, err)
+	}
+	if n, err := e.DeleteMatching([]Filter{{Key: "team", Op: OpEq, Values: []string{"ads"}}}); err != nil || n != 0 {
+		t.Fatalf("second delete: %d, %v", n, err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	e, err = Open(dir, testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	if e.Len() != 10 {
+		t.Fatalf("after restart: %d vectors, want 10", e.Len())
+	}
+	ids, _, err := e.ListMatching(0, 100, []Filter{{Key: "team", Op: OpEq, Values: []string{"ads"}}})
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("ads left after restart: %v, %v", ids, err)
+	}
+	res, err := e.Search(make([]float32, 8), 20, 0, nil)
+	if err != nil || len(res) != 10 {
+		t.Fatalf("search after restart: %d results, %v", len(res), err)
+	}
+	for _, r := range res {
+		if r.ID%2 == 0 {
+			t.Fatalf("deleted id %d still searchable", r.ID)
 		}
 	}
 }

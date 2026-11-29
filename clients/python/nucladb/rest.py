@@ -193,6 +193,25 @@ class RestClient:
         resp = self._call("POST", "/v1/vectors:get", {"ids": list(ids), **self._tenant()})
         return {v["id"]: (v.get("values", []), v.get("metadata", {})) for v in resp.get("vectors", [])}
 
+    def list(self, page_size: int = 0, filters: dict | None = None, where=()):
+        """Yields every stored id, or with filters and where only the
+        matching ones, a page at a time."""
+        body = {**self._tenant(), **_filter_body(filters, where)}
+        if page_size:
+            body["page_size"] = page_size
+        while True:
+            resp = self._call("POST", "/v1/vectors:list", body)
+            yield from resp.get("ids", [])
+            body["page_token"] = resp.get("next_page_token", "")
+            if not body["page_token"]:
+                return
+
+    def delete_where(self, filters: dict | None = None, where=()) -> int:
+        """Deletes every vector matching all filters and returns how many.
+        At least one filter is required."""
+        resp = self._call("POST", "/v1/vectors:delete", {**self._tenant(), **_filter_body(filters, where)})
+        return int(resp.get("deleted", 0))
+
     def count(self) -> int:
         return self._call("GET", "/v1/vectors:count", query=self._tenant()).get("count", 0)
 
@@ -240,3 +259,19 @@ def _rest_matches(resp: dict) -> list[ScoredVector]:
         ScoredVector(id=m["id"], score=m.get("score", 0.0), metadata=m.get("metadata", {}), values=m.get("values", []))
         for m in resp.get("matches", [])
     ]
+
+
+def _filter_body(filters: dict | None, where) -> dict:
+    """filters and where as search takes them, in the REST body's form."""
+    body = {}
+    if filters:
+        body["filters"] = filters
+    clauses = []
+    for key, op, *rest in where:
+        clause = {"key": key, "op": op}
+        if rest:
+            clause["values" if isinstance(rest[0], (list, tuple)) else "value"] = rest[0]
+        clauses.append(clause)
+    if clauses:
+        body["where"] = clauses
+    return body

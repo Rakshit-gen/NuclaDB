@@ -28,6 +28,9 @@ service NuclaDB {
   rpc Get(GetRequest) returns (GetResponse);
   // GetBatch fetches up to 1000 ids from one tenant.
   rpc GetBatch(GetBatchRequest) returns (GetBatchResponse);
+  // DeleteByFilter deletes every vector matching all filters (at least
+  // one is required) and says how many it deleted.
+  rpc DeleteByFilter(DeleteByFilterRequest) returns (DeleteByFilterResponse);
   rpc List(ListRequest) returns (ListResponse);
   rpc Count(CountRequest) returns (CountResponse);
   rpc UpdateMetadata(UpdateMetadataRequest) returns (UpdateMetadataResponse);
@@ -206,6 +209,17 @@ message ListRequest {
   string page_token = 2;
   // At most 1000; 0 means 100.
   int32 page_size = 3;
+  // Only ids whose metadata matches every filter, as in SearchRequest.
+  repeated MetadataFilter filters = 4;
+}
+
+message DeleteByFilterRequest {
+  string tenant_id = 1;
+  repeated MetadataFilter filters = 2;
+}
+
+message DeleteByFilterResponse {
+  int64 deleted = 1;
 }
 
 message ListResponse {

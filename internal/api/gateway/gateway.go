@@ -45,6 +45,8 @@ type Handler struct {
 //	PATCH  /v1/vectors/{id}   -> UpdateMetadata
 //	GET    /v1/vectors        -> List (page_token, page_size query params)
 //	GET    /v1/vectors:count  -> Count
+//	POST   /v1/vectors:list   -> List with filters
+//	POST   /v1/vectors:delete -> DeleteByFilter
 //	GET    /v1/tenants        -> ListTenants
 //	DELETE /v1/tenants/{id}   -> DeleteTenant
 //	PUT    /v1/tenants/{id}/quota -> SetQuota
@@ -70,6 +72,8 @@ func New(svc pb.NuclaDBServer, maxBodyBytes int64) *Handler {
 	h.mux.HandleFunc("PATCH /v1/vectors/{id}", h.updateMetadata)
 	h.mux.HandleFunc("GET /v1/vectors", h.list)
 	h.mux.HandleFunc("GET /v1/vectors:count", h.count)
+	h.mux.HandleFunc("POST /v1/vectors:list", h.listFiltered)
+	h.mux.HandleFunc("POST /v1/vectors:delete", h.deleteByFilter)
 	h.mux.HandleFunc("GET /v1/tenants", h.listTenants)
 	h.mux.HandleFunc("DELETE /v1/tenants/{id}", h.deleteTenant)
 	h.mux.HandleFunc("PUT /v1/tenants/{id}/quota", h.setQuota)
@@ -252,13 +256,54 @@ func (h *Handler) getBatch(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, resp, err)
 }
 
-// request is body as a SearchRequest, or a message saying what's wrong.
-func (body searchJSON) request() (*pb.SearchRequest, string) {
-	filters := make([]*pb.MetadataFilter, 0, len(body.Filters))
-	for k, v := range body.Filters {
+// filterJSON is the filters and where fields of a search, list or
+// delete body.
+type filterJSON struct {
+	Filters  map[string]engine.FilterValue `json:"filters,omitempty"`
+	Where    []whereJSON                   `json:"where,omitempty"`
+	TenantID string                        `json:"tenant_id,omitempty"`
+}
+
+func (h *Handler) listFiltered(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		filterJSON
+		PageToken string `json:"page_token,omitempty"`
+		PageSize  int32  `json:"page_size,omitempty"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	filters, msg := pbFilters(body.Filters, body.Where)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	resp, err := h.svc.List(r.Context(), &pb.ListRequest{TenantId: body.TenantID, PageToken: body.PageToken, PageSize: body.PageSize, Filters: filters})
+	writeResult(w, resp, err)
+}
+
+func (h *Handler) deleteByFilter(w http.ResponseWriter, r *http.Request) {
+	var body filterJSON
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	filters, msg := pbFilters(body.Filters, body.Where)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	resp, err := h.svc.DeleteByFilter(r.Context(), &pb.DeleteByFilterRequest{TenantId: body.TenantID, Filters: filters})
+	writeResult(w, resp, err)
+}
+
+// pbFilters converts the JSON filter forms, or returns a message saying
+// what's wrong.
+func pbFilters(eq map[string]engine.FilterValue, where []whereJSON) ([]*pb.MetadataFilter, string) {
+	filters := make([]*pb.MetadataFilter, 0, len(eq)+len(where))
+	for k, v := range eq {
 		filters = append(filters, &pb.MetadataFilter{Key: k, Value: string(v)})
 	}
-	for _, f := range body.Where {
+	for _, f := range where {
 		op, ok := filterOps[f.Op]
 		if !ok {
 			return nil, "unknown filter op " + strconv.Quote(f.Op)
@@ -268,6 +313,15 @@ func (body searchJSON) request() (*pb.SearchRequest, string) {
 			values[i] = string(v)
 		}
 		filters = append(filters, &pb.MetadataFilter{Key: f.Key, Op: op, Value: string(f.Value), Values: values})
+	}
+	return filters, ""
+}
+
+// request is body as a SearchRequest, or a message saying what's wrong.
+func (body searchJSON) request() (*pb.SearchRequest, string) {
+	filters, msg := pbFilters(body.Filters, body.Where)
+	if msg != "" {
+		return nil, msg
 	}
 	return &pb.SearchRequest{
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,

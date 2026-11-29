@@ -147,6 +147,21 @@ def _decode_meta(md) -> dict:
     return out
 
 
+def _clauses(filters: dict | None, where: Iterable[tuple]) -> list:
+    clauses = [pb.MetadataFilter(key=k, value=_filter_text(v)) for k, v in (filters or {}).items()]
+    for key, op, *rest in where:
+        if op not in _FILTER_OPS:
+            raise ValueError(f"unknown filter op {op!r}")
+        value = rest[0] if rest else None
+        clause = pb.MetadataFilter(key=key, op=_FILTER_OPS[op])
+        if isinstance(value, (list, tuple)):
+            clause.values.extend(_filter_text(v) for v in value)
+        elif value is not None:
+            clause.value = _filter_text(value)
+        clauses.append(clause)
+    return clauses
+
+
 def _matches(resp) -> list[ScoredVector]:
     return [
         ScoredVector(id=m.id, score=m.score, metadata=_decode_meta(m.metadata), values=list(m.values))
@@ -359,17 +374,25 @@ class Client:
             pb.UpdateMetadataRequest(id=id, metadata=_encode_meta(metadata), tenant_id=self.tenant_id)
         )
 
-    def list(self, page_size: int = 0) -> Iterable[str]:
-        """Yields every stored id, fetching a page at a time."""
+    def list(self, page_size: int = 0, filters: dict | None = None, where: Iterable[tuple] = ()) -> Iterable[str]:
+        """Yields every stored id, or with filters and where (as in search)
+        only the matching ones, fetching a page at a time."""
+        clauses = _clauses(filters, where)
         token = ""
         while True:
             resp = self._stub.List(
-                pb.ListRequest(tenant_id=self.tenant_id, page_token=token, page_size=page_size)
+                pb.ListRequest(tenant_id=self.tenant_id, page_token=token, page_size=page_size, filters=clauses)
             )
             yield from resp.ids
             token = resp.next_page_token
             if not token:
                 return
+
+    def delete_where(self, filters: dict | None = None, where: Iterable[tuple] = ()) -> int:
+        """Deletes every vector matching all filters (as in search) and
+        returns how many. At least one filter is required."""
+        req = pb.DeleteByFilterRequest(tenant_id=self.tenant_id, filters=_clauses(filters, where))
+        return self._stub.DeleteByFilter(req).deleted
 
     def count(self) -> int:
         return self._stub.Count(pb.CountRequest(tenant_id=self.tenant_id)).count
@@ -413,17 +436,7 @@ class Client:
         max_score: float | None = None,
         with_vectors: bool = False,
     ) -> "pb.SearchRequest":
-        clauses = [pb.MetadataFilter(key=k, value=_filter_text(v)) for k, v in (filters or {}).items()]
-        for key, op, *rest in where:
-            if op not in _FILTER_OPS:
-                raise ValueError(f"unknown filter op {op!r}")
-            value = rest[0] if rest else None
-            clause = pb.MetadataFilter(key=key, op=_FILTER_OPS[op])
-            if isinstance(value, (list, tuple)):
-                clause.values.extend(_filter_text(v) for v in value)
-            elif value is not None:
-                clause.value = _filter_text(value)
-            clauses.append(clause)
+        clauses = _clauses(filters, where)
         return pb.SearchRequest(
             query=query,
             top_k=top_k,

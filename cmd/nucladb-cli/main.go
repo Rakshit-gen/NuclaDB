@@ -609,20 +609,9 @@ func runSearch(addr string, args []string) error {
 		return err
 	}
 
-	var pbFilters []*pb.MetadataFilter
-	fkv, err := filterKV(filters)
+	pbFilters, err := cliFilters(filters, where)
 	if err != nil {
 		return err
-	}
-	for k, v := range fkv {
-		pbFilters = append(pbFilters, &pb.MetadataFilter{Key: k, Value: v})
-	}
-	for _, w := range where {
-		f, err := parseWhere(w)
-		if err != nil {
-			return err
-		}
-		pbFilters = append(pbFilters, f)
 	}
 
 	var maxp *float32
@@ -682,11 +671,20 @@ func runDelete(addr string, args []string) error {
 	id := fs.String("id", "", "vector id to delete (or the first argument)")
 	tenant := fs.String("tenant", "", "tenant (default: \"default\")")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
+	var filters, where kvFlags
+	fs.Var(&filters, "filter", "delete every vector whose metadata has key=value; repeatable")
+	fs.Var(&where, "where", "delete every vector matching key:op[:value], e.g. year:lt:2024; repeatable")
 	pos := parseArgs(fs, args)
 
 	idv := orArg(*id, pos, 0)
+	if len(filters)+len(where) > 0 {
+		if idv != "" {
+			return fmt.Errorf("give an id or filters, not both")
+		}
+		return deleteByFilter(addr, *tenant, filters, where, *jsonOut)
+	}
 	if idv == "" {
-		return usageError("delete <id> [-tenant name]")
+		return usageError("delete <id> [-tenant name], or delete -where key:op:value")
 	}
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		resp, err := c.Delete(ctx, &pb.DeleteRequest{Id: idv, TenantId: *tenant})
@@ -703,6 +701,49 @@ func runDelete(addr string, args []string) error {
 		}
 		return nil
 	})
+}
+
+func deleteByFilter(addr, tenant string, filters, where kvFlags, jsonOut bool) error {
+	pbFilters, err := cliFilters(filters, where)
+	if err != nil {
+		return err
+	}
+	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
+		resp, err := c.DeleteByFilter(ctx, &pb.DeleteByFilterRequest{TenantId: tenant, Filters: pbFilters})
+		if err != nil {
+			return err
+		}
+		if jsonOut {
+			return printJSON(map[string]any{"deleted": resp.GetDeleted()})
+		}
+		noun := "vectors"
+		if resp.GetDeleted() == 1 {
+			noun = "vector"
+		}
+		fmt.Printf("deleted %d %s\n", resp.GetDeleted(), noun)
+		return nil
+	})
+}
+
+// cliFilters turns -filter key=value and -where key:op:value flags into
+// request filters.
+func cliFilters(filters, where kvFlags) ([]*pb.MetadataFilter, error) {
+	var out []*pb.MetadataFilter
+	fkv, err := filterKV(filters)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range fkv {
+		out = append(out, &pb.MetadataFilter{Key: k, Value: v})
+	}
+	for _, w := range where {
+		f, err := parseWhere(w)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
 }
 
 func runPing(addr string, args []string) error {

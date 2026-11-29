@@ -1401,6 +1401,79 @@ func (e *Engine) List(start uint64, limit int) (ids []uint64, more bool) {
 	return all, false
 }
 
+// validFilters checks filters as a search does.
+func validFilters(filters []Filter) error {
+	if len(filters) > MaxFilters {
+		return fmt.Errorf("%w: at most %d filters per call", ErrBadFilter, MaxFilters)
+	}
+	for _, f := range filters {
+		if err := f.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Matching returns the ids whose metadata matches every filter, in
+// ascending order. An Eq or In filter narrows the check to its postings;
+// otherwise every stored id is checked.
+func (e *Engine) Matching(filters []Filter) ([]uint64, error) {
+	if err := validFilters(filters); err != nil {
+		return nil, err
+	}
+	ids, _, _ := e.filterCandidates(e.graph.Load(), filters, math.MaxInt)
+	slices.Sort(ids)
+	return ids, nil
+}
+
+// ListMatching is List restricted to ids matching filters.
+// Known limit: each page re-matches the whole tenant, O(n) per page;
+// fine for scrolling thousands of pages of a million vectors, keep a
+// cursor over the postings if it isn't.
+func (e *Engine) ListMatching(start uint64, limit int, filters []Filter) (ids []uint64, more bool, err error) {
+	if len(filters) == 0 {
+		ids, more = e.List(start, limit)
+		return ids, more, nil
+	}
+	all, err := e.Matching(filters)
+	if err != nil {
+		return nil, false, err
+	}
+	i, _ := slices.BinarySearch(all, start)
+	all = all[i:]
+	if len(all) > limit {
+		return all[:limit], true, nil
+	}
+	return all, false, nil
+}
+
+// DeleteMatching durably deletes every vector whose metadata matches all
+// filters, with one fsync, and returns how many it deleted. At least one
+// filter is required, so a mistake can't empty the tenant. Writes that
+// land while it runs are applied after it.
+func (e *Engine) DeleteMatching(filters []Filter) (int, error) {
+	if len(filters) == 0 {
+		return 0, fmt.Errorf("%w: delete by filter needs at least one filter", ErrBadFilter)
+	}
+	if err := validFilters(filters); err != nil {
+		return 0, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ids, _, _ := e.filterCandidates(e.graph.Load(), filters, math.MaxInt)
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	records := make([]wal.Record, len(ids))
+	for i, id := range ids {
+		records[i] = wal.Record{Op: wal.OpDelete, ID: id}
+	}
+	if err := e.commitLocked(records, make([]map[string]string, len(ids))); err != nil {
+		return 0, err
+	}
+	return len(ids), nil
+}
+
 // CountNew returns how many distinct ids are not stored yet.
 func (e *Engine) CountNew(ids []uint64) int {
 	return e.graph.Load().CountNew(ids)

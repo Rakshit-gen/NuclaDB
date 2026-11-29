@@ -27,6 +27,7 @@ const (
 	NuclaDB_SearchBatch_FullMethodName    = "/nucladb.v1.NuclaDB/SearchBatch"
 	NuclaDB_Get_FullMethodName            = "/nucladb.v1.NuclaDB/Get"
 	NuclaDB_GetBatch_FullMethodName       = "/nucladb.v1.NuclaDB/GetBatch"
+	NuclaDB_DeleteByFilter_FullMethodName = "/nucladb.v1.NuclaDB/DeleteByFilter"
 	NuclaDB_List_FullMethodName           = "/nucladb.v1.NuclaDB/List"
 	NuclaDB_Count_FullMethodName          = "/nucladb.v1.NuclaDB/Count"
 	NuclaDB_UpdateMetadata_FullMethodName = "/nucladb.v1.NuclaDB/UpdateMetadata"
@@ -66,6 +67,9 @@ type NuclaDBClient interface {
 	Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error)
 	// GetBatch fetches up to 1000 ids from one tenant.
 	GetBatch(ctx context.Context, in *GetBatchRequest, opts ...grpc.CallOption) (*GetBatchResponse, error)
+	// DeleteByFilter deletes every vector matching all filters (at least
+	// one is required) and says how many it deleted.
+	DeleteByFilter(ctx context.Context, in *DeleteByFilterRequest, opts ...grpc.CallOption) (*DeleteByFilterResponse, error)
 	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error)
 	Count(ctx context.Context, in *CountRequest, opts ...grpc.CallOption) (*CountResponse, error)
 	UpdateMetadata(ctx context.Context, in *UpdateMetadataRequest, opts ...grpc.CallOption) (*UpdateMetadataResponse, error)
@@ -161,6 +165,16 @@ func (c *nuclaDBClient) GetBatch(ctx context.Context, in *GetBatchRequest, opts 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetBatchResponse)
 	err := c.cc.Invoke(ctx, NuclaDB_GetBatch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nuclaDBClient) DeleteByFilter(ctx context.Context, in *DeleteByFilterRequest, opts ...grpc.CallOption) (*DeleteByFilterResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteByFilterResponse)
+	err := c.cc.Invoke(ctx, NuclaDB_DeleteByFilter_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -285,6 +299,9 @@ type NuclaDBServer interface {
 	Get(context.Context, *GetRequest) (*GetResponse, error)
 	// GetBatch fetches up to 1000 ids from one tenant.
 	GetBatch(context.Context, *GetBatchRequest) (*GetBatchResponse, error)
+	// DeleteByFilter deletes every vector matching all filters (at least
+	// one is required) and says how many it deleted.
+	DeleteByFilter(context.Context, *DeleteByFilterRequest) (*DeleteByFilterResponse, error)
 	List(context.Context, *ListRequest) (*ListResponse, error)
 	Count(context.Context, *CountRequest) (*CountResponse, error)
 	UpdateMetadata(context.Context, *UpdateMetadataRequest) (*UpdateMetadataResponse, error)
@@ -329,6 +346,9 @@ func (UnimplementedNuclaDBServer) Get(context.Context, *GetRequest) (*GetRespons
 }
 func (UnimplementedNuclaDBServer) GetBatch(context.Context, *GetBatchRequest) (*GetBatchResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetBatch not implemented")
+}
+func (UnimplementedNuclaDBServer) DeleteByFilter(context.Context, *DeleteByFilterRequest) (*DeleteByFilterResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteByFilter not implemented")
 }
 func (UnimplementedNuclaDBServer) List(context.Context, *ListRequest) (*ListResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method List not implemented")
@@ -518,6 +538,24 @@ func _NuclaDB_GetBatch_Handler(srv interface{}, ctx context.Context, dec func(in
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(NuclaDBServer).GetBatch(ctx, req.(*GetBatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NuclaDB_DeleteByFilter_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteByFilterRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NuclaDBServer).DeleteByFilter(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NuclaDB_DeleteByFilter_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NuclaDBServer).DeleteByFilter(ctx, req.(*DeleteByFilterRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -722,6 +760,10 @@ var NuclaDB_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetBatch",
 			Handler:    _NuclaDB_GetBatch_Handler,
+		},
+		{
+			MethodName: "DeleteByFilter",
+			Handler:    _NuclaDB_DeleteByFilter_Handler,
 		},
 		{
 			MethodName: "List",

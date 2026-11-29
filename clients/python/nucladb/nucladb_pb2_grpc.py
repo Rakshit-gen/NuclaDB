@@ -87,6 +87,11 @@ class NuclaDBStub:
                 request_serializer=nucladb__pb2.GetBatchRequest.SerializeToString,
                 response_deserializer=nucladb__pb2.GetBatchResponse.FromString,
                 _registered_method=True)
+        self.DeleteByFilter = channel.unary_unary(
+                '/nucladb.v1.NuclaDB/DeleteByFilter',
+                request_serializer=nucladb__pb2.DeleteByFilterRequest.SerializeToString,
+                response_deserializer=nucladb__pb2.DeleteByFilterResponse.FromString,
+                _registered_method=True)
         self.List = channel.unary_unary(
                 '/nucladb.v1.NuclaDB/List',
                 request_serializer=nucladb__pb2.ListRequest.SerializeToString,
@@ -200,6 +205,14 @@ class NuclaDBServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def DeleteByFilter(self, request, context):
+        """DeleteByFilter deletes every vector matching all filters (at least
+        one is required) and says how many it deleted.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def List(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -298,6 +311,11 @@ def add_NuclaDBServicer_to_server(servicer, server):
                     servicer.GetBatch,
                     request_deserializer=nucladb__pb2.GetBatchRequest.FromString,
                     response_serializer=nucladb__pb2.GetBatchResponse.SerializeToString,
+            ),
+            'DeleteByFilter': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteByFilter,
+                    request_deserializer=nucladb__pb2.DeleteByFilterRequest.FromString,
+                    response_serializer=nucladb__pb2.DeleteByFilterResponse.SerializeToString,
             ),
             'List': grpc.unary_unary_rpc_method_handler(
                     servicer.List,
@@ -574,6 +592,33 @@ class NuclaDB:
             '/nucladb.v1.NuclaDB/GetBatch',
             nucladb__pb2.GetBatchRequest.SerializeToString,
             nucladb__pb2.GetBatchResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteByFilter(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/nucladb.v1.NuclaDB/DeleteByFilter',
+            nucladb__pb2.DeleteByFilterRequest.SerializeToString,
+            nucladb__pb2.DeleteByFilterResponse.FromString,
             options,
             channel_credentials,
             insecure,

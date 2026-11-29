@@ -227,7 +227,16 @@ $ nucladb-cli count -tenant docs
 Cosine tenants store vectors scaled to length 1, which is what `get`
 shows. `update-metadata` replaces all of a vector's metadata and leaves
 the vector alone. `list` prints ids in order, fetching `-page-size` at a
-time (up to 1000). All four take `-tenant`.
+time (up to 1000). With `-where` or `-filter`, as in `search`, it prints
+only the matching ids:
+
+```
+$ nucladb-cli list -tenant docs -where year:gte:2024
+1
+2
+```
+
+All four take `-tenant`.
 
 ## `tenants`, `set-quota <name>`, `delete-tenant <name>`
 
@@ -283,7 +292,7 @@ key can't be recovered: revoke it and create another. Revoking takes effect
 on the next request. To rotate a key, create the new one, switch your app
 to it, then revoke the old one.
 
-## `delete <id>`
+## `delete <id>`, `delete -where key:op:value`
 
 ```
 $ nucladb-cli delete 4 -tenant docs
@@ -291,7 +300,15 @@ deleted id=4
 
 $ nucladb-cli delete 99 -tenant docs
 no vector with id=99
+
+$ nucladb-cli delete -where year:lt:2024 -tenant docs
+deleted 1 vector
 ```
+
+With `-where` or `-filter` instead of an id, `delete` removes every
+vector matching all of them, logged with one fsync. It needs at least one
+filter, so there is no way to empty a tenant by accident; use
+`delete-tenant` for that.
 
 Deleting an id that doesn't exist is not an error: deletes are
 idempotent, since replaying the log after a crash may apply the same
@@ -354,6 +371,8 @@ GET    /v1/vectors:count         (Count)
 POST   /v1/search                (Search, filters in "where")
 POST   /v1/search:batch          (SearchBatch: {"searches": [...]}, up to 100)
 POST   /v1/vectors:get           (GetBatch: {"ids": [...]}, up to 1000)
+POST   /v1/vectors:list          (List with "filters" or "where", paged)
+POST   /v1/vectors:delete        (DeleteByFilter: at least one filter)
 ```
 
 Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>`.

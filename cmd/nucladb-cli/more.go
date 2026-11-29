@@ -156,11 +156,18 @@ func runList(addr string, args []string) error {
 	fs := flag.NewFlagSet("list", flag.ExitOnError)
 	tenant := fs.String("tenant", "", "tenant id (default: the reserved \"default\" tenant)")
 	pageSize := fs.Int("page-size", 0, "ids fetched per request (0 = server default)")
+	var filters, where kvFlags
+	fs.Var(&filters, "filter", "only ids whose metadata has key=value; repeatable")
+	fs.Var(&where, "where", "only ids matching key:op[:value], e.g. year:gte:2024; repeatable")
 	parseArgs(fs, args)
+	pbFilters, err := cliFilters(filters, where)
+	if err != nil {
+		return err
+	}
 	return withClient(addr, func(ctx context.Context, c pb.NuclaDBClient) error {
 		token := ""
 		for {
-			resp, err := c.List(ctx, &pb.ListRequest{TenantId: *tenant, PageToken: token, PageSize: int32(*pageSize)})
+			resp, err := c.List(ctx, &pb.ListRequest{TenantId: *tenant, PageToken: token, PageSize: int32(*pageSize), Filters: pbFilters})
 			if err != nil {
 				return err
 			}

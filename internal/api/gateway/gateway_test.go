@@ -573,3 +573,32 @@ func TestRESTBatchesAndVectors(t *testing.T) {
 		t.Fatalf("get batch: %v", resp)
 	}
 }
+
+func TestRESTListAndDeleteByFilter(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "docs", "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	for i, id := range []string{"1", "2", "3"} {
+		md := map[string]any{"year": 2023 + i}
+		if code, resp := doJSON(t, h, "POST", "/v1/vectors", map[string]any{"tenant_id": "docs", "id": id, "values": []float32{1, float32(i)}, "metadata": md}); code != 200 {
+			t.Fatalf("insert %s: %d %v", id, code, resp)
+		}
+	}
+	where := []map[string]any{{"key": "year", "op": "gte", "value": 2024}}
+	code, resp := doJSON(t, h, "POST", "/v1/vectors:list", map[string]any{"tenant_id": "docs", "where": where, "page_size": 1})
+	if code != 200 || fmt.Sprint(resp["ids"]) != "[2]" || resp["next_page_token"] != "3" {
+		t.Fatalf("list page 1: %d %v", code, resp)
+	}
+	code, resp = doJSON(t, h, "POST", "/v1/vectors:list", map[string]any{"tenant_id": "docs", "where": where, "page_token": "3"})
+	if code != 200 || fmt.Sprint(resp["ids"]) != "[3]" {
+		t.Fatalf("list page 2: %d %v", code, resp)
+	}
+	if code, resp := doJSON(t, h, "POST", "/v1/vectors:delete", map[string]any{"tenant_id": "docs"}); code != 400 {
+		t.Fatalf("delete without filter: %d %v, want 400", code, resp)
+	}
+	code, resp = doJSON(t, h, "POST", "/v1/vectors:delete", map[string]any{"tenant_id": "docs", "where": where})
+	if code != 200 || fmt.Sprint(resp["deleted"]) != "2" {
+		t.Fatalf("delete: %d %v", code, resp)
+	}
+}

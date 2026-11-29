@@ -64,6 +64,8 @@ with Client("localhost:9090", tenant_id="docs") as db:
 
     db.get("1")                                 # (vector, metadata), or None
     db.get_many(["1", "2"])                     # {id: (vector, metadata)} for the stored ones
+    list(db.list(where=[("year", "gte", 2024)]))  # matching ids, in order
+    db.delete_where(filters={"draft": True})    # deletes the matches, returns how many
     db.update_metadata("1", {"team": "infra"})  # replaces all metadata
     ids = list(db.list())                       # pages through every id
     db.count()

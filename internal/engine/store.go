@@ -806,6 +806,33 @@ func (s *Store) List(tenantID string, start uint64, limit int) ([]uint64, bool, 
 	return ids, more, nil
 }
 
+// ListMatching is List restricted to ids matching filters.
+func (s *Store) ListMatching(tenantID string, start uint64, limit int, filters []Filter) ([]uint64, bool, error) {
+	t, err := s.acquire(tenantID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer t.use.RUnlock()
+	if !t.allow(1) {
+		return nil, false, ErrRateLimited
+	}
+	return t.engine.ListMatching(start, limit, filters)
+}
+
+// DeleteMatching deletes every vector in tenantID matching filters (see
+// Engine.DeleteMatching). It counts as one request.
+func (s *Store) DeleteMatching(tenantID string, filters []Filter) (int, error) {
+	t, err := s.acquire(tenantID)
+	if err != nil {
+		return 0, err
+	}
+	defer t.use.RUnlock()
+	if !t.allow(1) {
+		return 0, ErrRateLimited
+	}
+	return t.engine.DeleteMatching(filters)
+}
+
 // UpdateMetadata replaces id's metadata within tenantID.
 func (s *Store) UpdateMetadata(tenantID string, id uint64, metadata map[string]string) error {
 	t, err := s.acquire(tenantID)

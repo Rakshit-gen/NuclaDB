@@ -350,6 +350,36 @@ func (s *Server) Delete(ctx context.Context, req *pb.DeleteRequest) (*pb.DeleteR
 	return &pb.DeleteResponse{Deleted: deleted}, nil
 }
 
+// toFilters converts filters; engine.FilterOp and pb.FilterOp number
+// their ops the same way.
+func toFilters(in []*pb.MetadataFilter) []engine.Filter {
+	filters := make([]engine.Filter, len(in))
+	for i, f := range in {
+		filters[i] = engine.Filter{Key: f.GetKey(), Op: engine.FilterOp(f.GetOp()), Values: f.GetValues()}
+		if len(f.GetValues()) == 0 && f.GetOp() != pb.FilterOp_FILTER_OP_EXISTS {
+			filters[i].Values = []string{f.GetValue()}
+		}
+	}
+	return filters
+}
+
+func (s *Server) DeleteByFilter(ctx context.Context, req *pb.DeleteByFilterRequest) (*pb.DeleteByFilterResponse, error) {
+	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
+		return nil, err
+	}
+	if s.routed(req.GetTenantId()) {
+		return s.cluster.DeleteByFilter(forward(ctx), req)
+	}
+	var n int
+	if err := s.localWrite(ctx, req.GetTenantId(), func() (err error) {
+		n, err = s.store.DeleteMatching(req.GetTenantId(), toFilters(req.GetFilters()))
+		return toStatus(err)
+	}); err != nil {
+		return nil, err
+	}
+	return &pb.DeleteByFilterResponse{Deleted: int64(n)}, nil
+}
+
 func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchResponse, error) {
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
@@ -382,15 +412,7 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		return nil, status.Errorf(codes.InvalidArgument, "ef_search must be between 0 (server default) and %d", MaxEf)
 	}
 
-	// engine.FilterOp and pb.FilterOp number their ops the same way.
-	filters := make([]engine.Filter, len(req.GetFilters()))
-	for i, f := range req.GetFilters() {
-		filters[i] = engine.Filter{Key: f.GetKey(), Op: engine.FilterOp(f.GetOp()), Values: f.GetValues()}
-		if len(f.GetValues()) == 0 && f.GetOp() != pb.FilterOp_FILTER_OP_EXISTS {
-			filters[i].Values = []string{f.GetValue()}
-		}
-	}
-
+	filters := toFilters(req.GetFilters())
 	results, err := s.store.SearchContext(ctx, req.GetTenantId(), req.GetQuery(), topK, ef, filters)
 	if err != nil {
 		return nil, toStatus(err)
@@ -598,7 +620,7 @@ func (s *Server) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespons
 			return nil, status.Error(codes.InvalidArgument, "bad page_token")
 		}
 	}
-	ids, more, err := s.store.List(req.GetTenantId(), start, size)
+	ids, more, err := s.store.ListMatching(req.GetTenantId(), start, size, toFilters(req.GetFilters()))
 	if err != nil {
 		return nil, toStatus(err)
 	}

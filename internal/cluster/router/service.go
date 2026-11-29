@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -304,6 +305,24 @@ func (s *Service) eachShard(ctx context.Context, call func(shard int, c pb.Nucla
 	return errors.Join(errs...)
 }
 
+// DeleteByFilter runs on every shard's leader and sums what they deleted.
+// If a shard fails the others may still have deleted theirs; the delete
+// is idempotent, so retrying it is safe.
+func (s *Service) DeleteByFilter(ctx context.Context, req *pb.DeleteByFilterRequest) (*pb.DeleteByFilterResponse, error) {
+	var total atomic.Int64
+	err := s.eachShard(ctx, func(shard int, c pb.NuclaDBClient) error {
+		resp, err := c.DeleteByFilter(ctx, &pb.DeleteByFilterRequest{TenantId: ShardTenant(req.GetTenantId(), shard), Filters: req.GetFilters()})
+		if err == nil {
+			total.Add(resp.GetDeleted())
+		}
+		return err
+	})
+	if err != nil {
+		return nil, firstStatus(err)
+	}
+	return &pb.DeleteByFilterResponse{Deleted: total.Load()}, nil
+}
+
 // Count sums every shard's count. It fails if any shard can't answer.
 func (s *Service) Count(ctx context.Context, req *pb.CountRequest) (*pb.CountResponse, error) {
 	var mu sync.Mutex
@@ -348,7 +367,7 @@ func (s *Service) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespon
 	keys := map[uint64]string{}
 	more := false
 	err := s.eachShard(ctx, func(shard int, c pb.NuclaDBClient) error {
-		resp, err := c.List(ctx, &pb.ListRequest{TenantId: ShardTenant(req.GetTenantId(), shard), PageToken: req.GetPageToken(), PageSize: req.GetPageSize()})
+		resp, err := c.List(ctx, &pb.ListRequest{TenantId: ShardTenant(req.GetTenantId(), shard), PageToken: req.GetPageToken(), PageSize: req.GetPageSize(), Filters: req.GetFilters()})
 		if err != nil {
 			return err
 		}
