@@ -181,7 +181,11 @@ func (m *Member) follow(ctx context.Context, name, addr string) {
 		return
 	}
 	for ctx.Err() == nil {
-		err := m.client.FollowReady(ctx, addr, name, e, func() { m.current.Store(name, addr) })
+		start := time.Now()
+		err := m.client.FollowReady(ctx, addr, name, e, func() {
+			m.current.Store(name, addr)
+			log.Printf("member: %s in step with %s at seq %d after %s", name, addr, e.LastSeq(), time.Since(start).Round(time.Millisecond))
+		})
 		m.current.CompareAndDelete(name, addr)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("member: following %s at %s: %v", name, addr, err)
@@ -284,7 +288,9 @@ func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
 	defer cancel()
-	if !m.acks.wait(ctx, tenantID, e.LastSeq()) {
+	seq := e.LastSeq()
+	if !m.acks.wait(ctx, tenantID, seq) {
+		log.Printf("member: %s: no replica confirmed seq %d within %s (best confirmed: %d)", tenantID, seq, m.cfg.AckTimeout, m.acks.get(tenantID))
 		return status.Errorf(codes.Unavailable, "the write is on shard %d's leader, but no replica confirmed it within %s; retrying it is safe", shard, m.cfg.AckTimeout)
 	}
 	return nil
@@ -318,6 +324,12 @@ func (a *ackTracker) reset(name string) {
 	a.mu.Lock()
 	delete(a.acked, name)
 	a.mu.Unlock()
+}
+
+func (a *ackTracker) get(name string) uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.acked[name]
 }
 
 func (a *ackTracker) wait(ctx context.Context, name string, seq uint64) bool {
