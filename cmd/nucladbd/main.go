@@ -61,6 +61,7 @@ func main() {
 		maxMessage     = flag.Int("max-message-bytes", 64<<20, "largest gRPC message or REST body accepted, in bytes")
 		maxDim         = flag.Int("max-dim", engine.DefaultMaxDim, "largest vector dimension a tenant may be created with")
 		fsyncInterval  = flag.Duration("fsync-interval", engine.DefaultFsyncInterval, "how often tenants created with fsync=interval flush their log to disk")
+		searchLimit    = flag.Int("expensive-search-limit", 0, "maximum concurrent expensive local searches (0 uses half of Go CPU parallelism, minimum 1)")
 		exactFilter    = flag.Int("exact-filter-limit", engine.DefaultExactFilterLimit, "filters matching at most this many vectors are answered by scoring every match")
 		idleTimeout    = flag.Duration("tenant-idle-timeout", 30*time.Minute, "close tenants unused for this long (0 keeps them open)")
 		apiKeys        = flag.String("api-keys", "", "JSON file of API keys (see internal/auth); without it or NUCLADB_API_KEY every request is allowed and keys can't be issued")
@@ -92,6 +93,9 @@ func main() {
 		return
 	}
 	flag.Parse()
+	if *searchLimit < 0 || *searchLimit > grpcapi.MaxConcurrentSearches {
+		log.Fatalf("nucladbd: -expensive-search-limit must be between 0 and %d", grpcapi.MaxConcurrentSearches)
+	}
 
 	clustered := *clusterNode != "" || *clusterPeers != "" || *clusterJoin != ""
 	var (
@@ -207,7 +211,7 @@ func main() {
 	store.SetFsyncInterval(*fsyncInterval)
 	log.Printf("nucladbd: opened %s (dim=%d, metric=%s, index=%s)", *dataDir, *dim, *metric, *index)
 
-	svc := grpcapi.New(store)
+	svc := grpcapi.NewWithExpensiveSearchLimit(store, *searchLimit)
 
 	var configuredKeys *auth.Keys
 	if *apiKeys != "" || envAPIKey != "" {

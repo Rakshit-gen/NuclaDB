@@ -128,13 +128,21 @@ func TestServeCluster(t *testing.T) {
 }
 
 func TestExpensiveSearchReservationKeepsLightAdmissionAvailable(t *testing.T) {
-	s := New(nil)
-	s.heavyActive = make(chan struct{}, 1)
+	s := NewWithExpensiveSearchLimit(nil, 2)
 	releaseHeavy, err := s.admitHeavySearch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer releaseHeavy()
+
+	releaseSecond, err := s.admitHeavySearch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseSecond()
+	if len(s.heavyActive) != 2 {
+		t.Fatal("both configured execution slots should be occupied")
+	}
 
 	if !expensiveSearch(&pb.SearchRequest{TextQuery: "common", TopK: 10}) ||
 		!expensiveSearch(&pb.SearchRequest{EfSearch: 1024, TopK: 10}) ||

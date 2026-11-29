@@ -159,10 +159,22 @@ func (s *Server) KnownKey(ctx context.Context) error {
 
 // New wraps store as a gRPC service.
 func New(store *engine.Store) *Server {
+	return NewWithExpensiveSearchLimit(store, 0)
+}
+
+// MaxConcurrentSearches bounds local search and routing independently.
+const MaxConcurrentSearches = 128
+
+// NewWithExpensiveSearchLimit sets the maximum number of expensive local
+// searches that can run at once. Zero uses half the Go CPU parallelism.
+func NewWithExpensiveSearchLimit(store *engine.Store, limit int) *Server {
+	if limit == 0 {
+		limit = min(MaxConcurrentSearches, max(1, runtime.GOMAXPROCS(0)/2))
+	}
 	return &Server{
 		store:        store,
-		heavyActive:  make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2)),
-		heavyPending: make(chan struct{}, 128),
+		heavyActive:  make(chan struct{}, limit),
+		heavyPending: make(chan struct{}, MaxConcurrentSearches),
 	}
 }
 
@@ -484,7 +496,7 @@ type searchSlot struct {
 }
 
 // Classify expensive local work before entering the search engine.
-// The expensive lane uses at most half the configured CPU parallelism.
+// Admission limits this work independently of light searches.
 func expensiveSearch(req *pb.SearchRequest) bool {
 	return req.GetEfSearch() > 128 || req.GetTopK() > 32 ||
 		strings.TrimSpace(req.GetTextQuery()) != "" || len(req.GetSparseQuery().GetIndices()) > 0
@@ -530,7 +542,7 @@ func (s *Server) admitSearch(tenant string, routed bool) (func(), error) {
 	}
 	slot := searchSlot{tenant, tier}
 	s.searchMu.Lock()
-	if s.searchActive[tier] >= 128 || s.searchByTenant[slot] >= 32 {
+	if s.searchActive[tier] >= MaxConcurrentSearches || s.searchByTenant[slot] >= 32 {
 		s.searchMu.Unlock()
 		return nil, status.Error(codes.ResourceExhausted, "too many concurrent searches")
 	}
