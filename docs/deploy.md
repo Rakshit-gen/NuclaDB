@@ -42,6 +42,11 @@ nucladbd -data-dir /var/lib/nucladb \
   `nucladb_cluster_replica_lag_records` per shard it leads: writes no
   replica has confirmed yet. Lag that keeps growing means a replica has
   fallen behind or lost its connection.
+  `nucladb_write_stage_seconds` records local and follower WAL flushes separately,
+  leadership checks, replica waits, follower-prefix checks, and Raft
+  watermark commits. WAL observations count individual flushes on
+  leaders and followers, and leadership checks also cover reads.
+  These stages overlap across concurrent requests.
 - **Stopping.** SIGTERM or SIGINT finishes in-flight calls and writes a
   final snapshot, so the next start doesn't replay the log.
 

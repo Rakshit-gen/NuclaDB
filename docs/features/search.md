@@ -24,6 +24,16 @@ it checks a small fraction of the collection.
 The catch: it can miss a true match now and then. How often depends on how
 hard you let it look.
 
+## Admission under load
+
+Each server limits concurrent expensive local searches to half of its
+configured Go CPU parallelism, with a minimum of one. Text and sparse
+searches, requests with `ef_search > 128`, and requests with
+`top_k > 32` use this limit. A full queue or a wait longer than one
+second returns gRPC `RESOURCE_EXHAUSTED` or HTTP 429. Light searches
+can enter independently of that queue. Cluster routing and local
+execution retain their separate concurrency limits.
+
 ## How hard it looks: `ef_search`
 
 `ef_search` is how many candidates the search keeps in mind while walking.
