@@ -1,0 +1,27 @@
+# Weekly update pull requests. Actions are pinned by commit SHA and the
+# Dockerfile by digest; Dependabot moves the pin and its version comment.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      opentelemetry:
+        patterns: ["go.opentelemetry.io/*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /clients/typescript
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /clients/python
+    schedule:
+      interval: weekly

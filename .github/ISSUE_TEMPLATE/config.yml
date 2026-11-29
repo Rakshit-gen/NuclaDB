@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Rakshit-gen/NuclaDB/security/advisories/new
+    about: Report it privately. Please don't open a public issue. See SECURITY.md.

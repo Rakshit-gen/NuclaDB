@@ -1,0 +1,21 @@
+name: Feature request
+description: Something NuclaDB should do that it doesn't.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you're trying to do and where NuclaDB gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you'd like
+      description: How it could work, from the API or CLI side.
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do today
+      description: Any workaround, and what it costs you.
