@@ -6,10 +6,37 @@ release is on its GitHub release page.
 
 ## Unreleased
 
+## 0.5.3 (2026-11-30)
+
+### Added
+
+- Conditional upserts through REST and gRPC using the sequence returned
+  by Get.
+- Cluster checkpoints with shard data, Raft topology, and issued keys.
+  Streaming backups include a per-tenant snapshot manifest.
+- Readiness and liveness endpoints, plus per-stage write-path metrics.
+
 ### Changed
-- `nucladbd -expensive-search-limit` configures 1–127 concurrent expensive
-  local searches per server. Set it to 0 to use half of Go CPU parallelism,
+
+- In replica-ack mode, synchronous shard WAL and Raft commit watermarks
+  protect acknowledged writes across promotion. Quorum fences guard
+  local reads and writes.
+- Buffered Raft proposals and faster quorum fences reduce write overhead.
+- Expensive searches have a separate admission queue.
+  `nucladbd -expensive-search-limit` configures 1–127 concurrent local
+  expensive searches. Set it to 0 to use half of Go CPU parallelism,
   with a minimum of one.
+- Cluster upgrades from v0.5.2 require a full stop. Rollback uses a
+  pre-upgrade checkpoint. See the [deployment guide](docs/deploy.md).
+
+### Fixed
+
+- Recovery reports corrupt complete WAL records. Incomplete trailing
+  frames can still be discarded after a crash.
+- Extreme finite vectors produce finite search scores, and search
+  request bounds are checked before cluster routing.
+- Shard reconfiguration releases obsolete move holds when the replica
+  or leader plan changes.
 
 ## 0.5.2 (2026-11-29)
 
