@@ -47,3 +47,19 @@ jobs:
         run: python clients/python/tests/smoke_test.py
       - name: mcp server test
         run: python clients/python/tests/mcp_test.py
+
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: build server
+        run: go build -o bin/ ./cmd/nucladbd
+      - name: client tests
+        working-directory: clients/typescript
+        run: npm ci && NUCLADB_BIN=../../bin/nucladbd npm test

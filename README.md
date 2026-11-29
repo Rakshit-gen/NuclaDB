@@ -125,6 +125,7 @@ server.
 | gRPC | typed clients, lowest overhead | [`proto/nucladb.proto`](proto/nucladb.proto) |
 | `nucladb-cli` | the terminal and shell scripts | [docs/cli.md](docs/cli.md) |
 | Python | `pip install ./clients/python` | [clients/python](clients/python) |
+| TypeScript / JavaScript | build `clients/typescript` (not on npm yet) | [clients/typescript](clients/typescript) |
 | MCP server | lets AI agents such as Claude store and search notes | [docs/features/mcp.md](docs/features/mcp.md) |
 
 A Python example:
