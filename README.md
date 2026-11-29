@@ -43,13 +43,19 @@ second as Qdrant at equal recall ([results](docs/benchmarks.md)).
 ### 1. Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/main/install.sh | sh
+v=v0.5.1   # or any release from the releases page
+curl -fsSL "https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/$v/install.sh" | NUCLADB_VERSION=$v sh
 ```
 
 The script installs two binaries into `~/.local/bin`: `nucladbd`, the
 server, and `nucladb-cli`, the command-line client. Release builds are
-available for Linux and macOS on amd64 and arm64, and checksums are
-verified on download. To run with Docker instead, use
+available for Linux and macOS on amd64 and arm64. The script checks the
+archive's SHA256, and for releases after v0.5.1 refuses to install
+unless the release workflow's signature checks out, using `cosign` or a
+logged-in `gh`. `NUCLADB_VERIFY=require` also refuses the unsigned older
+releases. Pinning
+the script and the release to the same tag means a later change to the
+script on `main` can't change what you run. To run with Docker instead, use
 `docker compose up` from a clone of this repository.
 
 ### 2. Start the server

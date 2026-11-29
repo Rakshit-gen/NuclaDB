@@ -34,6 +34,20 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+# An SPDX SBOM per archive, made with syft.
+sboms:
+  - artifacts: archive
+
+# Signs checksums.txt with Sigstore, keyless: the certificate names the
+# release workflow and tag that ran, so a stolen release token can't
+# forge it. install.sh checks it with cosign. The archives also get a
+# GitHub build provenance attestation in release.yml.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
+
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
@@ -47,8 +61,17 @@ release:
     name: nucladb
   prerelease: auto
   footer: |
-    Install:
+    Install this version:
 
     ```
-    curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/main/install.sh | sh
+    curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/{{ .Tag }}/install.sh | NUCLADB_VERSION={{ .Tag }} sh
+    ```
+
+    Verify the signature yourself:
+
+    ```
+    cosign verify-blob --bundle checksums.txt.sigstore.json \
+      --certificate-identity https://github.com/Rakshit-gen/NuclaDB/.github/workflows/release.yml@refs/tags/{{ .Tag }} \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+    gh attestation verify nucladb_{{ .Version }}_linux_amd64.tar.gz --repo Rakshit-gen/NuclaDB
     ```
