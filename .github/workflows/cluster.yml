@@ -1,0 +1,34 @@
+name: cluster
+
+# The cluster fault test: three servers in separate network namespaces,
+# with a kill, a network split, added delay and a full restart while
+# writing. Every confirmed write must read back from every server.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: fault test
+        run: test/cluster/netns.sh
+        env:
+          WORK: ${{ runner.temp }}/cluster
+      - name: results
+        if: always()
+        run: cat "$RUNNER_TEMP/cluster/results.txt" >>"$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cluster-logs
+          path: |
+            ${{ runner.temp }}/cluster/results.txt
+            ${{ runner.temp }}/cluster/log*
+            ${{ runner.temp }}/cluster/write-*.log
