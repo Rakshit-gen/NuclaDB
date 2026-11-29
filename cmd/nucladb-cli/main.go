@@ -237,6 +237,42 @@ func parseVector(s string) ([]float32, error) {
 	return out, nil
 }
 
+// printGroups prints grouped search results, one row per match.
+func printGroups(groups []*pb.Group, jsonOut bool) error {
+	if jsonOut {
+		type match struct {
+			ID       string          `json:"id"`
+			Score    float32         `json:"score"`
+			Metadata engine.Metadata `json:"metadata,omitempty"`
+		}
+		type group struct {
+			Key     string  `json:"key"`
+			Matches []match `json:"matches"`
+		}
+		out := make([]group, 0, len(groups))
+		for _, g := range groups {
+			ms := make([]match, 0, len(g.GetMatches()))
+			for _, m := range g.GetMatches() {
+				ms = append(ms, match{ID: m.GetId(), Score: m.GetScore(), Metadata: m.GetMetadata()})
+			}
+			out = append(out, group{Key: g.GetKey(), Matches: ms})
+		}
+		return printJSON(out)
+	}
+	if len(groups) == 0 {
+		fmt.Println("no matches")
+		return nil
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "GROUP\tID\tSCORE\tMETADATA")
+	for _, g := range groups {
+		for _, m := range g.GetMatches() {
+			fmt.Fprintf(tw, "%s\t%s\t%.6f\t%s\n", g.GetKey(), m.GetId(), m.GetScore(), metaString(m.GetMetadata()))
+		}
+	}
+	return tw.Flush()
+}
+
 // parseSparse reads "3:0.5,9:1.2" as a sparse vector; "" is none.
 func parseSparse(s string) (*pb.SparseVector, error) {
 	if strings.TrimSpace(s) == "" {
@@ -624,6 +660,8 @@ func runSearch(addr string, args []string) error {
 	withVectors := fs.Bool("with-vectors", false, "show each match's stored vector")
 	text := fs.String("text", "", "keyword query, ranked by BM25; with a vector, a hybrid search")
 	sparse := fs.String("sparse", "", "sparse query as index:value pairs, e.g. 3:0.5,9:1.2")
+	groupBy := fs.String("group-by", "", "return the best matches per value of this metadata key; -k counts groups")
+	groupSize := fs.Int("group-size", 1, "matches per group with -group-by")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a table")
 	pos := parseArgs(fs, args)
 
@@ -663,9 +701,13 @@ func runSearch(addr string, args []string) error {
 			Query: query, TopK: int32(*topK), EfSearch: int32(*ef), Filters: pbFilters, TenantId: *tenant,
 			MaxScore: maxp, WithVectors: *withVectors,
 			TextQuery: *text, SparseQuery: sparseQuery,
+			GroupBy: *groupBy, GroupSize: int32(*groupSize),
 		})
 		if err != nil {
 			return err
+		}
+		if *groupBy != "" {
+			return printGroups(resp.GetGroups(), *jsonOut)
 		}
 		if *jsonOut {
 			type match struct {

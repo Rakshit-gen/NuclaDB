@@ -633,3 +633,27 @@ func TestRESTTextAndSparse(t *testing.T) {
 		t.Fatalf("get without sparse should omit it: %d %v", code, resp)
 	}
 }
+
+func TestRESTGroupBy(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "g", "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	vecs := []map[string]any{
+		{"id": "1", "values": []float32{1, 0}, "metadata": map[string]any{"doc": "a"}},
+		{"id": "2", "values": []float32{1, 0.1}, "metadata": map[string]any{"doc": "a"}},
+		{"id": "3", "values": []float32{0, 1}, "metadata": map[string]any{"doc": "b"}},
+	}
+	if code, resp := doJSON(t, h, "POST", "/v1/vectors:batch", map[string]any{"tenant_id": "g", "vectors": vecs}); code != 200 {
+		t.Fatalf("batch: %d %v", code, resp)
+	}
+	code, resp := doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "g", "query": []float32{1, 0}, "top_k": 5, "group_by": "doc", "group_size": 5})
+	groups, _ := resp["groups"].([]any)
+	if code != 200 || len(groups) != 2 || groups[0].(map[string]any)["key"] != "a" || len(groups[0].(map[string]any)["matches"].([]any)) != 2 {
+		t.Fatalf("group_by: %d %v", code, resp)
+	}
+	code, resp = doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "g", "query": []float32{1, 0}, "top_k": 1})
+	if _, has := resp["groups"]; code != 200 || has {
+		t.Fatalf("plain search should not carry groups: %d %v", code, resp)
+	}
+}

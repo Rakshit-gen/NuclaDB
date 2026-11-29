@@ -25,6 +25,9 @@ func protoJSON(m protoreflect.Message) map[string]any {
 			if l.Len() == 0 && fd.Name() == "values" && m.Descriptor().Name() == "ScoredVector" {
 				continue // asked for only with with_vectors
 			}
+			if l.Len() == 0 && fd.Name() == "groups" {
+				continue // only with group_by
+			}
 			items := make([]any, l.Len())
 			for j := range items {
 				items[j] = protoValue(fd, l.Get(j))

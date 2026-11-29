@@ -447,3 +447,51 @@ func TestGRPCTextSparseAndHybridSearch(t *testing.T) {
 		t.Fatalf("get after metadata update: %v, %v", g, err)
 	}
 }
+
+func TestGRPCGroupBy(t *testing.T) {
+	client := startTestServer(t)
+	ctx := context.Background()
+	docs := []*pb.Vector{
+		{Id: "a1", Values: []float32{1, 0, 0, 0}, Metadata: map[string]string{"doc": "a"}},
+		{Id: "a2", Values: []float32{0.9, 0.1, 0, 0}, Metadata: map[string]string{"doc": "a"}},
+		{Id: "a3", Values: []float32{0.8, 0.2, 0, 0}, Metadata: map[string]string{"doc": "a"}},
+		{Id: "b1", Values: []float32{0.7, 0.3, 0, 0}, Metadata: map[string]string{"doc": "b"}},
+		{Id: "c1", Values: []float32{0, 0, 1, 0}, Metadata: map[string]string{"doc": "c"}},
+		{Id: "none", Values: []float32{1, 0, 0, 0}},
+	}
+	if _, err := client.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: docs}); err != nil {
+		t.Fatal(err)
+	}
+	shape := func(r *pb.SearchResponse) (out []string) {
+		for _, g := range r.GetGroups() {
+			s := g.GetKey() + ":"
+			for _, m := range g.GetMatches() {
+				s += m.GetId() + ","
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	q := []float32{1, 0, 0, 0}
+	r, err := client.Search(ctx, &pb.SearchRequest{Query: q, TopK: 2, GroupBy: "doc", GroupSize: 2})
+	if err != nil || !slices.Equal(shape(r), []string{"a:a1,a2,", "b:b1,"}) || len(r.GetMatches()) != 0 {
+		t.Fatalf("group_by: %v, %v", shape(r), err)
+	}
+	r, err = client.Search(ctx, &pb.SearchRequest{Query: q, TopK: 10, GroupBy: "doc"})
+	if err != nil || !slices.Equal(shape(r), []string{"a:a1,", "b:b1,", "c:c1,"}) {
+		t.Fatalf("default group_size: %v, %v", shape(r), err)
+	}
+
+	// A list value puts the match in each item's group.
+	tags := map[string]string{"tags": engine.EncodeList([]string{"x", "y"})}
+	if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: "t", Values: q, Metadata: tags}}); err != nil {
+		t.Fatal(err)
+	}
+	r, err = client.Search(ctx, &pb.SearchRequest{Query: q, TopK: 5, GroupBy: "tags"})
+	if err != nil || !slices.Equal(shape(r), []string{"x:t,", "y:t,"}) {
+		t.Fatalf("group by list: %v, %v", shape(r), err)
+	}
+	if _, err := client.Search(ctx, &pb.SearchRequest{Query: q, TopK: 5, GroupBy: "doc", GroupSize: 101}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("group_size 101: %v, want InvalidArgument", err)
+	}
+}

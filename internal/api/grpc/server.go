@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
@@ -406,6 +407,9 @@ func (s *Server) DeleteByFilter(ctx context.Context, req *pb.DeleteByFilterReque
 }
 
 func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchResponse, error) {
+	if req.GetGroupBy() != "" {
+		return s.searchGroups(ctx, req) // its inner Search does the checks
+	}
 	if err := s.allow(ctx, req.GetTenantId(), false); err != nil {
 		return nil, err
 	}
@@ -472,6 +476,66 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		matches = append(matches, m)
 	}
 	return &pb.SearchResponse{Matches: matches}, nil
+}
+
+// MaxGroupSize caps a group's matches.
+const MaxGroupSize = 100
+
+// searchGroups runs req without group_by for more candidates, then groups
+// them. It wraps the whole search, local or across shards, so grouping
+// happens once on the merged list.
+// Known limit: candidates are capped at MaxTopK, so when a few groups
+// hold most matches fewer than top_k groups can come back.
+func (s *Server) searchGroups(ctx context.Context, req *pb.SearchRequest) (*pb.SearchResponse, error) {
+	topK, size := int(req.GetTopK()), int(req.GetGroupSize())
+	if size == 0 {
+		size = 1
+	}
+	if size < 0 || size > MaxGroupSize {
+		return nil, status.Errorf(codes.InvalidArgument, "group_size must be between 1 and %d", MaxGroupSize)
+	}
+	if topK <= 0 || topK > MaxTopK {
+		return nil, status.Errorf(codes.InvalidArgument, "top_k must be between 1 and %d", MaxTopK)
+	}
+	inner := proto.Clone(req).(*pb.SearchRequest)
+	inner.GroupBy, inner.GroupSize = "", 0
+	inner.TopK = int32(min(MaxTopK, max(4*topK*size, 50)))
+	resp, err := s.Search(ctx, inner)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.SearchResponse{Groups: group(resp.GetMatches(), req.GetGroupBy(), topK, size)}, nil
+}
+
+// group buckets matches, sorted best first, by their value of key.
+func group(matches []*pb.ScoredVector, key string, topK, size int) []*pb.Group {
+	var out []*pb.Group
+	byKey := map[string]*pb.Group{}
+	for _, m := range matches {
+		v, ok := m.GetMetadata()[key]
+		if !ok {
+			continue
+		}
+		kind, text, items := engine.Decode(v)
+		if kind != engine.KindList {
+			items = []string{text}
+		}
+		for _, k := range items {
+			g := byKey[k]
+			if g == nil {
+				if len(out) == topK {
+					continue
+				}
+				g = &pb.Group{Key: k}
+				byKey[k] = g
+				out = append(out, g)
+			}
+			if len(g.Matches) < size {
+				g.Matches = append(g.Matches, m)
+			}
+		}
+	}
+	return out
 }
 
 // rrfK is reciprocal rank fusion's constant: a match ranked r-th (from 1)

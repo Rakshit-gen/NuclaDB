@@ -251,6 +251,10 @@ func TestClusterLifecycle(t *testing.T) {
 	if err != nil || len(ts.GetMatches()) != 9 {
 		t.Fatalf("text search for note: %d matches, %v", len(ts.GetMatches()), err)
 	}
+	gs, err := api["n1"].Search(ctx, &pb.SearchRequest{TenantId: "acme", TextQuery: "note", TopK: 5, GroupBy: "batch", GroupSize: 4})
+	if err != nil || len(gs.GetGroups()) != 1 || len(gs.GetGroups()[0].GetMatches()) != 4 {
+		t.Fatalf("group_by across shards: %v, %v", gs, err)
+	}
 	del, err := api["n1"].DeleteByFilter(ctx, &pb.DeleteByFilterRequest{TenantId: "acme", Filters: tmp})
 	if err != nil || del.GetDeleted() != 10 {
 		t.Fatalf("delete by filter: %v, %v", del, err)

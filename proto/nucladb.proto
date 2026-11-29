@@ -167,6 +167,12 @@ message SearchRequest {
   // Sparse search: ranks by dot product with each vector's sparse
   // vector; score is minus the dot product.
   SparseVector sparse_query = 10;
+  // group_by returns up to top_k groups of matches sharing a value of
+  // this metadata key, best group first, each holding up to group_size
+  // matches (default 1). A list value puts the match in each item's group.
+  // Matches without the key are left out.
+  string group_by = 11;
+  int32 group_size = 12;
   // When set, only matches with score <= max_score are returned, so a
   // query with nothing close comes back with fewer than top_k matches, or
   // none. Scores are distances: 1 - cosine similarity, squared L2, or
@@ -187,6 +193,14 @@ message ScoredVector {
 
 message SearchResponse {
   repeated ScoredVector matches = 1;
+  // Set instead of matches when the request had group_by.
+  repeated Group groups = 2;
+}
+
+// Group is the best matches sharing one value of a metadata key.
+message Group {
+  string key = 1;
+  repeated ScoredVector matches = 2;
 }
 
 message SearchBatchRequest {

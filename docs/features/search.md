@@ -168,6 +168,38 @@ $ nucladb-cli search 0.1,0.2,0.3 -tenant docs -k 2 -with-vectors
 2  3   0.066861  [0.4364358 0.2182179 0.8728716]    title=three
 ```
 
+## One result per document: `group_by`
+
+When a document is split into chunks, the closest chunks often all come
+from one document. `group_by` names a metadata key and returns the best
+matches per value of it instead: up to `top_k` groups, best group first,
+each with up to `group_size` matches (default 1, at most 100).
+
+```
+$ nucladb-cli search 0.1,0.2,0.3 -tenant docs -k 3
+#  ID  SCORE     METADATA
+1  1   0.000000  doc=guide.md
+2  3   0.001094  doc=guide.md
+3  2   0.005510  doc=guide.md
+$ nucladb-cli search 0.1,0.2,0.3 -group-by doc -group-size 2 -k 3 -tenant docs
+GROUP     ID  SCORE     METADATA
+guide.md  1   0.000000  doc=guide.md
+guide.md  3   0.001094  doc=guide.md
+faq.md    4   0.066861  doc=faq.md
+notes.md  5   0.551735  doc=notes.md
+```
+
+Over REST, `"group_by": "doc", "group_size": 2` in the search body returns
+`"groups": [{"key": "guide.md", "matches": [...]}, ...]`. In Python,
+`db.search_groups(query, "doc", group_size=2)` returns `(key, matches)`
+pairs. It works with filters, keyword, sparse and hybrid search.
+
+- Matches without the key are left out.
+- A list value, such as tags, puts the match in each item's group.
+- The search looks at up to 4 × `top_k` × `group_size` candidates (at
+  least 50, at most 1,000). If a few groups hold most of them, fewer than
+  `top_k` groups come back.
+
 ## Many searches or reads in one call
 
 `SearchBatch` (REST `POST /v1/search:batch`) runs up to 100 searches,

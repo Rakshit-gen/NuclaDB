@@ -161,6 +161,8 @@ lower.
 | `-with-vectors` | Show each match's stored vector                                |
 | `-text`         | Keyword query, ranked by BM25; with a vector, a hybrid search (the vector is then optional) |
 | `-sparse`       | Sparse query as `index:value` pairs, e.g. `3:1,9:0.5`          |
+| `-group-by`     | Best matches per value of this metadata key; `-k` counts groups |
+| `-group-size`   | Matches per group with `-group-by` (default 1)                 |
 | `-tenant`       | Tenant (default: `default`)                                     |
 
 ```

@@ -227,6 +227,14 @@ class RestClient:
         body = self._search_body(query, top_k, ef_search, filters, max_score, with_vectors, text_query, sparse_query)
         return _rest_matches(self._call("POST", "/v1/search", body))
 
+    def search_groups(
+        self, query: list[float] | None, group_by: str, group_size: int = 1, top_k: int = 10, **search_args
+    ) -> list[tuple[str, list[ScoredVector]]]:
+        """As Client.search_groups."""
+        body = self._search_body(query, top_k, **search_args)
+        body.update(group_by=group_by, group_size=group_size)
+        return [(g["key"], _rest_matches(g)) for g in self._call("POST", "/v1/search", body).get("groups", [])]
+
     def search_batch(self, searches) -> list[list[ScoredVector]]:
         """Runs up to 100 searches in one call; each is a dict of search()'s
         arguments."""

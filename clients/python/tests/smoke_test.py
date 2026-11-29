@@ -223,6 +223,9 @@ def main() -> None:
                     both = c.search([0, 1], text_query="raft", top_k=2)
                     assert {m.id for m in both} >= {"t1"}, both
                     assert c.get("t1")[1] == {"kind": "db"}, c.get("t1")
+                for c in (grpc_typed, rest_typed):
+                    groups = c.search_groups(None, "kind", group_size=2, text_query="raft pasta")
+                    assert [(k, [m.id for m in ms]) for k, ms in groups] == [("db", ["t1"])], groups
                 try:
                     grpc_typed.delete_where()
                     raise AssertionError("delete_where with no filter was accepted")

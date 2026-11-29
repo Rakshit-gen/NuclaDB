@@ -434,6 +434,16 @@ class Client:
         req = self._search_request(query, top_k, metric, ef_search, filters, where, max_score, with_vectors, text_query, sparse_query)
         return _matches(self._stub.Search(req))
 
+    def search_groups(
+        self, query: list[float] | None, group_by: str, group_size: int = 1, top_k: int = 10, **search_args
+    ) -> list[tuple[str, list[ScoredVector]]]:
+        """Up to top_k (key, matches) pairs: the best matches sharing a value
+        of the metadata key group_by, up to group_size each, best group
+        first. Takes search()'s other arguments."""
+        req = self._search_request(query, top_k, **search_args)
+        req.group_by, req.group_size = group_by, group_size
+        return [(g.key, _matches(g)) for g in self._stub.Search(req).groups]
+
     def search_batch(self, searches: Iterable[dict]) -> list[list[ScoredVector]]:
         """Runs up to 100 searches in one call. Each is a dict of search()'s
         arguments, such as {"query": [...], "top_k": 5}; the result lists

@@ -209,6 +209,8 @@ type searchJSON struct {
 	WithVectors bool                          `json:"with_vectors,omitempty"`
 	TextQuery   string                        `json:"text_query,omitempty"`
 	SparseQuery *sparseJSON                   `json:"sparse_query,omitempty"`
+	GroupBy     string                        `json:"group_by,omitempty"`
+	GroupSize   int32                         `json:"group_size,omitempty"`
 	Filters     map[string]engine.FilterValue `json:"filters,omitempty"`
 	Where       []whereJSON                   `json:"where,omitempty"`
 	TenantID    string                        `json:"tenant_id,omitempty"`
@@ -345,6 +347,7 @@ func (body searchJSON) request() (*pb.SearchRequest, string) {
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,
 		MaxScore: body.MaxScore, WithVectors: body.WithVectors,
 		TextQuery: body.TextQuery, SparseQuery: body.SparseQuery.pb(),
+		GroupBy: body.GroupBy, GroupSize: body.GroupSize,
 	}, ""
 }
 
