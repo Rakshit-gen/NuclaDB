@@ -25,6 +25,8 @@ jobs:
         run: GOOS=js GOARCH=wasm go build -o /dev/null ./cmd/wasm
       - name: test
         run: go test -race ./...
+      - name: benchmarks run
+        run: go test -run '^$' -bench . -benchtime=1x ./internal/engine
 
   python:
     strategy:
