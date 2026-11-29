@@ -126,7 +126,8 @@ Operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte` and
 each key's values, the ids that have the key, and its distinct numbers in
 sorted order, so it can count a filter's matches without looking at
 every item. When a filter matches only a few items (4,096 or fewer by
-default, set with `-exact-filter-limit`), NuclaDB skips the graph and checks
+default, set with `-exact-filter-limit`, and no more than half the
+tenant), NuclaDB skips the graph and checks
 each match directly, so a narrow filter still returns a full, exact top 10.
 A broader filter is checked during the graph search: only matching items
 fill the results, and the search keeps going through the others until it

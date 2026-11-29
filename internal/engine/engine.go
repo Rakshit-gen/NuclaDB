@@ -984,7 +984,10 @@ func (e *Engine) searchGraph(ctx context.Context, graph *hnsw.Graph, query []flo
 
 	pool := 0
 	if len(filters) > 0 {
-		ids, n, ok := e.filterCandidates(graph, filters, int(e.exactFilterLimit.Load()))
+		// A filter matching much of the graph is cheaper to walk than to
+		// scan: most nodes the walk visits match.
+		limit := min(int(e.exactFilterLimit.Load()), graph.Len()/2)
+		ids, n, ok := e.filterCandidates(graph, filters, limit)
 		if ok {
 			return e.exactSearch(ctx, graph, query, ids, topK)
 		}

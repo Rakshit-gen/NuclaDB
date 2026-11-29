@@ -193,8 +193,8 @@ $ nucladb-cli search 0.1,0.2,0.3 -tenant docs -k 1 -json
 a number never matches them.
 
 Filtering checks a key/value index first. If the filter matches at most
-4096 vectors (the server's `-exact-filter-limit`), the search scores just
-those vectors and returns the exact nearest `top-k` among them. A broader
+4096 vectors (the server's `-exact-filter-limit`) and at most half the
+tenant, the search scores just those vectors and returns the exact nearest `top-k` among them. A broader
 filter is checked during the graph search, so only matching vectors fill
 the results and a higher `-ef` always means better recall. When the
 matches sit far from the query, that search stops once it has cost as

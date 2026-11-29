@@ -109,3 +109,45 @@ Both are fetched by `download.sh` and are `.gitignore`d.
 - Recall at only 10,000 vectors converges close to 1.0 for both engines
   by moderate `ef`, so `results.md` is a smoke test. `results-sift1m.md`
   is the comparison to read.
+
+## Engine regression tests and micro-benchmarks
+
+`internal/engine/regression_test.go` builds a seeded corpus of 4,000
+16-number vectors, each with a year, a category, text, a sparse vector
+and a named vector. It reopens the engine before searching, so the
+searches run on what a restart rebuilds.
+
+- `TestFilteredSearchRecall` and `TestNamedSearchRecall` fail if
+  recall@10 against an exact scan drops below 0.95, for no filter, `eq`,
+  `in`, narrow and broad ranges, a combined filter, `exists`, and named
+  vectors. They run with the normal `go test`. All score 0.998 to
+  1.000. Breaking the range index on purpose (`gte` read as `gt`) drops
+  the `range 10%` case to 0.760, so the test catches it.
+- The same corpus backs the benchmarks:
+
+```sh
+GOMAXPROCS=1 go test -run '^$' -bench 'FilteredSearch|SearchKinds' -benchtime=2000x ./internal/engine
+```
+
+Apple M4, one core, ef 64, top 10, in µs per search. The `before`
+column is the commit that added these benchmarks. They showed that a
+filter matching most of a small tenant was scanned exactly instead of
+walked; `after` scans exactly only filters matching at most half the
+tenant.
+
+| Search | Before | After |
+|---|---|---|
+| no filter | 20.7 | 20.1 |
+| `eq`, 10% match | 33.5 | 34.3 |
+| `in`, 20% | 79.8 | 82.4 |
+| range, 4% | 19.0 | 19.6 |
+| range, 10% | 46.5 | 48.1 |
+| range, 90% | 421.2 | 35.5 |
+| `eq` and range | 37.6 | 39.7 |
+| `exists`, 100% | 311.2 | 24.1 |
+| keyword (BM25), 2 terms | 91.5 | 88.9 |
+| sparse, 2 terms | n/a | 10.9 |
+| named vector | 14.3 | 13.6 |
+
+The sparse benchmark had a bug in the first run (repeated indices) and
+has no `before` number.

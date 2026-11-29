@@ -64,7 +64,7 @@ curl -s localhost:8080/v1/search -d '{"query":[1,0,0,0],"top_k":5,
 ```
 
 A filter that matches only a few vectors (under `-exact-filter-limit`,
-4096 by default) is answered by scoring every match exactly, so a
+4096 by default, and under half the tenant) is answered by scoring every match exactly, so a
 selective filter still returns a full top-k instead of whatever the graph
 walk happened to pass. A broader filter is applied during the graph walk,
 which falls back to the exact scan when the matches are far from the
