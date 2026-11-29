@@ -262,7 +262,10 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 		// lead. Then wait for the target to hold exactly that.
 		lead, err := m.fence(ctx, st, shard, leader)
 		if err != nil {
-			return nil // tried again next tick
+			// Moving refuses the shard's writes, so don't leave it set
+			// while the fence keeps failing. The move starts over later.
+			log.Printf("member: shard %d: fence on %s failed: %v; letting writes through and trying later", shard, leader, err)
+			return m.node.SetMoving(shard, "")
 		}
 		deadline := time.Now().Add(m.interval)
 		for {
