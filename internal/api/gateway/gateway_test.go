@@ -602,3 +602,34 @@ func TestRESTListAndDeleteByFilter(t *testing.T) {
 		t.Fatalf("delete: %d %v", code, resp)
 	}
 }
+
+func TestRESTTextAndSparse(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "docs", "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	vecs := []map[string]any{
+		{"id": "a", "values": []float32{1, 0}, "text": "raft leader election", "sparse": map[string]any{"indices": []int{3}, "values": []float32{1}}},
+		{"id": "b", "values": []float32{0, 1}, "text": "pasta"},
+	}
+	if code, resp := doJSON(t, h, "POST", "/v1/vectors:batch", map[string]any{"tenant_id": "docs", "vectors": vecs}); code != 200 {
+		t.Fatalf("batch: %d %v", code, resp)
+	}
+	code, resp := doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "docs", "text_query": "election", "top_k": 5})
+	if m, _ := resp["matches"].([]any); code != 200 || len(m) != 1 || m[0].(map[string]any)["id"] != "a" {
+		t.Fatalf("text search: %d %v", code, resp)
+	}
+	code, resp = doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "docs", "sparse_query": map[string]any{"indices": []int{3}, "values": []float32{2}}, "top_k": 5})
+	if m, _ := resp["matches"].([]any); code != 200 || len(m) != 1 {
+		t.Fatalf("sparse search: %d %v", code, resp)
+	}
+	code, resp = doJSON(t, h, "GET", "/v1/vectors/a?tenant_id=docs", nil)
+	v, _ := resp["vector"].(map[string]any)
+	if code != 200 || v["text"] != "raft leader election" || v["sparse"] == nil {
+		t.Fatalf("get: %d %v", code, resp)
+	}
+	code, resp = doJSON(t, h, "GET", "/v1/vectors/b?tenant_id=docs", nil)
+	if v, _ := resp["vector"].(map[string]any); code != 200 || v["sparse"] != nil {
+		t.Fatalf("get without sparse should omit it: %d %v", code, resp)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
@@ -160,10 +161,7 @@ func (s *Service) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.Insert
 	}
 	shard := ShardFor(id, n)
 	err = s.onShard(ctx, shard, func(c pb.NuclaDBClient) error {
-		_, err := c.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{
-			Id: v.GetId(), Values: v.GetValues(), Metadata: v.GetMetadata(),
-			TenantId: ShardTenant(v.GetTenantId(), shard),
-		}})
+		_, err := c.Insert(ctx, &pb.InsertRequest{Vector: forShard(v, ShardTenant(v.GetTenantId(), shard))})
 		return err
 	})
 	if err != nil {
@@ -194,10 +192,7 @@ func (s *Service) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (
 			return nil, err
 		}
 		shard := ShardFor(id, n)
-		byShard[shard] = append(byShard[shard], &pb.Vector{
-			Id: v.GetId(), Values: v.GetValues(), Metadata: v.GetMetadata(),
-			TenantId: ShardTenant(v.GetTenantId(), shard),
-		})
+		byShard[shard] = append(byShard[shard], forShard(v, ShardTenant(v.GetTenantId(), shard)))
 	}
 	errs := make(chan error, len(byShard))
 	for shard, vecs := range byShard {
@@ -265,6 +260,13 @@ func (s *Service) UpdateMetadata(ctx context.Context, req *pb.UpdateMetadataRequ
 		return err
 	})
 	return resp, err
+}
+
+// forShard is v addressed to a shard tenant, every other field kept.
+func forShard(v *pb.Vector, tenant string) *pb.Vector {
+	out := proto.Clone(v).(*pb.Vector)
+	out.TenantId = tenant
+	return out
 }
 
 // Search fails the whole call if any shard fails, rather than returning

@@ -90,6 +90,18 @@ message Vector {
   // Python client convert to and from native JSON and Python values.
   map<string, string> metadata = 3;
   string tenant_id = 4;
+  // Text for keyword (BM25) search, counted against the metadata size
+  // limit. Optional.
+  string text = 5;
+  // A sparse vector, such as SPLADE's, for sparse search. Optional.
+  SparseVector sparse = 6;
+}
+
+// SparseVector holds a vector's nonzero entries: distinct indices and
+// their finite values, at most 1024.
+message SparseVector {
+  repeated uint32 indices = 1;
+  repeated float values = 2;
 }
 
 message InsertRequest {
@@ -149,6 +161,12 @@ message SearchRequest {
   int32 ef_search = 4;
   repeated MetadataFilter filters = 5;
   string tenant_id = 6;
+  // Keyword search over each vector's text, ranked by BM25. Score is
+  // minus the BM25 score, so lower is still better.
+  string text_query = 9;
+  // Sparse search: ranks by dot product with each vector's sparse
+  // vector; score is minus the dot product.
+  SparseVector sparse_query = 10;
   // When set, only matches with score <= max_score are returned, so a
   // query with nothing close comes back with fewer than top_k matches, or
   // none. Scores are distances: 1 - cosine similarity, squared L2, or

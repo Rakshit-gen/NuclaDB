@@ -237,6 +237,25 @@ func parseVector(s string) ([]float32, error) {
 	return out, nil
 }
 
+// parseSparse reads "3:0.5,9:1.2" as a sparse vector; "" is none.
+func parseSparse(s string) (*pb.SparseVector, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	sv := &pb.SparseVector{}
+	for _, pair := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
+		i, v, ok := strings.Cut(pair, ":")
+		idx, err1 := strconv.ParseUint(i, 10, 32)
+		val, err2 := strconv.ParseFloat(v, 32)
+		if !ok || err1 != nil || err2 != nil {
+			return nil, fmt.Errorf("sparse entry %q: want index:value, like 3:0.5", pair)
+		}
+		sv.Indices = append(sv.Indices, uint32(idx))
+		sv.Values = append(sv.Values, float32(val))
+	}
+	return sv, nil
+}
+
 // parseKV reads key=value pairs, where value is a string, and
 // key:=value pairs, where value is JSON: year:=2024, draft:=true,
 // tags:='["go","db"]'.
@@ -397,6 +416,8 @@ func runInsert(addr string, args []string) error {
 	tenant := fs.String("tenant", "", "tenant to write to; created if it doesn't exist (default: \"default\")")
 	var meta kvFlags
 	fs.Var(&meta, "meta", "metadata key=value pair; repeatable (or key=value arguments after the vector)")
+	text := fs.String("text", "", "text for keyword search")
+	sparse := fs.String("sparse", "", "sparse vector as index:value pairs, e.g. 3:0.5,9:1.2")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
 	pos := parseArgs(fs, args)
 
@@ -426,7 +447,11 @@ func runInsert(addr string, args []string) error {
 		if err != nil {
 			return err
 		}
-		req := &pb.InsertRequest{Vector: &pb.Vector{Id: idv, Values: values, Metadata: md, TenantId: *tenant}}
+		sv, err := parseSparse(*sparse)
+		if err != nil {
+			return err
+		}
+		req := &pb.InsertRequest{Vector: &pb.Vector{Id: idv, Values: values, Metadata: md, TenantId: *tenant, Text: *text, Sparse: sv}}
 		resp, err := c.Insert(ctx, req)
 		if autoCreateTenant(ctx, c, err, *tenant, len(values)) {
 			resp, err = c.Insert(ctx, req)
@@ -597,14 +622,23 @@ func runSearch(addr string, args []string) error {
 	fs.Var(&where, "where", "filter as key:op[:value], e.g. year:gte:2024 or team:in:a,b; repeatable")
 	maxScore := fs.String("max-score", "", "drop matches scored above this distance, e.g. 0.3")
 	withVectors := fs.Bool("with-vectors", false, "show each match's stored vector")
+	text := fs.String("text", "", "keyword query, ranked by BM25; with a vector, a hybrid search")
+	sparse := fs.String("sparse", "", "sparse query as index:value pairs, e.g. 3:0.5,9:1.2")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a table")
 	pos := parseArgs(fs, args)
 
 	vecv := orArg(*vec, pos, 0)
-	if vecv == "" {
-		return usageError("search <vector> [-tenant name] [-k 10] [-where key:op:value]")
+	if vecv == "" && *text == "" && *sparse == "" {
+		return usageError("search <vector> [-text words] [-sparse i:v,...] [-tenant name] [-k 10] [-where key:op:value]")
 	}
-	query, err := parseVector(vecv)
+	var query []float32
+	var err error
+	if vecv != "" {
+		if query, err = parseVector(vecv); err != nil {
+			return err
+		}
+	}
+	sparseQuery, err := parseSparse(*sparse)
 	if err != nil {
 		return err
 	}
@@ -628,6 +662,7 @@ func runSearch(addr string, args []string) error {
 		resp, err := c.Search(ctx, &pb.SearchRequest{
 			Query: query, TopK: int32(*topK), EfSearch: int32(*ef), Filters: pbFilters, TenantId: *tenant,
 			MaxScore: maxp, WithVectors: *withVectors,
+			TextQuery: *text, SparseQuery: sparseQuery,
 		})
 		if err != nil {
 			return err

@@ -145,6 +145,24 @@ type vectorJSON struct {
 	Values   []float32       `json:"values"`
 	Metadata engine.Metadata `json:"metadata,omitempty"`
 	TenantID string          `json:"tenant_id,omitempty"`
+	Text     string          `json:"text,omitempty"`
+	Sparse   *sparseJSON     `json:"sparse,omitempty"`
+}
+
+type sparseJSON struct {
+	Indices []uint32  `json:"indices"`
+	Values  []float32 `json:"values"`
+}
+
+func (s *sparseJSON) pb() *pb.SparseVector {
+	if s == nil {
+		return nil
+	}
+	return &pb.SparseVector{Indices: s.Indices, Values: s.Values}
+}
+
+func (v vectorJSON) pb() *pb.Vector {
+	return &pb.Vector{Id: v.ID, Values: v.Values, Metadata: v.Metadata, TenantId: v.TenantID, Text: v.Text, Sparse: v.Sparse.pb()}
 }
 
 func (h *Handler) insert(w http.ResponseWriter, r *http.Request) {
@@ -152,9 +170,7 @@ func (h *Handler) insert(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	resp, err := h.svc.Insert(r.Context(), &pb.InsertRequest{Vector: &pb.Vector{
-		Id: body.ID, Values: body.Values, Metadata: body.Metadata, TenantId: body.TenantID,
-	}})
+	resp, err := h.svc.Insert(r.Context(), &pb.InsertRequest{Vector: body.pb()})
 	writeResult(w, resp, err)
 }
 
@@ -168,7 +184,7 @@ func (h *Handler) batchUpsert(w http.ResponseWriter, r *http.Request) {
 	}
 	vectors := make([]*pb.Vector, len(body.Vectors))
 	for i, v := range body.Vectors {
-		vectors[i] = &pb.Vector{Id: v.ID, Values: v.Values, Metadata: v.Metadata, TenantId: v.TenantID}
+		vectors[i] = v.pb()
 	}
 	resp, err := h.svc.BatchUpsert(r.Context(), &pb.BatchUpsertRequest{Vectors: vectors, TenantId: body.TenantID})
 	writeResult(w, resp, err)
@@ -191,6 +207,8 @@ type searchJSON struct {
 	EfSearch    int32                         `json:"ef_search,omitempty"`
 	MaxScore    *float32                      `json:"max_score,omitempty"`
 	WithVectors bool                          `json:"with_vectors,omitempty"`
+	TextQuery   string                        `json:"text_query,omitempty"`
+	SparseQuery *sparseJSON                   `json:"sparse_query,omitempty"`
 	Filters     map[string]engine.FilterValue `json:"filters,omitempty"`
 	Where       []whereJSON                   `json:"where,omitempty"`
 	TenantID    string                        `json:"tenant_id,omitempty"`
@@ -326,6 +344,7 @@ func (body searchJSON) request() (*pb.SearchRequest, string) {
 	return &pb.SearchRequest{
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,
 		MaxScore: body.MaxScore, WithVectors: body.WithVectors,
+		TextQuery: body.TextQuery, SparseQuery: body.SparseQuery.pb(),
 	}, ""
 }
 

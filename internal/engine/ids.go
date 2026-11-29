@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"strconv"
+	"strings"
 )
 
 // Ids are uint64s inside the engine. An API id that is a decimal uint64
@@ -40,19 +41,48 @@ func ParseID(s string) (id uint64, owner string, err error) {
 }
 
 // ExternalID is the API id for a stored vector, and its metadata without
-// IDKey. md is not modified.
+// the reserved keys (IDKey, TextKey, SparseKey). md is not modified.
 func ExternalID(id uint64, md map[string]string) (string, map[string]string) {
-	owner, ok := md[IDKey]
-	if !ok {
-		return strconv.FormatUint(id, 10), md
+	ext := strconv.FormatUint(id, 10)
+	if owner, ok := md[IDKey]; ok {
+		ext = owner
 	}
-	out := make(map[string]string, len(md)-1)
+	reserved := false
+	for k := range md {
+		if strings.HasPrefix(k, typedMark) {
+			reserved = true
+			break
+		}
+	}
+	if !reserved {
+		return ext, md
+	}
+	out := make(map[string]string, len(md))
 	for k, v := range md {
-		if k != IDKey {
+		if !strings.HasPrefix(k, typedMark) {
 			out[k] = v
 		}
 	}
-	return owner, out
+	return ext, out
+}
+
+// withKey is md plus k=v, as a new map; "" for v leaves md as it is.
+func withKey(md map[string]string, k, v string) map[string]string {
+	if v == "" {
+		return md
+	}
+	out := make(map[string]string, len(md)+1)
+	for key, val := range md {
+		out[key] = val
+	}
+	out[k] = v
+	return out
+}
+
+// WithText is md plus a vector's text and encoded sparse vector, for a
+// write. Either may be empty. md is not modified.
+func WithText(md map[string]string, text, sparse string) map[string]string {
+	return withKey(withKey(md, TextKey, text), SparseKey, sparse)
 }
 
 // WithOwner is md plus IDKey for a string id, for a write. md is not

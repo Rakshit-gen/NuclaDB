@@ -214,6 +214,15 @@ def main() -> None:
                 assert grpc_typed.delete_where(filters={"year": 2019}) == 0
                 left = list(grpc_typed.list())
                 assert "1" in left and "2" not in left and "4" not in left, left
+                grpc_typed.insert("t1", [1, 0], {"kind": "db"}, text="Raft leader election", sparse={3: 1.0})
+                rest_typed.batch_upsert([("t2", [0, 1], None, "pasta night", {4: 2.0})])
+                for c in (grpc_typed, rest_typed):
+                    assert [m.id for m in c.search(None, text_query="raft")] == ["t1"]
+                    hits = c.search(None, sparse_query={4: 1.0, 3: 0.1})
+                    assert [m.id for m in hits] == ["t2", "t1"] and hits[0].score == -2.0, hits
+                    both = c.search([0, 1], text_query="raft", top_k=2)
+                    assert {m.id for m in both} >= {"t1"}, both
+                    assert c.get("t1")[1] == {"kind": "db"}, c.get("t1")
                 try:
                     grpc_typed.delete_where()
                     raise AssertionError("delete_where with no filter was accepted")

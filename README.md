@@ -160,6 +160,13 @@ operators are `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte` and
 `exists`. When a filter matches few items, those items are compared
 exactly, so selective filters still return a complete result.
 
+### Keyword, sparse and hybrid search
+
+Vectors can also carry text and a sparse vector. Text is ranked by BM25,
+sparse vectors by dot product, and either can be mixed with a dense
+query through reciprocal rank fusion.
+[Details](docs/features/keyword.md).
+
 ### Quantization
 
 Two compressed index types reduce memory use. `sq8` stores each dimension

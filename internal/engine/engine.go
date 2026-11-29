@@ -86,6 +86,8 @@ type Engine struct {
 	// postings maps "key\x00value" to the ids whose metadata has that pair,
 	// so a filtered search can see how selective its filter is.
 	postings map[string]map[uint64]struct{}
+	// keyword indexes texts for BM25 and sparse vectors (see keyword.go).
+	keyword *keywordIndex
 
 	exactFilterLimit atomic.Int64
 
@@ -198,6 +200,7 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 		snapshotSeq: snapshotSeq,
 		metadata:    metadata,
 		postings:    buildPostings(metadata),
+		keyword:     newKeywordIndex(metadata),
 	}
 	e.exactFilterLimit.Store(DefaultExactFilterLimit)
 	e.graph.Store(g)
@@ -427,6 +430,16 @@ func (e *Engine) UpdateMetadata(id uint64, metadata map[string]string) error {
 	if err := e.checkOwner(id, metadata); err != nil {
 		return err
 	}
+	// Replacing metadata keeps the text and sparse vector.
+	// Known limit: read before the write is queued, like checkOwner, so an
+	// insert of the same id racing this can have its text replaced.
+	e.metaMu.RLock()
+	for _, k := range []string{TextKey, SparseKey} {
+		if _, set := metadata[k]; !set {
+			metadata = withKey(metadata, k, e.metadata[id][k])
+		}
+	}
+	e.metaMu.RUnlock()
 	var extra []byte
 	if len(metadata) > 0 {
 		b, err := json.Marshal(metadata)
@@ -748,6 +761,7 @@ func (e *Engine) LoadSnapshot(snapshotR, metadataR io.Reader, seq uint64) error 
 	e.metaMu.Lock()
 	e.metadata = metadata
 	e.postings = buildPostings(metadata)
+	e.keyword = newKeywordIndex(metadata)
 	e.metaMu.Unlock()
 	e.notifyWAL()
 	return syncErr
@@ -1120,6 +1134,9 @@ func buildPostings(metadata map[uint64]map[string]string) map[string]map[uint64]
 	p := make(map[string]map[uint64]struct{})
 	for id, md := range metadata {
 		for k, v := range md {
+			if separatelyIndexed(k) {
+				continue
+			}
 			for _, s := range scalars(v) {
 				addPosting(p, postingKey(k, s), id)
 			}
@@ -1142,7 +1159,11 @@ func addPosting(p map[string]map[uint64]struct{}, key string, id uint64) {
 func (e *Engine) setMeta(id uint64, md map[string]string) {
 	e.metaMu.Lock()
 	defer e.metaMu.Unlock()
+	e.keyword.remove(id, e.metadata[id])
 	for k, v := range e.metadata[id] {
+		if separatelyIndexed(k) {
+			continue
+		}
 		for _, s := range scalars(v) {
 			key := postingKey(k, s)
 			delete(e.postings[key], id)
@@ -1156,7 +1177,11 @@ func (e *Engine) setMeta(id uint64, md map[string]string) {
 		return
 	}
 	e.metadata[id] = cloneMetadata(md)
+	e.keyword.add(id, md)
 	for k, v := range md {
+		if separatelyIndexed(k) {
+			continue
+		}
 		for _, s := range scalars(v) {
 			addPosting(e.postings, postingKey(k, s), id)
 		}

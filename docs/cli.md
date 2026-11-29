@@ -111,7 +111,9 @@ $ nucladb-cli insert 1 0.1,0.2,0.3 title=hello -tenant docs
 inserted id=1
 ```
 
-The same id in two tenants is two different vectors.
+The same id in two tenants is two different vectors. `-text` stores
+text for keyword search and `-sparse 3:1.5,9:0.5` a sparse vector; see
+[keyword, sparse and hybrid search](features/keyword.md).
 
 ## `import <file>`
 
@@ -157,6 +159,8 @@ lower.
 | `-where`        | `key:op` or `key:op:value`, op one of `eq ne in not_in gt gte lt lte exists`; `in`/`not_in` take comma-separated values; repeatable |
 | `-max-score`    | Drop matches scored above this, so a query with nothing close returns fewer than `-k`, or none |
 | `-with-vectors` | Show each match's stored vector                                |
+| `-text`         | Keyword query, ranked by BM25; with a vector, a hybrid search (the vector is then optional) |
+| `-sparse`       | Sparse query as `index:value` pairs, e.g. `3:1,9:0.5`          |
 | `-tenant`       | Tenant (default: `default`)                                     |
 
 ```

@@ -41,6 +41,8 @@ func protoJSON(m protoreflect.Message) map[string]any {
 				return true
 			})
 			out[string(fd.Name())] = mm
+		case !m.Has(fd) && (fd.Name() == "sparse" || fd.Name() == "text"):
+			continue // optional; vectors without them read as before
 		default:
 			out[string(fd.Name())] = protoValue(fd, v)
 		}

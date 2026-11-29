@@ -976,6 +976,34 @@ func (s *Store) SearchContext(ctx context.Context, tenantID string, query []floa
 	return t.engine.SearchContext(ctx, query, topK, ef, filters)
 }
 
+// SearchText ranks tenantID's texts by BM25 (see Engine.SearchText).
+// charge false skips the rate limit, for a hybrid search's second part.
+func (s *Store) SearchText(tenantID, query string, topK int, filters []Filter, charge bool) ([]Result, error) {
+	t, err := s.acquire(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer t.use.RUnlock()
+	if charge && !t.allow(1) {
+		return nil, ErrRateLimited
+	}
+	return t.engine.SearchText(query, topK, filters)
+}
+
+// SearchSparse ranks tenantID's sparse vectors by dot product with the
+// query (see Engine.SearchSparse). charge is as for SearchText.
+func (s *Store) SearchSparse(tenantID string, indices []uint32, values []float32, topK int, filters []Filter, charge bool) ([]Result, error) {
+	t, err := s.acquire(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer t.use.RUnlock()
+	if charge && !t.allow(1) {
+		return nil, ErrRateLimited
+	}
+	return t.engine.SearchSparse(indices, values, topK, filters)
+}
+
 // TenantStats reports one tenant's current usage against its quota.
 type TenantStats struct {
 	VectorCount int

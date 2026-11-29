@@ -228,6 +228,10 @@ func TestClusterLifecycle(t *testing.T) {
 	for i := 200; i < 210; i++ {
 		v := vec(i, "acme")
 		v.Metadata = map[string]string{"batch": "tmp"}
+		v.Text = "temporary note " + strconv.Itoa(i)
+		if i == 205 {
+			v.Text = "the one about raft elections"
+		}
 		tagged = append(tagged, v)
 	}
 	if _, err := api["n0"].BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: tagged}); err != nil {
@@ -237,6 +241,15 @@ func TestClusterLifecycle(t *testing.T) {
 	fl, err := api["n2"].List(ctx, &pb.ListRequest{TenantId: "acme", Filters: tmp, PageSize: 6})
 	if err != nil || len(fl.GetIds()) != 6 || fl.GetIds()[0] != "200" || fl.GetNextPageToken() == "" {
 		t.Fatalf("filtered list: %v, %v", fl, err)
+	}
+	// Text search fans out to every shard like a dense one.
+	ts, err := api["n2"].Search(ctx, &pb.SearchRequest{TenantId: "acme", TextQuery: "raft", TopK: 3})
+	if err != nil || len(ts.GetMatches()) != 1 || ts.GetMatches()[0].GetId() != "205" {
+		t.Fatalf("text search across shards: %v, %v", ts, err)
+	}
+	ts, err = api["n0"].Search(ctx, &pb.SearchRequest{TenantId: "acme", TextQuery: "note", TopK: 20})
+	if err != nil || len(ts.GetMatches()) != 9 {
+		t.Fatalf("text search for note: %d matches, %v", len(ts.GetMatches()), err)
 	}
 	del, err := api["n1"].DeleteByFilter(ctx, &pb.DeleteByFilterRequest{TenantId: "acme", Filters: tmp})
 	if err != nil || del.GetDeleted() != 10 {

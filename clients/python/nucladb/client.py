@@ -148,6 +148,13 @@ def _decode_meta(md) -> dict:
     return out
 
 
+def _sparse(sv: dict | None):
+    """{index: value} as a SparseVector, or None."""
+    if not sv:
+        return None
+    return pb.SparseVector(indices=list(sv.keys()), values=list(sv.values()))
+
+
 def _clauses(filters: dict | None, where: Iterable[tuple]) -> list:
     clauses = [pb.MetadataFilter(key=k, value=_filter_text(v)) for k, v in (filters or {}).items()]
     for key, op, *rest in where:
@@ -327,21 +334,21 @@ class Client:
         self._stub.RevokeAPIKey(pb.RevokeAPIKeyRequest(id=id))
 
     def insert(
-        self, id: str, vector: list[float], metadata: dict | None = None
+        self, id: str, vector: list[float], metadata: dict | None = None, text: str = "", sparse: dict | None = None
     ) -> str:
+        """text is for keyword search; sparse is {index: value}."""
         resp = self._stub.Insert(
-            pb.InsertRequest(vector=self._vector(id, vector, metadata))
+            pb.InsertRequest(vector=self._vector(id, vector, metadata, text, sparse))
         )
         return resp.id
 
     def batch_upsert(
         self, vectors: Iterable[tuple[str, list[float], dict | None]]
     ) -> int:
-        """vectors is an iterable of (id, vector, metadata) tuples."""
+        """vectors is an iterable of (id, vector, metadata) tuples, each
+        optionally followed by text and a sparse {index: value} dict."""
         resp = self._stub.BatchUpsert(
-            pb.BatchUpsertRequest(
-                vectors=[self._vector(id, v, meta) for id, v, meta in vectors]
-            )
+            pb.BatchUpsertRequest(vectors=[self._vector(*item) for item in vectors])
         )
         return resp.upserted
 
@@ -410,14 +417,21 @@ class Client:
         where: Iterable[tuple] = (),
         max_score: float | None = None,
         with_vectors: bool = False,
+        text_query: str = "",
+        sparse_query: dict | None = None,
     ) -> list[ScoredVector]:
-        """filters are key=value matches. where takes (key, op) or
+        """query is the dense vector; pass None (or []) for a text_query or
+        sparse_query search alone. Giving more than one runs a hybrid
+        search, fused by reciprocal rank. Scores stay lower-is-better: a
+        text or sparse score is minus its BM25 score or dot product.
+
+        filters are key=value matches. where takes (key, op) or
         (key, op, value) tuples, op one of eq, ne, in, not_in, gt, gte, lt,
         lte, exists; value is a list for in and not_in. Every filter has
         to match. max_score drops matches scored above it (scores are
         distances, lower is closer), so a search can return fewer than
         top_k, or none. with_vectors fills each match's values."""
-        req = self._search_request(query, top_k, metric, ef_search, filters, where, max_score, with_vectors)
+        req = self._search_request(query, top_k, metric, ef_search, filters, where, max_score, with_vectors, text_query, sparse_query)
         return _matches(self._stub.Search(req))
 
     def search_batch(self, searches: Iterable[dict]) -> list[list[ScoredVector]]:
@@ -438,10 +452,14 @@ class Client:
         where: Iterable[tuple] = (),
         max_score: float | None = None,
         with_vectors: bool = False,
+        text_query: str = "",
+        sparse_query: dict | None = None,
     ) -> "pb.SearchRequest":
         clauses = _clauses(filters, where)
         return pb.SearchRequest(
-            query=query,
+            query=query or [],
+            text_query=text_query,
+            sparse_query=_sparse(sparse_query),
             top_k=top_k,
             metric=int(metric),
             ef_search=ef_search,
@@ -452,11 +470,13 @@ class Client:
         )
 
     def _vector(
-        self, id: str, values: list[float], metadata: dict | None
+        self, id: str, values: list[float], metadata: dict | None, text: str = "", sparse: dict | None = None
     ) -> pb.Vector:
         return pb.Vector(
             id=id,
             values=values,
             metadata=_encode_meta(metadata),
             tenant_id=self.tenant_id,
+            text=text,
+            sparse=_sparse(sparse),
         )

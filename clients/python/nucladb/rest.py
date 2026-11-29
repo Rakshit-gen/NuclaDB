@@ -160,11 +160,9 @@ class RestClient:
     def batch_upsert(
         self, vectors: Iterable[tuple[str, list[float], dict | None]]
     ) -> int:
-        """vectors is an iterable of (id, vector, metadata) tuples."""
-        items = [
-            {"id": id, "values": list(v), "metadata": meta or {}, **self._tenant()}
-            for id, v, meta in vectors
-        ]
+        """vectors is an iterable of (id, vector, metadata) tuples, each
+        optionally followed by text and a sparse {index: value} dict."""
+        items = [_vector_body(*item, **self._tenant()) for item in vectors]
         upserted = 0
         for i in range(0, len(items), self.batch_size):
             resp = self._call("POST", "/v1/vectors:batch", {"vectors": items[i : i + self.batch_size]})
@@ -222,8 +220,11 @@ class RestClient:
         filters: dict | None = None,
         max_score: float | None = None,
         with_vectors: bool = False,
+        text_query: str = "",
+        sparse_query: dict | None = None,
     ) -> list[ScoredVector]:
-        body = self._search_body(query, top_k, ef_search, filters, max_score, with_vectors)
+        """As Client.search; query may be None for a text or sparse search."""
+        body = self._search_body(query, top_k, ef_search, filters, max_score, with_vectors, text_query, sparse_query)
         return _rest_matches(self._call("POST", "/v1/search", body))
 
     def search_batch(self, searches) -> list[list[ScoredVector]]:
@@ -240,8 +241,14 @@ class RestClient:
         filters: dict | None = None,
         max_score: float | None = None,
         with_vectors: bool = False,
+        text_query: str = "",
+        sparse_query: dict | None = None,
     ) -> dict:
-        body = {"query": list(query), "top_k": top_k, **self._tenant()}
+        body = {"query": list(query or []), "top_k": top_k, **self._tenant()}
+        if text_query:
+            body["text_query"] = text_query
+        if sparse_query:
+            body["sparse_query"] = _sparse_body(sparse_query)
         if ef_search:
             body["ef_search"] = ef_search
         if max_score is not None:
@@ -273,4 +280,17 @@ def _filter_body(filters: dict | None, where) -> dict:
         clauses.append(clause)
     if clauses:
         body["where"] = clauses
+    return body
+
+
+def _sparse_body(sv: dict) -> dict:
+    return {"indices": list(sv.keys()), "values": list(sv.values())}
+
+
+def _vector_body(id, values, metadata=None, text="", sparse=None, **tenant) -> dict:
+    body = {"id": id, "values": list(values), "metadata": metadata or {}, **tenant}
+    if text:
+        body["text"] = text
+    if sparse:
+        body["sparse"] = _sparse_body(sparse)
     return body

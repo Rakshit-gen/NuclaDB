@@ -388,3 +388,62 @@ func TestGRPCListAndDeleteByFilter(t *testing.T) {
 		t.Fatalf("doc-a after delete: %v, want NotFound", err)
 	}
 }
+
+func TestGRPCTextSparseAndHybridSearch(t *testing.T) {
+	client := startTestServer(t)
+	ctx := context.Background()
+	docs := []*pb.Vector{
+		{Id: "raft", Values: []float32{1, 0, 0, 0}, Text: "raft consensus and leader election", Sparse: &pb.SparseVector{Indices: []uint32{1}, Values: []float32{2}}},
+		{Id: "hnsw", Values: []float32{0, 1, 0, 0}, Text: "hnsw graph search", Sparse: &pb.SparseVector{Indices: []uint32{2}, Values: []float32{1}}},
+		{Id: "pasta", Values: []float32{0, 0, 1, 0}, Text: "cooking pasta", Metadata: map[string]string{"kind": "food"}},
+	}
+	if _, err := client.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: docs}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(r *pb.SearchResponse) (out []string) {
+		for _, m := range r.GetMatches() {
+			out = append(out, m.GetId())
+		}
+		return out
+	}
+
+	r, err := client.Search(ctx, &pb.SearchRequest{TextQuery: "Leader election", TopK: 5})
+	if err != nil || !slices.Equal(ids(r), []string{"raft"}) || r.GetMatches()[0].GetScore() >= 0 {
+		t.Fatalf("text search: %v, %v", r, err)
+	}
+	if len(r.GetMatches()[0].GetMetadata()) != 0 {
+		t.Fatalf("reserved keys leaked into metadata: %v", r.GetMatches()[0].GetMetadata())
+	}
+	r, err = client.Search(ctx, &pb.SearchRequest{SparseQuery: &pb.SparseVector{Indices: []uint32{1, 2}, Values: []float32{1, 1}}, TopK: 5})
+	if err != nil || !slices.Equal(ids(r), []string{"raft", "hnsw"}) {
+		t.Fatalf("sparse search: %v, %v", r, err)
+	}
+	// Hybrid: the dense query favours hnsw, the text query raft. Both rank
+	// in both lists, so fusion puts the two above pasta.
+	r, err = client.Search(ctx, &pb.SearchRequest{Query: []float32{0, 1, 0, 0}, TextQuery: "raft hnsw", TopK: 3})
+	if err != nil || len(r.GetMatches()) != 3 || r.GetMatches()[2].GetId() != "pasta" {
+		t.Fatalf("hybrid search: %v, %v", r, err)
+	}
+	r, err = client.Search(ctx, &pb.SearchRequest{TextQuery: "pasta raft", TopK: 5, Filters: []*pb.MetadataFilter{{Key: "kind", Value: "food"}}})
+	if err != nil || !slices.Equal(ids(r), []string{"pasta"}) {
+		t.Fatalf("filtered text search: %v, %v", r, err)
+	}
+
+	if _, err := client.Search(ctx, &pb.SearchRequest{TopK: 5}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("empty search: %v, want InvalidArgument", err)
+	}
+	bad := &pb.Vector{Id: "x", Values: []float32{1, 1, 0, 0}, Sparse: &pb.SparseVector{Indices: []uint32{1, 1}, Values: []float32{1, 1}}}
+	if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: bad}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("duplicate sparse index: %v, want InvalidArgument", err)
+	}
+
+	// Get returns text and sparse; replacing metadata keeps them.
+	if _, err := client.UpdateMetadata(ctx, &pb.UpdateMetadataRequest{Id: "raft", Metadata: map[string]string{"kind": "db"}}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := client.Get(ctx, &pb.GetRequest{Id: "raft"})
+	if err != nil || g.GetVector().GetText() != "raft consensus and leader election" ||
+		!slices.Equal(g.GetVector().GetSparse().GetIndices(), []uint32{1}) || len(g.GetVector().GetMetadata()) != 1 {
+		t.Fatalf("get after metadata update: %v, %v", g, err)
+	}
+}

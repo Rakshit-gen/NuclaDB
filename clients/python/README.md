@@ -60,6 +60,9 @@ with Client("localhost:9090", tenant_id="docs") as db:
     db.search([1.0, 0.0, 0.0, 0.0], filters={"tags": "db"})  # any list item matches
     db.search([1.0, 0.0, 0.0, 0.0], max_score=0.3)  # drop matches scored above 0.3
     db.search([1.0, 0.0, 0.0, 0.0], with_vectors=True)[0].values
+    db.insert("9", [0.0, 0.0, 1.0, 0.0], text="raft leader election", sparse={3: 1.5})
+    db.search(None, text_query="leader")            # keyword search, BM25
+    db.search([1.0, 0.0, 0.0, 0.0], text_query="leader")  # hybrid, rank fusion
     db.search_batch([{"query": [1.0, 0.0, 0.0, 0.0], "top_k": 3}, {"query": [0.0, 1.0, 0.0, 0.0]}])
 
     db.get("1")                                 # (vector, metadata), or None

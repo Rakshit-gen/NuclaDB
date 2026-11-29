@@ -88,9 +88,19 @@ func runGet(addr string, args []string) error {
 		if *jsonOut {
 			return printJSON(map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": engine.Metadata(v.GetMetadata())})
 		}
-		fmt.Printf("id:       %s\nvector:   %v\nmetadata: %s\n", v.GetId(), v.GetValues(), metaString(v.GetMetadata()))
+		printVector(v)
 		return nil
 	})
+}
+
+func printVector(v *pb.Vector) {
+	fmt.Printf("id:       %s\nvector:   %v\nmetadata: %s\n", v.GetId(), v.GetValues(), metaString(v.GetMetadata()))
+	if v.GetText() != "" {
+		fmt.Printf("text:     %s\n", v.GetText())
+	}
+	if sv := v.GetSparse(); sv != nil {
+		fmt.Printf("sparse:   %v %v\n", sv.GetIndices(), sv.GetValues())
+	}
 }
 
 // getMany fetches several ids in one GetBatch call.
@@ -111,7 +121,7 @@ func getMany(addr string, ids []string, tenant string, jsonOut bool) error {
 			if i > 0 {
 				fmt.Println()
 			}
-			fmt.Printf("id:       %s\nvector:   %v\nmetadata: %s\n", v.GetId(), v.GetValues(), metaString(v.GetMetadata()))
+			printVector(v)
 		}
 		if len(resp.GetMissing()) > 0 {
 			fmt.Printf("\nnot found: %s\n", strings.Join(resp.GetMissing(), ", "))

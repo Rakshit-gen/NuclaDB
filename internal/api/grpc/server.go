@@ -181,6 +181,31 @@ func writeMeta(md map[string]string, owner string) (map[string]string, error) {
 	return engine.WithOwner(md, owner), nil
 }
 
+// writeVectorMeta is writeMeta plus v's text and sparse vector.
+func writeVectorMeta(v *pb.Vector, owner string) (map[string]string, error) {
+	md, err := writeMeta(v.GetMetadata(), owner)
+	if err != nil {
+		return nil, err
+	}
+	var sparse string
+	if sv := v.GetSparse(); sv != nil {
+		if sparse, err = engine.EncodeSparse(sv.GetIndices(), sv.GetValues()); err != nil {
+			return nil, toStatus(err)
+		}
+	}
+	return engine.WithText(md, v.GetText(), sparse), nil
+}
+
+// withText fills v's text and sparse vector from its stored metadata.
+func withText(v *pb.Vector, md map[string]string) *pb.Vector {
+	v.Text = md[engine.TextKey]
+	if s, ok := md[engine.SparseKey]; ok {
+		idx, vals := engine.DecodeSparse(s)
+		v.Sparse = &pb.SparseVector{Indices: idx, Values: vals}
+	}
+	return v
+}
+
 // ownedBy reports whether a stored vector's metadata says it belongs to
 // the API id with this owner, as opposed to a different id that hashes
 // to the same number.
@@ -230,7 +255,7 @@ func (s *Server) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertR
 	if err != nil {
 		return nil, err
 	}
-	md, err := writeMeta(v.GetMetadata(), owner)
+	md, err := writeVectorMeta(v, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +306,7 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 			}
 			tenantOrder = append(tenantOrder, tenantID)
 		}
-		md, err := writeMeta(v.GetMetadata(), owner)
+		md, err := writeVectorMeta(v, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -412,10 +437,9 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		return nil, status.Errorf(codes.InvalidArgument, "ef_search must be between 0 (server default) and %d", MaxEf)
 	}
 
-	filters := toFilters(req.GetFilters())
-	results, err := s.store.SearchContext(ctx, req.GetTenantId(), req.GetQuery(), topK, ef, filters)
+	results, err := s.searchParts(ctx, req, topK, ef)
 	if err != nil {
-		return nil, toStatus(err)
+		return nil, err
 	}
 
 	for i, r := range results {
@@ -448,6 +472,104 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		matches = append(matches, m)
 	}
 	return &pb.SearchResponse{Matches: matches}, nil
+}
+
+// rrfK is reciprocal rank fusion's constant: a match ranked r-th (from 1)
+// in a list adds 1/(rrfK+r). 60 is the value from the paper that
+// introduced it and what most systems use.
+const rrfK = 60
+
+// searchParts runs each kind of query req has (dense, text, sparse). One
+// kind's results are returned as they are; with several, each fetches
+// more candidates than topK and their rankings are fused with reciprocal
+// rank fusion, scored as minus the fused score. A hybrid search counts as
+// one request against the rate limit.
+func (s *Server) searchParts(ctx context.Context, req *pb.SearchRequest, topK, ef int) ([]engine.Result, error) {
+	tenant := req.GetTenantId()
+	dense := len(req.GetQuery()) > 0
+	text := strings.TrimSpace(req.GetTextQuery()) != ""
+	sq := req.GetSparseQuery()
+	sparse := len(sq.GetIndices()) > 0
+	parts := 0
+	for _, on := range []bool{dense, text, sparse} {
+		if on {
+			parts++
+		}
+	}
+	if parts == 0 {
+		return nil, status.Error(codes.InvalidArgument, "a search needs a query vector, a text_query or a sparse_query")
+	}
+	k := topK
+	if parts > 1 {
+		k = min(MaxTopK, max(4*topK, 50))
+	}
+	filters := toFilters(req.GetFilters())
+	var lists [][]engine.Result
+	charge := true
+	if dense {
+		r, err := s.store.SearchContext(ctx, tenant, req.GetQuery(), k, ef, filters)
+		if err != nil {
+			return nil, toStatus(err)
+		}
+		lists, charge = append(lists, r), false
+	}
+	if text {
+		r, err := s.store.SearchText(tenant, req.GetTextQuery(), k, filters, charge)
+		if err != nil {
+			return nil, toStatus(err)
+		}
+		lists, charge = append(lists, r), false
+	}
+	if sparse {
+		r, err := s.store.SearchSparse(tenant, sq.GetIndices(), sq.GetValues(), k, filters, charge)
+		if err != nil {
+			return nil, toStatus(err)
+		}
+		lists = append(lists, r)
+	}
+	if len(lists) == 1 {
+		return lists[0], nil
+	}
+	return fuse(lists, topK), nil
+}
+
+// fuse merges rankings by reciprocal rank fusion.
+func fuse(lists [][]engine.Result, topK int) []engine.Result {
+	score := map[uint64]float64{}
+	first := map[uint64]engine.Result{}
+	for _, list := range lists {
+		for rank, r := range list {
+			score[r.ID] += 1 / float64(rrfK+rank+1)
+			if _, ok := first[r.ID]; !ok {
+				first[r.ID] = r
+			}
+		}
+	}
+	out := make([]engine.Result, 0, len(score))
+	for id, sc := range score {
+		r := first[id]
+		r.Distance = float32(-sc)
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b engine.Result) int {
+		if a.Distance != b.Distance {
+			if a.Distance < b.Distance {
+				return -1
+			}
+			return 1
+		}
+		if a.ID < b.ID {
+			return -1
+		}
+		if a.ID > b.ID {
+			return 1
+		}
+		return 0
+	})
+	if len(out) > topK {
+		out = out[:topK]
+	}
+	return out
 }
 
 // MaxSearchBatch caps SearchBatch's searches, MaxGetBatch GetBatch's ids.
@@ -523,7 +645,7 @@ func (s *Server) GetBatch(ctx context.Context, req *pb.GetBatchRequest) (*pb.Get
 			continue
 		}
 		_, md := engine.ExternalID(ids[i], st.Metadata)
-		found[i] = &pb.Vector{Id: keys[i], Values: st.Vector, Metadata: md, TenantId: tenant}
+		found[i] = withText(&pb.Vector{Id: keys[i], Values: st.Vector, Metadata: md, TenantId: tenant}, st.Metadata)
 	}
 	return getBatchResponse(keys, found), nil
 }
@@ -590,10 +712,10 @@ func (s *Server) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, 
 	if !ownedBy(md, owner) {
 		return nil, toStatus(engine.ErrNotFound)
 	}
-	_, md = engine.ExternalID(id, md)
-	return &pb.GetResponse{Vector: &pb.Vector{
-		Id: req.GetId(), Values: v, Metadata: md, TenantId: req.GetTenantId(),
-	}}, nil
+	_, public := engine.ExternalID(id, md)
+	return &pb.GetResponse{Vector: withText(&pb.Vector{
+		Id: req.GetId(), Values: v, Metadata: public, TenantId: req.GetTenantId(),
+	}, md)}, nil
 }
 
 // MaxPageSize caps List's page_size.
@@ -859,7 +981,7 @@ func toStatus(err error) error {
 		errors.Is(err, hnsw.ErrDimensionMismatch),
 		errors.Is(err, hnsw.ErrNonFiniteVector),
 		errors.Is(err, engine.ErrZeroVector),
-		errors.Is(err, engine.ErrDefaultTenant), errors.Is(err, engine.ErrBadFilter),
+		errors.Is(err, engine.ErrDefaultTenant), errors.Is(err, engine.ErrBadFilter), errors.Is(err, engine.ErrBadSparse),
 		errors.Is(err, engine.ErrBadIndexSpec), errors.Is(err, engine.ErrMetadataTooLarge), errors.Is(err, engine.ErrBadMetadata),
 		errors.Is(err, engine.ErrBatchTooLarge):
 		return status.Error(codes.InvalidArgument, plain(err))

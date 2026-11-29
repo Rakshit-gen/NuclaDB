@@ -79,6 +79,8 @@ results: [`bench/results-loadtest.md`](../../bench/results-loadtest.md).
 - A single request or gRPC message can be up to 64 MiB
   (`-max-message-bytes`).
 - `top_k` is capped at 1,000 and `ef_search` at 10,000.
+- Text counts against the 16 KiB metadata limit, and a sparse vector
+  holds at most 1,024 entries.
 - `SearchBatch` takes up to 100 searches and `GetBatch` up to 1,000 ids.
   Each search in a batch counts as one request against the tenant's rate
   limit, and so does each id.
