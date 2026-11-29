@@ -3,6 +3,7 @@ package member
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"sync"
@@ -43,18 +44,33 @@ func (m *Member) localLoop(ctx context.Context) {
 			f.cancel()
 		}
 	}()
+	topology := map[int]string{}
 	changes := m.node.Subscribe()
 	tick := time.NewTicker(m.interval)
 	defer tick.Stop()
 	for {
+		// Synced before State: read the other way round, the state can be
+		// from partway through a log replay that has finished by the time
+		// Synced is asked.
+		synced := m.node.Synced()
 		st := m.node.State()
 		m.state.Store(&st)
 		m.syncKeys(st)
 		self := m.cfg.Self.ID
-		synced := m.node.Synced()
 		if _, in := st.Nodes[self]; in != member {
 			if member = in; !in {
 				log.Printf("member: %s has left the cluster and can be stopped", self)
+			}
+		}
+
+		for shard := range m.cfg.Shards {
+			t := fmt.Sprintf("leader %s, replicas %v", st.ShardLeader[shard], st.ShardReplicas[shard])
+			if st.Moving[shard] != "" {
+				t += ", moving to " + st.Moving[shard]
+			}
+			if topology[shard] != t {
+				topology[shard] = t
+				log.Printf("member: shard %d: %s", shard, t)
 			}
 		}
 
@@ -113,9 +129,10 @@ func (m *Member) localLoop(ctx context.Context) {
 		// of the cluster is complete: a node still replaying its Raft log
 		// would otherwise see a tenant or role it hasn't applied yet as
 		// gone.
-		if synced && len(st.Tenants) > 0 {
+		if synced && len(st.Tenants) > 0 && allLed(st, m.cfg.Shards) {
 			for id := range m.cfg.Store.AllStats() {
 				if router.IsShardTenant(id) && !wanted[id] {
+					log.Printf("member: dropping %s, which this node no longer holds", id)
 					if err := m.cfg.Store.DeleteTenant(id); err != nil && !errors.Is(err, engine.ErrTenantNotFound) {
 						log.Printf("member: dropping %s: %v", id, err)
 					}
@@ -130,6 +147,18 @@ func (m *Member) localLoop(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// allLed reports whether every shard has a leader. A state where one
+// doesn't is a new cluster or a log replayed only partway, and no copy is
+// dropped on its word.
+func allLed(st raft.State, shards int) bool {
+	for shard := range shards {
+		if st.ShardLeader[shard] == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // ensureTenant creates name with t's settings, or updates its quota.

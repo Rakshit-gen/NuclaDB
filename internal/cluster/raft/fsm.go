@@ -124,6 +124,7 @@ func (s State) clone() State {
 type FSM struct {
 	mu          sync.RWMutex
 	state       State
+	applied     uint64 // index of the last command Apply ran
 	subscribers []chan struct{}
 }
 
@@ -166,6 +167,13 @@ func (f *FSM) State() State {
 	return f.state.clone()
 }
 
+// appliedIndex is the index of the last command Apply ran.
+func (f *FSM) appliedIndex() uint64 {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.applied
+}
+
 // Apply implements raft.FSM. It's only ever invoked by the raft library
 // itself, once per committed log entry, in log order.
 func (f *FSM) Apply(log *raft.Log) interface{} {
@@ -177,6 +185,7 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	defer f.notifySubscribersLocked() // runs before Unlock (LIFO defers), while the lock's still held
+	f.applied = log.Index
 
 	switch cmd.Op {
 	case OpAddNode:

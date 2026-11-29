@@ -49,7 +49,12 @@ const adminKey = "admin-key-for-member-tests-0123"
 
 func startNode(t *testing.T, self Peer, peers []Peer, join []string, tlsCfg *tls.Config) *testNode {
 	t.Helper()
-	dir := t.TempDir()
+	return startNodeIn(t, t.TempDir(), self, peers, join, tlsCfg)
+}
+
+// startNodeIn starts a node on dir, so a test can restart it on its data.
+func startNodeIn(t *testing.T, dir string, self Peer, peers []Peer, join []string, tlsCfg *tls.Config) *testNode {
+	t.Helper()
 	store, err := engine.OpenStore(dir, hnsw.Config{Dim: 2, Metric: hnsw.L2(), Seed: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -437,4 +442,57 @@ func TestNoConfirmedWriteLostOnKill(t *testing.T) {
 		})
 	}
 	t.Logf("%d confirmed writes, all readable after killing %s", len(confirmed), victim)
+}
+
+// A restarted node replays its Raft log before it knows which shard
+// copies it holds. Partway through, the default tenant exists but no shard
+// has a leader yet; a node that took that for its final state deleted
+// every copy it had.
+func TestFullRestartKeepsData(t *testing.T) {
+	ctx := context.Background()
+	peers := []Peer{newPeer(t, "n0"), newPeer(t, "n1"), newPeer(t, "n2")}
+	dirs := map[string]string{}
+	nodes := map[string]*testNode{}
+	for _, p := range peers {
+		dirs[p.ID] = t.TempDir()
+		nodes[p.ID] = startNodeIn(t, dirs[p.ID], p, peers, nil, nil)
+	}
+	eventually(t, "shards assigned", func() error { return assigned(nodes["n0"].m, 4) })
+	c := client(t, peers[0].API, adminKey)
+	const n = 200
+	for i := range n {
+		eventually(t, "insert", func() error {
+			_, err := c.Insert(ctx, &pb.InsertRequest{Vector: &pb.Vector{Id: strconv.Itoa(i), Values: []float32{float32(i), 1}}})
+			return err
+		})
+	}
+
+	for _, p := range peers {
+		nodes[p.ID].stop()
+	}
+	// Start waits for a Raft quorum, so the three come up together.
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, p := range peers {
+		wg.Go(func() {
+			n := startNodeIn(t, dirs[p.ID], p, peers, nil, nil)
+			mu.Lock()
+			nodes[p.ID] = n
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	for _, p := range peers {
+		c := client(t, p.API, adminKey)
+		eventually(t, p.ID+" serves every vector", func() error { return countIs(ctx, c, "", n) })
+	}
+	// Copies were dropped a moment after the restart, so keep checking.
+	for range 20 {
+		for _, p := range peers {
+			if err := countIs(ctx, client(t, p.API, adminKey), "", n); err != nil {
+				t.Fatalf("%s after restart: %v", p.ID, err)
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

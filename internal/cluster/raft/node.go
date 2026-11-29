@@ -2,6 +2,8 @@ package raft
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"time"
 
 	"github.com/hashicorp/raft"
@@ -12,9 +14,11 @@ import (
 // topology command, read current state, check leadership — instead of the
 // full hashicorp/raft API.
 type Node struct {
-	id   string
-	raft *raft.Raft
-	fsm  *FSM
+	id    string
+	raft  *raft.Raft
+	fsm   *FSM
+	logs  raft.LogStore
+	snaps raft.SnapshotStore
 
 	proposeTimeout time.Duration
 }
@@ -66,9 +70,9 @@ func New(id string, deps Deps) (*Node, error) {
 	fsm := newFSM()
 	r, err := raft.NewRaft(cfg, fsm, deps.Logs, deps.Stable, deps.Snapshots, deps.Transport)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, closeStore(deps.Logs))
 	}
-	return &Node{id: id, raft: r, fsm: fsm, proposeTimeout: pick(t.Propose, 2*time.Second)}, nil
+	return &Node{id: id, raft: r, fsm: fsm, logs: deps.Logs, snaps: deps.Snapshots, proposeTimeout: pick(t.Propose, 2*time.Second)}, nil
 }
 
 // Bootstrap forms a new cluster with the given voter servers. Call this
@@ -129,7 +133,18 @@ func (n *Node) LeaderCh() <-chan bool {
 
 // Shutdown stops the local Raft instance and waits for it to finish.
 func (n *Node) Shutdown() error {
-	return n.raft.Shutdown().Error()
+	err := n.raft.Shutdown().Error()
+	return errors.Join(err, closeStore(n.logs))
+}
+
+// closeStore closes a disk log store, releasing its file lock so the same
+// directory can be opened again in this process. Memory stores have no
+// Close.
+func closeStore(s raft.LogStore) error {
+	if c, ok := s.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
 }
 
 // propose serializes cmd and replicates it through Raft consensus,
@@ -197,10 +212,41 @@ func (n *Node) TransferLeadership() error {
 	return n.raft.LeadershipTransfer().Error()
 }
 
-// Synced reports whether this node knows a leader and has applied every
-// log entry it holds, so its State isn't missing changes it already has.
+// Synced reports whether this node knows a leader and its State has every
+// change in the log entries it holds.
+//
+// Raft's AppliedIndex alone isn't enough: it moves when entries are handed
+// to the FSM, before the FSM has run them, and it counts entries the FSM
+// never sees (no-ops, configuration). So this finds the last command in
+// the log and checks the FSM ran it, unless the snapshot the FSM was
+// restored from already covers it.
 func (n *Node) Synced() bool {
-	return n.Leader() != "" && n.raft.AppliedIndex() >= n.raft.LastIndex()
+	if n.Leader() == "" {
+		return false
+	}
+	last := n.raft.LastIndex()
+	if n.raft.AppliedIndex() < last {
+		return false
+	}
+	first, err := n.logs.FirstIndex()
+	if err != nil {
+		return false
+	}
+	for i := last; i >= first && i > 0; i-- {
+		var l raft.Log
+		if err := n.logs.GetLog(i, &l); err != nil {
+			return false
+		}
+		if l.Type != raft.LogCommand {
+			continue
+		}
+		if n.fsm.appliedIndex() >= i {
+			return true
+		}
+		snaps, err := n.snaps.List()
+		return err == nil && len(snaps) > 0 && snaps[0].Index >= i
+	}
+	return true
 }
 
 // Leader returns the current Raft leader's id, or "" if none is known.
