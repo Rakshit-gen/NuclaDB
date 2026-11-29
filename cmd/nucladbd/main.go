@@ -93,8 +93,8 @@ func main() {
 		return
 	}
 	flag.Parse()
-	if *searchLimit < 0 || *searchLimit > grpcapi.MaxConcurrentSearches {
-		log.Fatalf("nucladbd: -expensive-search-limit must be between 0 and %d", grpcapi.MaxConcurrentSearches)
+	if *searchLimit < 0 || *searchLimit > grpcapi.MaxExpensiveSearchLimit {
+		log.Fatalf("nucladbd: -expensive-search-limit must be between 0 and %d", grpcapi.MaxExpensiveSearchLimit)
 	}
 
 	clustered := *clusterNode != "" || *clusterPeers != "" || *clusterJoin != ""

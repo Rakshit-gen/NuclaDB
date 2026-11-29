@@ -68,16 +68,21 @@ def sample(pid):
 
 
 def aggregate(workers):
-    latencies = sorted(value for times, _ in workers for value in times)
+    latencies = sorted(value for times, _, _ in workers for value in times)
     errors = {}
-    for _, worker_errors in workers:
+    for _, worker_errors, _ in workers:
         for code, count in worker_errors.items():
             errors[code] = errors.get(code, 0) + count
     percentiles = {
         f"p{p}_ms": round(1000 * latencies[math.ceil(len(latencies) * p / 100) - 1], 3)
         for p in (50, 95, 99) if latencies
     }
-    return {"successes": len(latencies), "errors": errors, **percentiles}
+    return {
+        "successes": len(latencies),
+        "completed_in_window": sum(completed for _, _, completed in workers),
+        "errors": errors,
+        **percentiles,
+    }
 
 
 def measure(port, pid, seconds):
@@ -89,7 +94,7 @@ def measure(port, pid, seconds):
     end = 0
 
     def worker(i):
-        times, errors = [], {}
+        times, errors, completed_in_window = [], {}, 0
         tenant = "heavy-a" if i % 2 else "heavy-b"
         rng = random.Random(i)
         heavy = {"tenant_id": tenant, "query": heavy_vector, "text_query": "common",
@@ -111,7 +116,10 @@ def measure(port, pid, seconds):
                             call(conn, f"/v1/vectors/{row_id}?tenant_id={tenant}", method="DELETE")
                     else:
                         call(conn, "/v1/search", probe if i == 0 else heavy)
-                    times.append(time.monotonic() - started)
+                    finished = time.monotonic()
+                    times.append(finished - started)
+                    if finished <= end:
+                        completed_in_window += 1
                 except (OSError, RuntimeError) as error:
                     code = str(error).split(" ", 1)[0]
                     errors[code] = errors.get(code, 0) + 1
@@ -119,7 +127,7 @@ def measure(port, pid, seconds):
                 if i == 0:
                     target += 1 / 50
                     time.sleep(max(0, target - time.monotonic()))
-        return times, errors
+        return times, errors, completed_in_window
 
     workers = 1 + HEAVY_WORKERS + CHURN_WORKERS
     cpu_start, peak_rss = sample(pid)
@@ -192,9 +200,9 @@ def main():
     except ValueError:
         parser.error("settings must contain integers separated by a colon")
     if args.repeats < 1 or not math.isfinite(args.seconds) or args.seconds <= 0 or any(
-        len(setting) != 2 or min(setting) < 1 or setting[1] > 128 for setting in settings
+        len(setting) != 2 or min(setting) < 1 or setting[1] > 127 for setting in settings
     ):
-        parser.error("use positive duration and repeat counts with CPU:limit settings")
+        parser.error("use positive duration and repeat counts with CPU:limit settings (limit 1–127)")
     for repeat in range(args.repeats):
         order = settings if repeat % 2 == 0 else reversed(settings)
         for cpus, limit in order:

@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -162,5 +163,30 @@ func TestExpensiveSearchReservationKeepsLightAdmissionAvailable(t *testing.T) {
 	}
 	if len(s.heavyPending) != 0 {
 		t.Fatal("cancelled request leaked a queue position")
+	}
+}
+
+func TestMaximumExpensiveSearchLimitReservesOneLocalSlot(t *testing.T) {
+	s := NewWithExpensiveSearchLimit(nil, MaxExpensiveSearchLimit)
+	for i := range MaxExpensiveSearchLimit {
+		releaseHeavy, err := s.admitHeavySearch(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer releaseHeavy()
+		releaseSearch, err := s.admitSearch(fmt.Sprintf("heavy-%d", i), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer releaseSearch()
+	}
+	releaseLight, err := s.admitSearch("light", false)
+	if err != nil {
+		t.Fatalf("no local slot left for light work: %v", err)
+	}
+	defer releaseLight()
+
+	if _, err := s.admitSearch("another-tenant", false); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("admitted a search above the overall limit: %v", err)
 	}
 }

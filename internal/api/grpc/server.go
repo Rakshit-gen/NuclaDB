@@ -162,19 +162,21 @@ func New(store *engine.Store) *Server {
 	return NewWithExpensiveSearchLimit(store, 0)
 }
 
-// MaxConcurrentSearches bounds local search and routing independently.
-const MaxConcurrentSearches = 128
+const maxConcurrentSearches = 128
+
+// MaxExpensiveSearchLimit leaves at least one local execution slot for light work.
+const MaxExpensiveSearchLimit = maxConcurrentSearches - 1
 
 // NewWithExpensiveSearchLimit sets the maximum number of expensive local
 // searches that can run at once. Zero uses half the Go CPU parallelism.
 func NewWithExpensiveSearchLimit(store *engine.Store, limit int) *Server {
 	if limit == 0 {
-		limit = min(MaxConcurrentSearches, max(1, runtime.GOMAXPROCS(0)/2))
+		limit = min(MaxExpensiveSearchLimit, max(1, runtime.GOMAXPROCS(0)/2))
 	}
 	return &Server{
 		store:        store,
 		heavyActive:  make(chan struct{}, limit),
-		heavyPending: make(chan struct{}, MaxConcurrentSearches),
+		heavyPending: make(chan struct{}, maxConcurrentSearches),
 	}
 }
 
@@ -542,7 +544,7 @@ func (s *Server) admitSearch(tenant string, routed bool) (func(), error) {
 	}
 	slot := searchSlot{tenant, tier}
 	s.searchMu.Lock()
-	if s.searchActive[tier] >= MaxConcurrentSearches || s.searchByTenant[slot] >= 32 {
+	if s.searchActive[tier] >= maxConcurrentSearches || s.searchByTenant[slot] >= 32 {
 		s.searchMu.Unlock()
 		return nil, status.Error(codes.ResourceExhausted, "too many concurrent searches")
 	}

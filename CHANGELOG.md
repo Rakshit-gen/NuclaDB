@@ -7,8 +7,8 @@ release is on its GitHub release page.
 ## Unreleased
 
 ### Changed
-- `nucladbd -expensive-search-limit` configures concurrent expensive local
-  searches per server. Set it to 0 to use half of Go CPU parallelism,
+- `nucladbd -expensive-search-limit` configures 1–127 concurrent expensive
+  local searches per server. Set it to 0 to use half of Go CPU parallelism,
   with a minimum of one.
 
 ## 0.5.2 (2026-11-29)

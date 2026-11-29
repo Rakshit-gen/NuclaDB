@@ -58,3 +58,5 @@ Rebuilding from the independently saved source JSONL, including offline re-embed
 ## Adoption decision
 
 The evidence supports further single-node testing with independently rebuildable data. Keep high-availability and mission-critical adoption gated on multi-host fault histories and recovery evidence at deployment size.
+
+Follow-up work measured the effect of faster quorum fences and buffered proposals, then tuned heavy-query capacity against the 15 ms light-query target. [Write profile and isolation results](results-write-isolation.md) · [Expensive-search capacity sweep](results-search-capacity.md)
