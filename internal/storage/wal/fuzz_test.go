@@ -50,3 +50,30 @@ func FuzzRecordRoundTrip(f *testing.F) {
 		}
 	})
 }
+
+// DecodeRecord reads frames straight off a follower's network connection,
+// so any bytes must give records or an error, never a panic, and every
+// record it returns must be exactly the frame it consumed.
+func FuzzDecodeRecord(f *testing.F) {
+	frame := EncodeRecord(Record{Seq: 1, Op: OpInsert, ID: 7, Vector: []float32{1, 2}, Extra: []byte("x")})
+	f.Add(frame)
+	f.Add(append(slices.Clone(frame), EncodeRecord(Record{Seq: 2, Op: OpDelete, ID: 7})...))
+	f.Add(frame[:len(frame)-1])                       // cut short
+	f.Add([]byte{3, 0, 0, 0, 0, 0, 0, 0})             // length below the minimum
+	f.Add([]byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0}) // length over the maximum
+	f.Fuzz(func(t *testing.T, data []byte) {
+		r := bufio.NewReader(bytes.NewReader(data))
+		consumed := 0
+		for {
+			rec, err := DecodeRecord(r)
+			if err != nil {
+				return
+			}
+			enc := EncodeRecord(rec)
+			if !bytes.Equal(enc, data[consumed:consumed+len(enc)]) {
+				t.Fatalf("record %+v doesn't match the frame it was read from", rec)
+			}
+			consumed += len(enc)
+		}
+	})
+}

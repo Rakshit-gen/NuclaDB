@@ -20,6 +20,7 @@ jobs:
         target:
           - { name: FuzzDecodePayload, pkg: ./internal/storage/wal }
           - { name: FuzzRecordRoundTrip, pkg: ./internal/storage/wal }
+          - { name: FuzzDecodeRecord, pkg: ./internal/storage/wal }
           - { name: FuzzSparse, pkg: ./internal/engine }
           - { name: FuzzParseID, pkg: ./internal/engine }
     runs-on: ubuntu-latest
