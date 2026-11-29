@@ -166,7 +166,7 @@ class MetadataFilter(_message.Message):
     def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ..., op: _Optional[_Union[FilterOp, str]] = ..., values: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SearchRequest(_message.Message):
-    __slots__ = ("query", "top_k", "metric", "ef_search", "filters", "tenant_id", "text_query", "sparse_query", "group_by", "group_size", "vector_name", "max_score", "with_vectors")
+    __slots__ = ("query", "top_k", "metric", "ef_search", "filters", "tenant_id", "text_query", "sparse_query", "group_by", "group_size", "vector_name", "max_score", "with_vectors", "text_stats", "text_stats_only")
     QUERY_FIELD_NUMBER: _ClassVar[int]
     TOP_K_FIELD_NUMBER: _ClassVar[int]
     METRIC_FIELD_NUMBER: _ClassVar[int]
@@ -180,6 +180,8 @@ class SearchRequest(_message.Message):
     VECTOR_NAME_FIELD_NUMBER: _ClassVar[int]
     MAX_SCORE_FIELD_NUMBER: _ClassVar[int]
     WITH_VECTORS_FIELD_NUMBER: _ClassVar[int]
+    TEXT_STATS_FIELD_NUMBER: _ClassVar[int]
+    TEXT_STATS_ONLY_FIELD_NUMBER: _ClassVar[int]
     query: _containers.RepeatedScalarFieldContainer[float]
     top_k: int
     metric: DistanceMetric
@@ -193,7 +195,26 @@ class SearchRequest(_message.Message):
     vector_name: str
     max_score: float
     with_vectors: bool
-    def __init__(self, query: _Optional[_Iterable[float]] = ..., top_k: _Optional[int] = ..., metric: _Optional[_Union[DistanceMetric, str]] = ..., ef_search: _Optional[int] = ..., filters: _Optional[_Iterable[_Union[MetadataFilter, _Mapping]]] = ..., tenant_id: _Optional[str] = ..., text_query: _Optional[str] = ..., sparse_query: _Optional[_Union[SparseVector, _Mapping]] = ..., group_by: _Optional[str] = ..., group_size: _Optional[int] = ..., vector_name: _Optional[str] = ..., max_score: _Optional[float] = ..., with_vectors: _Optional[bool] = ...) -> None: ...
+    text_stats: TextStats
+    text_stats_only: bool
+    def __init__(self, query: _Optional[_Iterable[float]] = ..., top_k: _Optional[int] = ..., metric: _Optional[_Union[DistanceMetric, str]] = ..., ef_search: _Optional[int] = ..., filters: _Optional[_Iterable[_Union[MetadataFilter, _Mapping]]] = ..., tenant_id: _Optional[str] = ..., text_query: _Optional[str] = ..., sparse_query: _Optional[_Union[SparseVector, _Mapping]] = ..., group_by: _Optional[str] = ..., group_size: _Optional[int] = ..., vector_name: _Optional[str] = ..., max_score: _Optional[float] = ..., with_vectors: _Optional[bool] = ..., text_stats: _Optional[_Union[TextStats, _Mapping]] = ..., text_stats_only: _Optional[bool] = ...) -> None: ...
+
+class TextStats(_message.Message):
+    __slots__ = ("docs", "words", "doc_freq")
+    class DocFreqEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: int
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[int] = ...) -> None: ...
+    DOCS_FIELD_NUMBER: _ClassVar[int]
+    WORDS_FIELD_NUMBER: _ClassVar[int]
+    DOC_FREQ_FIELD_NUMBER: _ClassVar[int]
+    docs: int
+    words: int
+    doc_freq: _containers.ScalarMap[str, int]
+    def __init__(self, docs: _Optional[int] = ..., words: _Optional[int] = ..., doc_freq: _Optional[_Mapping[str, int]] = ...) -> None: ...
 
 class ScoredVector(_message.Message):
     __slots__ = ("id", "score", "metadata", "values")
@@ -215,12 +236,14 @@ class ScoredVector(_message.Message):
     def __init__(self, id: _Optional[str] = ..., score: _Optional[float] = ..., metadata: _Optional[_Mapping[str, str]] = ..., values: _Optional[_Iterable[float]] = ...) -> None: ...
 
 class SearchResponse(_message.Message):
-    __slots__ = ("matches", "groups")
+    __slots__ = ("matches", "groups", "text_stats")
     MATCHES_FIELD_NUMBER: _ClassVar[int]
     GROUPS_FIELD_NUMBER: _ClassVar[int]
+    TEXT_STATS_FIELD_NUMBER: _ClassVar[int]
     matches: _containers.RepeatedCompositeFieldContainer[ScoredVector]
     groups: _containers.RepeatedCompositeFieldContainer[Group]
-    def __init__(self, matches: _Optional[_Iterable[_Union[ScoredVector, _Mapping]]] = ..., groups: _Optional[_Iterable[_Union[Group, _Mapping]]] = ...) -> None: ...
+    text_stats: TextStats
+    def __init__(self, matches: _Optional[_Iterable[_Union[ScoredVector, _Mapping]]] = ..., groups: _Optional[_Iterable[_Union[Group, _Mapping]]] = ..., text_stats: _Optional[_Union[TextStats, _Mapping]] = ...) -> None: ...
 
 class Group(_message.Message):
     __slots__ = ("key", "matches")

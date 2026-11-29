@@ -288,8 +288,6 @@ const (
 // fuses the merged lists once here: a shard's own fused score only ranks
 // that shard's matches, so merging those would pick each shard's local
 // winner over a better match elsewhere.
-// Known limit: text scores use each shard's own BM25 statistics, so a
-// text match's score depends a little on which shard holds it.
 func (r *Router) search(ctx context.Context, req *pb.SearchRequest, tenantFor func(shard int) string) ([]Match, error) {
 	var parts []*pb.SearchRequest
 	only := func(set func(p *pb.SearchRequest)) {
@@ -371,26 +369,19 @@ func fuse(lists [][]Match, topK int) []Match {
 	return out[:min(topK, len(out))]
 }
 
-// searchShards runs req on every shard, each copy scoped to the shard's
-// tenant, and merges the results by score.
-func (r *Router) searchShards(ctx context.Context, req *pb.SearchRequest, tenantFor func(shard int) string) ([]Match, error) {
+// askShards sends req to every shard, each copy scoped to the shard's
+// tenant, retrying each one. A shard that never answered has a nil
+// response and an entry in failed.
+func (r *Router) askShards(ctx context.Context, req *pb.SearchRequest, tenantFor func(shard int) string) ([]*pb.SearchResponse, map[int]error, error) {
 	numShards := r.resolver.NumShards()
 	if numShards <= 0 {
-		return nil, fmt.Errorf("router: resolver returned invalid shard count %d", numShards)
+		return nil, nil, fmt.Errorf("router: resolver returned invalid shard count %d", numShards)
 	}
-	topK := int(req.GetTopK())
-
-	type shardResult struct {
-		matches []*pb.ScoredVector
-		err     error
-	}
-	results := make([]shardResult, numShards)
-
+	resps := make([]*pb.SearchResponse, numShards)
+	errs := make([]error, numShards)
 	var wg sync.WaitGroup
-	for shard := 0; shard < numShards; shard++ {
-		wg.Add(1)
-		go func(shard int) {
-			defer wg.Done()
+	for shard := range numShards {
+		wg.Go(func() {
 			var err error
 			for attempt := 0; attempt < searchAttempts && ctx.Err() == nil; attempt++ {
 				var client pb.NuclaDBClient
@@ -399,28 +390,71 @@ func (r *Router) searchShards(ctx context.Context, req *pb.SearchRequest, tenant
 				}
 				shardReq := proto.Clone(req).(*pb.SearchRequest)
 				shardReq.TenantId = tenantFor(shard)
-				var resp *pb.SearchResponse
-				if resp, err = client.Search(ctx, shardReq); err == nil {
-					results[shard] = shardResult{matches: resp.GetMatches()}
+				if resps[shard], err = client.Search(ctx, shardReq); err == nil {
 					return
 				}
 			}
 			if err == nil {
 				err = ctx.Err()
 			}
-			results[shard] = shardResult{err: fmt.Errorf("shard %d: %w", shard, err)}
-		}(shard)
+			errs[shard] = fmt.Errorf("shard %d: %w", shard, err)
+		})
 	}
 	wg.Wait()
+	failed := map[int]error{}
+	for shard, err := range errs {
+		if err != nil {
+			failed[shard] = err
+		}
+	}
+	return resps, failed, nil
+}
+
+// withTextStats returns req carrying the BM25 counts summed over every
+// shard, so each shard scores a text the way one store holding them all
+// would. It costs one more round trip per text search. A shard that
+// doesn't answer is left out; the search that follows reports it.
+func (r *Router) withTextStats(ctx context.Context, req *pb.SearchRequest, tenantFor func(shard int) string) (*pb.SearchRequest, error) {
+	ask := &pb.SearchRequest{TextQuery: req.GetTextQuery(), TextStatsOnly: true}
+	resps, failed, err := r.askShards(ctx, ask, tenantFor)
+	if err != nil {
+		return nil, err
+	}
+	if len(failed) == len(resps) {
+		return nil, &PartialError{Failed: failed}
+	}
+	sum := &pb.TextStats{DocFreq: map[string]uint64{}}
+	for _, resp := range resps {
+		st := resp.GetTextStats()
+		sum.Docs += st.GetDocs()
+		sum.Words += st.GetWords()
+		for w, n := range st.GetDocFreq() {
+			sum.DocFreq[w] += n
+		}
+	}
+	out := proto.Clone(req).(*pb.SearchRequest)
+	out.TextStats = sum
+	return out, nil
+}
+
+// searchShards runs req on every shard and merges the results by score.
+func (r *Router) searchShards(ctx context.Context, req *pb.SearchRequest, tenantFor func(shard int) string) ([]Match, error) {
+	if strings.TrimSpace(req.GetTextQuery()) != "" && req.GetTextStats() == nil {
+		var err error
+		if req, err = r.withTextStats(ctx, req, tenantFor); err != nil {
+			return nil, err
+		}
+	}
+	topK := int(req.GetTopK())
+	resps, failed, err := r.askShards(ctx, req, tenantFor)
+	if err != nil {
+		return nil, err
+	}
+	numShards := len(resps)
 
 	var merged []Match
-	failed := map[int]error{}
-	for shard, res := range results {
-		if res.err != nil {
-			failed[shard] = res.err
-			continue
-		}
-		for _, m := range res.matches {
+	for shard, resp := range resps {
+		for _, m := range resp.GetMatches() {
 			id, _, err := engine.ParseID(m.GetId())
 			if err != nil {
 				return nil, fmt.Errorf("shard %d: invalid match id %q: %w", shard, m.GetId(), err)
@@ -429,7 +463,14 @@ func (r *Router) searchShards(ctx context.Context, req *pb.SearchRequest, tenant
 		}
 	}
 
-	sort.Slice(merged, func(i, j int) bool { return merged[i].Score < merged[j].Score })
+	// Ties go by id, as within a shard, so the top k is the one a single
+	// store would pick.
+	sort.Slice(merged, func(i, j int) bool {
+		if merged[i].Score != merged[j].Score {
+			return merged[i].Score < merged[j].Score
+		}
+		return merged[i].ID < merged[j].ID
+	})
 	if len(merged) > topK {
 		merged = merged[:topK]
 	}

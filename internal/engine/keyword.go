@@ -169,22 +169,46 @@ func separatelyIndexed(key string) bool {
 	return key == TextKey || key == SparseKey || strings.HasPrefix(key, NamedPrefix)
 }
 
+// TextStats are the counts BM25 scores a query with: texts, the words
+// across them, and how many texts hold each query word. A cluster sums
+// them over its shards so every shard scores a text the same way.
+type TextStats struct {
+	Docs, Words uint64
+	DocFreq     map[string]uint64
+}
+
+// TextStats reports this engine's counts for query's words.
+func (e *Engine) TextStats(query string) TextStats {
+	e.metaMu.RLock()
+	defer e.metaMu.RUnlock()
+	k := e.keyword
+	st := TextStats{Docs: uint64(len(k.docLen)), Words: k.totalLen, DocFreq: map[string]uint64{}}
+	for _, t := range tokenize(query) {
+		st.DocFreq[t] = uint64(len(k.terms[t]))
+	}
+	return st
+}
+
 // SearchText ranks the vectors whose text shares words with query by
-// BM25. Scores are negated so lower is better, as for distances.
+// BM25. Scores are negated so lower is better, as for distances. With
+// stats, those counts are used instead of this engine's own.
 // Known limit: scores every text containing a query word, with no
 // early-termination pruning (WAND); fine for a few million short texts.
-func (e *Engine) SearchText(query string, topK int, filters []Filter) ([]Result, error) {
+func (e *Engine) SearchText(query string, topK int, filters []Filter, stats *TextStats) ([]Result, error) {
 	if err := validFilters(filters); err != nil {
 		return nil, err
 	}
 	e.metaMu.RLock()
 	defer e.metaMu.RUnlock()
 	k := e.keyword
-	n := float64(len(k.docLen))
-	if n == 0 {
+	n, words := float64(len(k.docLen)), float64(k.totalLen)
+	if stats != nil {
+		n, words = float64(stats.Docs), float64(stats.Words)
+	}
+	if n == 0 || len(k.docLen) == 0 {
 		return nil, nil
 	}
-	avg := float64(k.totalLen) / n
+	avg := words / n
 	if avg == 0 {
 		avg = 1
 	}
@@ -196,9 +220,14 @@ func (e *Engine) SearchText(query string, topK int, filters []Filter) ([]Result,
 		}
 		seen[t] = true
 		ids := k.terms[t]
-		df := float64(len(ids))
-		if df == 0 {
+		if len(ids) == 0 {
 			continue
+		}
+		df := float64(len(ids))
+		if stats != nil {
+			// A shard's own count is a floor: stats gathered a moment
+			// ago can miss texts written since.
+			df = max(df, float64(stats.DocFreq[t]))
 		}
 		idf := math.Log(1 + (n-df+0.5)/(df+0.5))
 		for id, tf := range ids {

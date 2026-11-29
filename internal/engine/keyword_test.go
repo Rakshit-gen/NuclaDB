@@ -50,7 +50,7 @@ func TestTextAndSparseSearch(t *testing.T) {
 	}
 
 	// Doc 3 says raft three times in a shorter text, so it ranks first.
-	rs, err := e.SearchText("RAFT", 10, nil)
+	rs, err := e.SearchText("RAFT", 10, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,11 +61,11 @@ func TestTextAndSparseSearch(t *testing.T) {
 	if _, ok := rs[0].Metadata[TextKey]; !ok {
 		t.Fatal("engine results should still carry the text for the API to split off")
 	}
-	rs, _ = e.SearchText("raft", 10, []Filter{{Key: "team", Op: OpEq, Values: []string{"db"}}})
+	rs, _ = e.SearchText("raft", 10, []Filter{{Key: "team", Op: OpEq, Values: []string{"db"}}}, nil)
 	check("raft team=db", ids(rs), 3, 1)
-	rs, _ = e.SearchText("graph pasta", 10, nil)
+	rs, _ = e.SearchText("graph pasta", 10, nil, nil)
 	check("graph pasta", ids(rs), 4, 2) // equal counts; the shorter text wins
-	rs, _ = e.SearchText("nothing matches", 10, nil)
+	rs, _ = e.SearchText("nothing matches", 10, nil, nil)
 	check("no match", ids(rs))
 
 	rs, err = e.SearchSparse([]uint32{9, 3}, []float32{1, 1}, 10, nil)
@@ -81,12 +81,12 @@ func TestTextAndSparseSearch(t *testing.T) {
 	if err := e.UpdateMetadata(3, map[string]string{"team": "other"}); err != nil {
 		t.Fatal(err)
 	}
-	rs, _ = e.SearchText("raft", 10, []Filter{{Key: "team", Op: OpEq, Values: []string{"other"}}})
+	rs, _ = e.SearchText("raft", 10, []Filter{{Key: "team", Op: OpEq, Values: []string{"other"}}}, nil)
 	check("after metadata update", ids(rs), 3)
 	if err := e.Delete(1); err != nil {
 		t.Fatal(err)
 	}
-	rs, _ = e.SearchText("raft", 10, nil)
+	rs, _ = e.SearchText("raft", 10, nil, nil)
 	check("after delete", ids(rs), 3)
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestTextAndSparseSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer e.Close()
-	rs, _ = e.SearchText("raft", 10, nil)
+	rs, _ = e.SearchText("raft", 10, nil, nil)
 	check("after restart", ids(rs), 3)
 	rs, _ = e.SearchSparse([]uint32{9}, []float32{1}, 10, nil)
 	check("sparse after restart", ids(rs), 2)

@@ -236,7 +236,7 @@ func BenchmarkSearchKinds(b *testing.B) {
 	ctx := context.Background()
 	b.Run("text", func(b *testing.B) {
 		for i := 0; b.Loop(); i++ {
-			if _, err := c.e.SearchText(words[i%len(words)]+" "+words[(i*7)%len(words)], 10, nil); err != nil {
+			if _, err := c.e.SearchText(words[i%len(words)]+" "+words[(i*7)%len(words)], 10, nil, nil); err != nil {
 				b.Fatal(err)
 			}
 		}

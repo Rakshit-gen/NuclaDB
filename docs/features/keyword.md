@@ -95,6 +95,8 @@ Python, `search(None, text_query="log")` runs a keyword search alone.
   a word or index with the query; there is no early cut-off, so very
   common words on very large tenants are slower. This hasn't been
   benchmarked yet.
-- In a cluster each shard ranks its own items, and BM25's word rarity is
-  counted per shard. With items spread evenly that changes little; on
-  small or uneven shards scores can differ slightly from one big index.
+- In a cluster, a text search first asks every shard for its counts
+  (texts, words, and how many texts hold each query word), then searches
+  with the totals, so scores match one big index. That costs one more
+  round trip per text search. Counted per shard instead, only 1 of 200
+  test queries got the same top 10 across 4 shards of 1,000 texts.

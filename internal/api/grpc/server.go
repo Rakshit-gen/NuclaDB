@@ -485,6 +485,13 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
 		return nil, err
 	}
+	if req.GetTextStatsOnly() {
+		st, err := s.store.TextStats(req.GetTenantId(), req.GetTextQuery())
+		if err != nil {
+			return nil, toStatus(err)
+		}
+		return &pb.SearchResponse{TextStats: &pb.TextStats{Docs: st.Docs, Words: st.Words, DocFreq: st.DocFreq}}, nil
+	}
 	// HNSW bakes its metric into which neighbors get linked, so a search
 	// can't switch metrics the way a brute-force scan could. A request
 	// naming a different one is refused rather than silently ignored.
@@ -655,7 +662,11 @@ func (s *Server) searchParts(ctx context.Context, req *pb.SearchRequest, topK, e
 		lists, charge = append(lists, r), false
 	}
 	if text {
-		r, err := s.store.SearchText(tenant, req.GetTextQuery(), k, filters, charge)
+		var stats *engine.TextStats
+		if st := req.GetTextStats(); st != nil {
+			stats = &engine.TextStats{Docs: st.GetDocs(), Words: st.GetWords(), DocFreq: st.GetDocFreq()}
+		}
+		r, err := s.store.SearchText(tenant, req.GetTextQuery(), k, filters, charge, stats)
 		if err != nil {
 			return nil, toStatus(err)
 		}

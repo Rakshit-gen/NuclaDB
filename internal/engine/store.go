@@ -978,7 +978,7 @@ func (s *Store) SearchContext(ctx context.Context, tenantID string, query []floa
 
 // SearchText ranks tenantID's texts by BM25 (see Engine.SearchText).
 // charge false skips the rate limit, for a hybrid search's second part.
-func (s *Store) SearchText(tenantID, query string, topK int, filters []Filter, charge bool) ([]Result, error) {
+func (s *Store) SearchText(tenantID, query string, topK int, filters []Filter, charge bool, stats *TextStats) ([]Result, error) {
 	t, err := s.acquire(tenantID)
 	if err != nil {
 		return nil, err
@@ -987,7 +987,19 @@ func (s *Store) SearchText(tenantID, query string, topK int, filters []Filter, c
 	if charge && !t.allow(1) {
 		return nil, ErrRateLimited
 	}
-	return t.engine.SearchText(query, topK, filters)
+	return t.engine.SearchText(query, topK, filters, stats)
+}
+
+// TextStats reports tenantID's BM25 counts for query (see
+// Engine.TextStats). Not rate limited: it's a few map lookups, and the
+// search it's gathered for is charged.
+func (s *Store) TextStats(tenantID, query string) (TextStats, error) {
+	t, err := s.acquire(tenantID)
+	if err != nil {
+		return TextStats{}, err
+	}
+	defer t.use.RUnlock()
+	return t.engine.TextStats(query), nil
 }
 
 // SearchNamedContext is SearchContext over a tenant's vectors named name.

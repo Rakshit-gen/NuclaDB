@@ -193,6 +193,21 @@ message SearchRequest {
   // Return each match's stored vector in values. For cosine indexes that
   // is the vector scaled to unit length.
   bool with_vectors = 8;
+  // Set by a cluster router, which clients can leave alone: text_query is
+  // scored with these collection-wide counts instead of the tenant's own,
+  // so every shard scores a text the same way.
+  TextStats text_stats = 14;
+  // Return only the tenant's text_stats for text_query, with no matches.
+  bool text_stats_only = 15;
+}
+
+// TextStats are the counts BM25 scores with.
+message TextStats {
+  // Vectors that have a text, and the words across all their texts.
+  uint64 docs = 1;
+  uint64 words = 2;
+  // For each word of the query, how many texts contain it.
+  map<string, uint64> doc_freq = 3;
 }
 
 message ScoredVector {
@@ -207,6 +222,8 @@ message SearchResponse {
   repeated ScoredVector matches = 1;
   // Set instead of matches when the request had group_by.
   repeated Group groups = 2;
+  // Set instead of matches when the request had text_stats_only.
+  TextStats text_stats = 3;
 }
 
 // Group is the best matches sharing one value of a metadata key.
