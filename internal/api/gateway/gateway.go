@@ -147,6 +147,8 @@ type vectorJSON struct {
 	TenantID string          `json:"tenant_id,omitempty"`
 	Text     string          `json:"text,omitempty"`
 	Sparse   *sparseJSON     `json:"sparse,omitempty"`
+	// NamedVectors maps a name to its values.
+	NamedVectors map[string][]float32 `json:"named_vectors,omitempty"`
 }
 
 type sparseJSON struct {
@@ -162,7 +164,14 @@ func (s *sparseJSON) pb() *pb.SparseVector {
 }
 
 func (v vectorJSON) pb() *pb.Vector {
-	return &pb.Vector{Id: v.ID, Values: v.Values, Metadata: v.Metadata, TenantId: v.TenantID, Text: v.Text, Sparse: v.Sparse.pb()}
+	out := &pb.Vector{Id: v.ID, Values: v.Values, Metadata: v.Metadata, TenantId: v.TenantID, Text: v.Text, Sparse: v.Sparse.pb()}
+	for name, vals := range v.NamedVectors {
+		if out.NamedVectors == nil {
+			out.NamedVectors = map[string]*pb.DenseVector{}
+		}
+		out.NamedVectors[name] = &pb.DenseVector{Values: vals}
+	}
+	return out
 }
 
 func (h *Handler) insert(w http.ResponseWriter, r *http.Request) {
@@ -211,6 +220,7 @@ type searchJSON struct {
 	SparseQuery *sparseJSON                   `json:"sparse_query,omitempty"`
 	GroupBy     string                        `json:"group_by,omitempty"`
 	GroupSize   int32                         `json:"group_size,omitempty"`
+	VectorName  string                        `json:"vector_name,omitempty"`
 	Filters     map[string]engine.FilterValue `json:"filters,omitempty"`
 	Where       []whereJSON                   `json:"where,omitempty"`
 	TenantID    string                        `json:"tenant_id,omitempty"`
@@ -347,7 +357,7 @@ func (body searchJSON) request() (*pb.SearchRequest, string) {
 		Query: body.Query, TopK: body.TopK, EfSearch: body.EfSearch, Filters: filters, TenantId: body.TenantID,
 		MaxScore: body.MaxScore, WithVectors: body.WithVectors,
 		TextQuery: body.TextQuery, SparseQuery: body.SparseQuery.pb(),
-		GroupBy: body.GroupBy, GroupSize: body.GroupSize,
+		GroupBy: body.GroupBy, GroupSize: body.GroupSize, VectorName: body.VectorName,
 	}, ""
 }
 

@@ -95,6 +95,15 @@ message Vector {
   string text = 5;
   // A sparse vector, such as SPLADE's, for sparse search. Optional.
   SparseVector sparse = 6;
+  // More dense vectors under names, such as "title" next to the main
+  // "body" vector, each searched on its own with SearchRequest.vector_name.
+  // Every vector under one name in a tenant has the same size, fixed by
+  // the first. Up to 8 per vector.
+  map<string, DenseVector> named_vectors = 7;
+}
+
+message DenseVector {
+  repeated float values = 1;
 }
 
 // SparseVector holds a vector's nonzero entries: distinct indices and
@@ -173,6 +182,9 @@ message SearchRequest {
   // Matches without the key are left out.
   string group_by = 11;
   int32 group_size = 12;
+  // vector_name searches the named vectors of that name with query,
+  // instead of the main vectors. with_vectors then returns those.
+  string vector_name = 13;
   // When set, only matches with score <= max_score are returned, so a
   // query with nothing close comes back with fewer than top_k matches, or
   // none. Scores are distances: 1 - cosine similarity, squared L2, or

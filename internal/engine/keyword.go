@@ -162,9 +162,12 @@ func (k *keywordIndex) remove(id uint64, md map[string]string) {
 	}
 }
 
-// separatelyIndexed reports keys the filter postings skip: their values
-// are whole texts or sparse vectors, not something a filter matches.
-func separatelyIndexed(key string) bool { return key == TextKey || key == SparseKey }
+// separatelyIndexed reports keys the filter index skips: their values
+// are whole texts, sparse or named vectors, not something a filter
+// matches. Replacing metadata keeps them.
+func separatelyIndexed(key string) bool {
+	return key == TextKey || key == SparseKey || strings.HasPrefix(key, NamedPrefix)
+}
 
 // SearchText ranks the vectors whose text shares words with query by
 // BM25. Scores are negated so lower is better, as for distances.

@@ -229,6 +229,7 @@ func TestClusterLifecycle(t *testing.T) {
 		v := vec(i, "acme")
 		v.Metadata = map[string]string{"batch": "tmp"}
 		v.Text = "temporary note " + strconv.Itoa(i)
+		v.NamedVectors = map[string]*pb.DenseVector{"title": {Values: []float32{float32(i - 199), 1}}}
 		if i == 205 {
 			v.Text = "the one about raft elections"
 		}
@@ -250,6 +251,11 @@ func TestClusterLifecycle(t *testing.T) {
 	ts, err = api["n0"].Search(ctx, &pb.SearchRequest{TenantId: "acme", TextQuery: "note", TopK: 20})
 	if err != nil || len(ts.GetMatches()) != 9 {
 		t.Fatalf("text search for note: %d matches, %v", len(ts.GetMatches()), err)
+	}
+	// Named vectors are stored and searched on every shard.
+	ns, err := api["n0"].Search(ctx, &pb.SearchRequest{TenantId: "acme", Query: []float32{10, 1}, VectorName: "title", TopK: 3})
+	if err != nil || len(ns.GetMatches()) != 3 || ns.GetMatches()[0].GetId() != "209" {
+		t.Fatalf("named search across shards: %v, %v", ns, err)
 	}
 	gs, err := api["n1"].Search(ctx, &pb.SearchRequest{TenantId: "acme", TextQuery: "note", TopK: 5, GroupBy: "batch", GroupSize: 4})
 	if err != nil || len(gs.GetGroups()) != 1 || len(gs.GetGroups()[0].GetMatches()) != 4 {

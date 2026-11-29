@@ -657,3 +657,27 @@ func TestRESTGroupBy(t *testing.T) {
 		t.Fatalf("plain search should not carry groups: %d %v", code, resp)
 	}
 }
+
+func TestRESTNamedVectors(t *testing.T) {
+	h := newTestHandler(t)
+	if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": "n", "dim": 2}); code != 200 {
+		t.Fatalf("create: %d %v", code, resp)
+	}
+	vecs := []map[string]any{
+		{"id": "a", "values": []float32{1, 0}, "named_vectors": map[string]any{"title": []float32{1, 0, 0}}},
+		{"id": "b", "values": []float32{0, 1}, "named_vectors": map[string]any{"title": []float32{0, 0, 1}}},
+	}
+	if code, resp := doJSON(t, h, "POST", "/v1/vectors:batch", map[string]any{"tenant_id": "n", "vectors": vecs}); code != 200 {
+		t.Fatalf("batch: %d %v", code, resp)
+	}
+	code, resp := doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "n", "query": []float32{0, 0, 1}, "vector_name": "title", "top_k": 1})
+	if m, _ := resp["matches"].([]any); code != 200 || len(m) != 1 || m[0].(map[string]any)["id"] != "b" {
+		t.Fatalf("named search: %d %v", code, resp)
+	}
+	code, resp = doJSON(t, h, "GET", "/v1/vectors/a?tenant_id=n", nil)
+	v, _ := resp["vector"].(map[string]any)
+	nv, _ := v["named_vectors"].(map[string]any)
+	if code != 200 || len(nv["title"].([]any)) != 3 {
+		t.Fatalf("get: %d %v", code, resp)
+	}
+}

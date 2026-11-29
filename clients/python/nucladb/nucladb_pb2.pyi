@@ -68,7 +68,7 @@ class CreateTenantResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class Vector(_message.Message):
-    __slots__ = ("id", "values", "metadata", "tenant_id", "text", "sparse")
+    __slots__ = ("id", "values", "metadata", "tenant_id", "text", "sparse", "named_vectors")
     class MetadataEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -76,19 +76,34 @@ class Vector(_message.Message):
         key: str
         value: str
         def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    class NamedVectorsEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: DenseVector
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[DenseVector, _Mapping]] = ...) -> None: ...
     ID_FIELD_NUMBER: _ClassVar[int]
     VALUES_FIELD_NUMBER: _ClassVar[int]
     METADATA_FIELD_NUMBER: _ClassVar[int]
     TENANT_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     SPARSE_FIELD_NUMBER: _ClassVar[int]
+    NAMED_VECTORS_FIELD_NUMBER: _ClassVar[int]
     id: str
     values: _containers.RepeatedScalarFieldContainer[float]
     metadata: _containers.ScalarMap[str, str]
     tenant_id: str
     text: str
     sparse: SparseVector
-    def __init__(self, id: _Optional[str] = ..., values: _Optional[_Iterable[float]] = ..., metadata: _Optional[_Mapping[str, str]] = ..., tenant_id: _Optional[str] = ..., text: _Optional[str] = ..., sparse: _Optional[_Union[SparseVector, _Mapping]] = ...) -> None: ...
+    named_vectors: _containers.MessageMap[str, DenseVector]
+    def __init__(self, id: _Optional[str] = ..., values: _Optional[_Iterable[float]] = ..., metadata: _Optional[_Mapping[str, str]] = ..., tenant_id: _Optional[str] = ..., text: _Optional[str] = ..., sparse: _Optional[_Union[SparseVector, _Mapping]] = ..., named_vectors: _Optional[_Mapping[str, DenseVector]] = ...) -> None: ...
+
+class DenseVector(_message.Message):
+    __slots__ = ("values",)
+    VALUES_FIELD_NUMBER: _ClassVar[int]
+    values: _containers.RepeatedScalarFieldContainer[float]
+    def __init__(self, values: _Optional[_Iterable[float]] = ...) -> None: ...
 
 class SparseVector(_message.Message):
     __slots__ = ("indices", "values")
@@ -151,7 +166,7 @@ class MetadataFilter(_message.Message):
     def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ..., op: _Optional[_Union[FilterOp, str]] = ..., values: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SearchRequest(_message.Message):
-    __slots__ = ("query", "top_k", "metric", "ef_search", "filters", "tenant_id", "text_query", "sparse_query", "group_by", "group_size", "max_score", "with_vectors")
+    __slots__ = ("query", "top_k", "metric", "ef_search", "filters", "tenant_id", "text_query", "sparse_query", "group_by", "group_size", "vector_name", "max_score", "with_vectors")
     QUERY_FIELD_NUMBER: _ClassVar[int]
     TOP_K_FIELD_NUMBER: _ClassVar[int]
     METRIC_FIELD_NUMBER: _ClassVar[int]
@@ -162,6 +177,7 @@ class SearchRequest(_message.Message):
     SPARSE_QUERY_FIELD_NUMBER: _ClassVar[int]
     GROUP_BY_FIELD_NUMBER: _ClassVar[int]
     GROUP_SIZE_FIELD_NUMBER: _ClassVar[int]
+    VECTOR_NAME_FIELD_NUMBER: _ClassVar[int]
     MAX_SCORE_FIELD_NUMBER: _ClassVar[int]
     WITH_VECTORS_FIELD_NUMBER: _ClassVar[int]
     query: _containers.RepeatedScalarFieldContainer[float]
@@ -174,9 +190,10 @@ class SearchRequest(_message.Message):
     sparse_query: SparseVector
     group_by: str
     group_size: int
+    vector_name: str
     max_score: float
     with_vectors: bool
-    def __init__(self, query: _Optional[_Iterable[float]] = ..., top_k: _Optional[int] = ..., metric: _Optional[_Union[DistanceMetric, str]] = ..., ef_search: _Optional[int] = ..., filters: _Optional[_Iterable[_Union[MetadataFilter, _Mapping]]] = ..., tenant_id: _Optional[str] = ..., text_query: _Optional[str] = ..., sparse_query: _Optional[_Union[SparseVector, _Mapping]] = ..., group_by: _Optional[str] = ..., group_size: _Optional[int] = ..., max_score: _Optional[float] = ..., with_vectors: _Optional[bool] = ...) -> None: ...
+    def __init__(self, query: _Optional[_Iterable[float]] = ..., top_k: _Optional[int] = ..., metric: _Optional[_Union[DistanceMetric, str]] = ..., ef_search: _Optional[int] = ..., filters: _Optional[_Iterable[_Union[MetadataFilter, _Mapping]]] = ..., tenant_id: _Optional[str] = ..., text_query: _Optional[str] = ..., sparse_query: _Optional[_Union[SparseVector, _Mapping]] = ..., group_by: _Optional[str] = ..., group_size: _Optional[int] = ..., vector_name: _Optional[str] = ..., max_score: _Optional[float] = ..., with_vectors: _Optional[bool] = ...) -> None: ...
 
 class ScoredVector(_message.Message):
     __slots__ = ("id", "score", "metadata", "values")

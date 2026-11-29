@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 from typing import Iterable
 
-from .client import DistanceMetric, ScoredVector, Tenant, _is_local
+from .client import DistanceMetric, Record, ScoredVector, Tenant, _is_local
 from .errors import NotFound, RestError, error_for  # noqa: F401  (RestError re-exported)
 
 _METRIC_NAMES = {
@@ -184,6 +184,25 @@ class RestClient:
             return None
         return v.get("values", []), v.get("metadata", {})
 
+    def get_record(self, id: str) -> "Record | None":
+        """As Client.get_record."""
+        path = "/v1/vectors/" + urllib.parse.quote(id, safe="")
+        try:
+            v = self._call("GET", path, query=self._tenant()).get("vector", {})
+        except NotFound as e:
+            if "tenant not found" in e.message:
+                raise
+            return None
+        sp = v.get("sparse") or {}
+        return Record(
+            id=v.get("id", id),
+            values=v.get("values", []),
+            metadata=v.get("metadata", {}),
+            text=v.get("text", ""),
+            sparse=dict(zip(sp.get("indices", []), sp.get("values", []))),
+            named_vectors=v.get("named_vectors", {}),
+        )
+
     def get_many(self, ids) -> dict:
         """Fetches up to 1000 ids in one call: {id: (vector, metadata)} for
         the ones stored."""
@@ -222,9 +241,10 @@ class RestClient:
         with_vectors: bool = False,
         text_query: str = "",
         sparse_query: dict | None = None,
+        vector_name: str = "",
     ) -> list[ScoredVector]:
         """As Client.search; query may be None for a text or sparse search."""
-        body = self._search_body(query, top_k, ef_search, filters, max_score, with_vectors, text_query, sparse_query)
+        body = self._search_body(query, top_k, ef_search, filters, max_score, with_vectors, text_query, sparse_query, vector_name)
         return _rest_matches(self._call("POST", "/v1/search", body))
 
     def search_groups(
@@ -251,8 +271,11 @@ class RestClient:
         with_vectors: bool = False,
         text_query: str = "",
         sparse_query: dict | None = None,
+        vector_name: str = "",
     ) -> dict:
         body = {"query": list(query or []), "top_k": top_k, **self._tenant()}
+        if vector_name:
+            body["vector_name"] = vector_name
         if text_query:
             body["text_query"] = text_query
         if sparse_query:
@@ -295,8 +318,10 @@ def _sparse_body(sv: dict) -> dict:
     return {"indices": list(sv.keys()), "values": list(sv.values())}
 
 
-def _vector_body(id, values, metadata=None, text="", sparse=None, **tenant) -> dict:
+def _vector_body(id, values, metadata=None, text="", sparse=None, named_vectors=None, **tenant) -> dict:
     body = {"id": id, "values": list(values), "metadata": metadata or {}, **tenant}
+    if named_vectors:
+        body["named_vectors"] = {k: list(v) for k, v in named_vectors.items()}
     if text:
         body["text"] = text
     if sparse:

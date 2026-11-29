@@ -223,6 +223,15 @@ def main() -> None:
                     both = c.search([0, 1], text_query="raft", top_k=2)
                     assert {m.id for m in both} >= {"t1"}, both
                     assert c.get("t1")[1] == {"kind": "db"}, c.get("t1")
+                grpc_typed.insert("n1", [1, 1], named_vectors={"title": [1, 0, 0]})
+                rest_typed.batch_upsert([("n2", [1, -1], None, "", None, {"title": [0, 0, 1]})])
+                for c in (grpc_typed, rest_typed):
+                    hits = c.search([0, 0, 1], vector_name="title", with_vectors=True)
+                    assert [m.id for m in hits] == ["n2", "n1"] and hits[0].values == [0, 0, 1], hits
+                    rec = c.get_record("t1")
+                    assert rec.text == "Raft leader election" and rec.sparse == {3: 1.0}, rec
+                    assert c.get_record("n1").named_vectors == {"title": [1, 0, 0]}
+                    assert c.get_record("missing") is None
                 for c in (grpc_typed, rest_typed):
                     groups = c.search_groups(None, "kind", group_size=2, text_query="raft pasta")
                     assert [(k, [m.id for m in ms]) for k, ms in groups] == [("db", ["t1"])], groups

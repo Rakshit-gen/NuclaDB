@@ -5,7 +5,9 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -100,6 +102,10 @@ func printVector(v *pb.Vector) {
 	}
 	if sv := v.GetSparse(); sv != nil {
 		fmt.Printf("sparse:   %v %v\n", sv.GetIndices(), sv.GetValues())
+	}
+	names := slices.Sorted(maps.Keys(v.GetNamedVectors()))
+	for _, name := range names {
+		fmt.Printf("%-9s %v\n", name+":", v.GetNamedVectors()[name].GetValues())
 	}
 }
 

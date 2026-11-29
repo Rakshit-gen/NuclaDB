@@ -167,6 +167,12 @@ sparse vectors by dot product, and either can be mixed with a dense
 query through reciprocal rank fusion.
 [Details](docs/features/keyword.md).
 
+### Named vectors
+
+A record can hold several embeddings under names, such as a title and a
+body embedding, each with its own index and searched with
+`vector_name`. [Details](docs/features/named-vectors.md).
+
 ### Quantization
 
 Two compressed index types reduce memory use. `sq8` stores each dimension

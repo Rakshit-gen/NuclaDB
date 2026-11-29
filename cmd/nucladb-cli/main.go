@@ -273,6 +273,26 @@ func printGroups(groups []*pb.Group, jsonOut bool) error {
 	return tw.Flush()
 }
 
+// parseNamed reads name=numbers pairs as named vectors.
+func parseNamed(pairs []string) (map[string]*pb.DenseVector, error) {
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]*pb.DenseVector, len(pairs))
+	for _, p := range pairs {
+		name, nums, ok := strings.Cut(p, "=")
+		if !ok || name == "" {
+			return nil, fmt.Errorf("named vector %q: want name=numbers, like title=0.1,0.2", p)
+		}
+		v, err := parseVector(nums)
+		if err != nil {
+			return nil, fmt.Errorf("named vector %q: %w", name, err)
+		}
+		out[name] = &pb.DenseVector{Values: v}
+	}
+	return out, nil
+}
+
 // parseSparse reads "3:0.5,9:1.2" as a sparse vector; "" is none.
 func parseSparse(s string) (*pb.SparseVector, error) {
 	if strings.TrimSpace(s) == "" {
@@ -454,6 +474,8 @@ func runInsert(addr string, args []string) error {
 	fs.Var(&meta, "meta", "metadata key=value pair; repeatable (or key=value arguments after the vector)")
 	text := fs.String("text", "", "text for keyword search")
 	sparse := fs.String("sparse", "", "sparse vector as index:value pairs, e.g. 3:0.5,9:1.2")
+	var named kvFlags
+	fs.Var(&named, "named", "named vector as name=numbers, e.g. title=0.1,0.2; repeatable")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
 	pos := parseArgs(fs, args)
 
@@ -487,7 +509,11 @@ func runInsert(addr string, args []string) error {
 		if err != nil {
 			return err
 		}
-		req := &pb.InsertRequest{Vector: &pb.Vector{Id: idv, Values: values, Metadata: md, TenantId: *tenant, Text: *text, Sparse: sv}}
+		nv, err := parseNamed(named)
+		if err != nil {
+			return err
+		}
+		req := &pb.InsertRequest{Vector: &pb.Vector{Id: idv, Values: values, Metadata: md, TenantId: *tenant, Text: *text, Sparse: sv, NamedVectors: nv}}
 		resp, err := c.Insert(ctx, req)
 		if autoCreateTenant(ctx, c, err, *tenant, len(values)) {
 			resp, err = c.Insert(ctx, req)
@@ -660,6 +686,7 @@ func runSearch(addr string, args []string) error {
 	withVectors := fs.Bool("with-vectors", false, "show each match's stored vector")
 	text := fs.String("text", "", "keyword query, ranked by BM25; with a vector, a hybrid search")
 	sparse := fs.String("sparse", "", "sparse query as index:value pairs, e.g. 3:0.5,9:1.2")
+	vectorName := fs.String("vector-name", "", "search the named vectors of this name instead of the main ones")
 	groupBy := fs.String("group-by", "", "return the best matches per value of this metadata key; -k counts groups")
 	groupSize := fs.Int("group-size", 1, "matches per group with -group-by")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a table")
@@ -701,7 +728,7 @@ func runSearch(addr string, args []string) error {
 			Query: query, TopK: int32(*topK), EfSearch: int32(*ef), Filters: pbFilters, TenantId: *tenant,
 			MaxScore: maxp, WithVectors: *withVectors,
 			TextQuery: *text, SparseQuery: sparseQuery,
-			GroupBy: *groupBy, GroupSize: int32(*groupSize),
+			GroupBy: *groupBy, GroupSize: int32(*groupSize), VectorName: *vectorName,
 		})
 		if err != nil {
 			return err

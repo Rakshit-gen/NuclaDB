@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -88,6 +89,11 @@ type Engine struct {
 	filters *filterIndex
 	// keyword indexes texts for BM25 and sparse vectors (see keyword.go).
 	keyword *keywordIndex
+
+	// named holds a graph per vector name (see named.go). namedMu guards
+	// the map; each graph has its own locks.
+	namedMu sync.RWMutex
+	named   map[string]*hnsw.Graph
 
 	exactFilterLimit atomic.Int64
 
@@ -204,6 +210,7 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 	}
 	e.exactFilterLimit.Store(DefaultExactFilterLimit)
 	e.graph.Store(g)
+	e.named = e.buildNamed(metadata)
 	ch := make(chan struct{})
 	e.walChanged.Store(&ch)
 	return e, nil
@@ -238,6 +245,9 @@ func (e *Engine) Insert(id uint64, vector []float32, metadata map[string]string)
 		return err
 	}
 	if err := validateMetadata(metadata); err != nil {
+		return err
+	}
+	if err := e.checkNamed(metadata); err != nil {
 		return err
 	}
 	if err := e.checkOwner(id, metadata); err != nil {
@@ -343,12 +353,23 @@ func (e *Engine) InsertBatch(items []InsertItem) error {
 
 	// Validate everything before logging anything. A record the graph
 	// rejects would also be rejected on replay, and Open would fail forever.
+	sizes := map[string]int{} // a batch starting a name must agree on its size
 	for _, it := range items {
 		if err := validateStoredVector(it.Vector, e.cfg); err != nil {
 			return err
 		}
 		if err := validateMetadata(it.Metadata); err != nil {
 			return err
+		}
+		if err := e.checkNamed(it.Metadata); err != nil {
+			return err
+		}
+		for name, v := range namedVectors(it.Metadata) {
+			n := len(v) // base64 of a fixed number of floats has a fixed length
+			if was, ok := sizes[name]; ok && was != n {
+				return fmt.Errorf("%w: %q vectors of different sizes in one batch", ErrBadNamedVector, name)
+			}
+			sizes[name] = n
 		}
 		if err := e.checkOwner(it.ID, it.Metadata); err != nil {
 			return err
@@ -430,13 +451,13 @@ func (e *Engine) UpdateMetadata(id uint64, metadata map[string]string) error {
 	if err := e.checkOwner(id, metadata); err != nil {
 		return err
 	}
-	// Replacing metadata keeps the text and sparse vector.
+	// Replacing metadata keeps the text, sparse and named vectors.
 	// Known limit: read before the write is queued, like checkOwner, so an
-	// insert of the same id racing this can have its text replaced.
+	// insert of the same id racing this can have them replaced.
 	e.metaMu.RLock()
-	for _, k := range []string{TextKey, SparseKey} {
-		if _, set := metadata[k]; !set {
-			metadata = withKey(metadata, k, e.metadata[id][k])
+	for k, v := range e.metadata[id] {
+		if _, set := metadata[k]; !set && separatelyIndexed(k) {
+			metadata = withKey(metadata, k, v)
 		}
 	}
 	e.metaMu.RUnlock()
@@ -763,6 +784,10 @@ func (e *Engine) LoadSnapshot(snapshotR, metadataR io.Reader, seq uint64) error 
 	e.filters = newFilterIndex(metadata)
 	e.keyword = newKeywordIndex(metadata)
 	e.metaMu.Unlock()
+	named := e.buildNamed(metadata)
+	e.namedMu.Lock()
+	e.named = named
+	e.namedMu.Unlock()
 	e.notifyWAL()
 	return syncErr
 }
@@ -933,7 +958,15 @@ func (e *Engine) Search(query []float32, topK, ef int, filters []Filter) ([]Resu
 // SearchContext is Search with cooperative cancellation in graph and exact
 // scans, used by the network API when a client disconnects or times out.
 func (e *Engine) SearchContext(ctx context.Context, query []float32, topK, ef int, filters []Filter) ([]Result, error) {
-	if err := validateFiniteVector(query, e.cfg); err != nil {
+	// LoadSnapshot is the only thing that ever reassigns e.graph (Insert and
+	// Delete mutate the existing graph in place under its own lock), so an
+	// atomic load keeps Search off the writer's mutex.
+	return e.searchGraph(ctx, e.graph.Load(), query, topK, ef, filters)
+}
+
+// searchGraph is SearchContext on graph, the main one or a named one.
+func (e *Engine) searchGraph(ctx context.Context, graph *hnsw.Graph, query []float32, topK, ef int, filters []Filter) ([]Result, error) {
+	if err := validateFiniteVector(query, graph.Config()); err != nil {
 		return nil, err
 	}
 	if len(filters) > MaxFilters {
@@ -948,11 +981,6 @@ func (e *Engine) SearchContext(ctx context.Context, query []float32, topK, ef in
 		ef = DefaultEf
 	}
 	ef = max(ef, topK)
-
-	// LoadSnapshot is the only thing that ever reassigns e.graph (Insert and
-	// Delete mutate the existing graph in place under its own lock), so an
-	// atomic load keeps Search off the writer's mutex.
-	graph := e.graph.Load()
 
 	pool := 0
 	if len(filters) > 0 {
@@ -1146,16 +1174,18 @@ func (e *Engine) filterMatches(candidates []hnsw.SearchResult, filters []Filter,
 // filter and keyword indexes in step.
 func (e *Engine) setMeta(id uint64, md map[string]string) {
 	e.metaMu.Lock()
-	defer e.metaMu.Unlock()
-	e.keyword.remove(id, e.metadata[id])
-	e.filters.remove(id, e.metadata[id])
+	old := e.metadata[id]
+	e.keyword.remove(id, old)
+	e.filters.remove(id, old)
 	if len(md) == 0 {
 		delete(e.metadata, id)
-		return
+	} else {
+		e.metadata[id] = cloneMetadata(md)
+		e.keyword.add(id, md)
+		e.filters.add(id, md)
 	}
-	e.metadata[id] = cloneMetadata(md)
-	e.keyword.add(id, md)
-	e.filters.add(id, md)
+	e.metaMu.Unlock()
+	e.setNamed(id, old, md)
 }
 
 // Snapshot writes the current graph and metadata to disk and rotates the
@@ -1340,6 +1370,9 @@ func validateMetadata(md map[string]string) error {
 	}
 	n := 0
 	for k, v := range md {
+		if strings.HasPrefix(k, NamedPrefix) {
+			continue // checked by checkNamed, outside the metadata limit
+		}
 		n += len(k) + len(v)
 		if err := checkValue(k, v); err != nil {
 			return err

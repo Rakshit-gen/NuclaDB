@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -182,11 +183,30 @@ func writeMeta(md map[string]string, owner string) (map[string]string, error) {
 	return engine.WithOwner(md, owner), nil
 }
 
-// writeVectorMeta is writeMeta plus v's text and sparse vector.
-func writeVectorMeta(v *pb.Vector, owner string) (map[string]string, error) {
+// writeVectorMeta is writeMeta plus v's text, sparse and named vectors.
+func (s *Server) writeVectorMeta(v *pb.Vector, owner string) (map[string]string, error) {
 	md, err := writeMeta(v.GetMetadata(), owner)
 	if err != nil {
 		return nil, err
+	}
+	if n := len(v.GetNamedVectors()); n > engine.MaxNamedVectors {
+		return nil, status.Errorf(codes.InvalidArgument, "at most %d named vectors per vector, got %d", engine.MaxNamedVectors, n)
+	}
+	if len(v.GetNamedVectors()) > 0 {
+		md = maps.Clone(md) // writeMeta may hand back the request's own map
+		if md == nil {
+			md = map[string]string{}
+		}
+	}
+	for name, dv := range v.GetNamedVectors() {
+		if max := s.store.MaxDim(); len(dv.GetValues()) > max {
+			return nil, status.Errorf(codes.InvalidArgument, "named vector %q has %d numbers; this server allows at most %d", name, len(dv.GetValues()), max)
+		}
+		enc, err := engine.EncodeNamed(name, dv.GetValues())
+		if err != nil {
+			return nil, toStatus(err)
+		}
+		md[engine.NamedPrefix+name] = enc
 	}
 	var sparse string
 	if sv := v.GetSparse(); sv != nil {
@@ -197,8 +217,19 @@ func writeVectorMeta(v *pb.Vector, owner string) (map[string]string, error) {
 	return engine.WithText(md, v.GetText(), sparse), nil
 }
 
-// withText fills v's text and sparse vector from its stored metadata.
+// withText fills v's text, sparse and named vectors from its stored
+// metadata.
 func withText(v *pb.Vector, md map[string]string) *pb.Vector {
+	for k, enc := range md {
+		if name, ok := strings.CutPrefix(k, engine.NamedPrefix); ok {
+			if vals, ok := engine.DecodeNamed(enc); ok {
+				if v.NamedVectors == nil {
+					v.NamedVectors = map[string]*pb.DenseVector{}
+				}
+				v.NamedVectors[name] = &pb.DenseVector{Values: vals}
+			}
+		}
+	}
 	v.Text = md[engine.TextKey]
 	if s, ok := md[engine.SparseKey]; ok {
 		idx, vals := engine.DecodeSparse(s)
@@ -256,7 +287,7 @@ func (s *Server) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertR
 	if err != nil {
 		return nil, err
 	}
-	md, err := writeVectorMeta(v, owner)
+	md, err := s.writeVectorMeta(v, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +338,7 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 			}
 			tenantOrder = append(tenantOrder, tenantID)
 		}
-		md, err := writeVectorMeta(v, owner)
+		md, err := s.writeVectorMeta(v, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -453,7 +484,12 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		}
 	}
 	var stored []engine.Stored
-	if req.GetWithVectors() && len(results) > 0 {
+	if name := req.GetVectorName(); name != "" && req.GetWithVectors() {
+		stored = make([]engine.Stored, len(results)) // the named vectors, from metadata
+		for i, r := range results {
+			stored[i].Vector, stored[i].Found = engine.DecodeNamed(r.Metadata[engine.NamedPrefix+name])
+		}
+	} else if req.GetWithVectors() && len(results) > 0 {
 		ids := make([]uint64, len(results))
 		for i, r := range results {
 			ids[i] = r.ID
@@ -571,7 +607,13 @@ func (s *Server) searchParts(ctx context.Context, req *pb.SearchRequest, topK, e
 	var lists [][]engine.Result
 	charge := true
 	if dense {
-		r, err := s.store.SearchContext(ctx, tenant, req.GetQuery(), k, ef, filters)
+		search := s.store.SearchContext
+		if name := req.GetVectorName(); name != "" {
+			search = func(ctx context.Context, tenant string, q []float32, k, ef int, f []engine.Filter) ([]engine.Result, error) {
+				return s.store.SearchNamedContext(ctx, tenant, name, q, k, ef, f)
+			}
+		}
+		r, err := search(ctx, tenant, req.GetQuery(), k, ef, filters)
 		if err != nil {
 			return nil, toStatus(err)
 		}
@@ -1045,7 +1087,7 @@ func toStatus(err error) error {
 		errors.Is(err, hnsw.ErrDimensionMismatch),
 		errors.Is(err, hnsw.ErrNonFiniteVector),
 		errors.Is(err, engine.ErrZeroVector),
-		errors.Is(err, engine.ErrDefaultTenant), errors.Is(err, engine.ErrBadFilter), errors.Is(err, engine.ErrBadSparse),
+		errors.Is(err, engine.ErrDefaultTenant), errors.Is(err, engine.ErrBadFilter), errors.Is(err, engine.ErrBadSparse), errors.Is(err, engine.ErrBadNamedVector),
 		errors.Is(err, engine.ErrBadIndexSpec), errors.Is(err, engine.ErrMetadataTooLarge), errors.Is(err, engine.ErrBadMetadata),
 		errors.Is(err, engine.ErrBatchTooLarge):
 		return status.Error(codes.InvalidArgument, plain(err))

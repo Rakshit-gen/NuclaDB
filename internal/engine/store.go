@@ -992,6 +992,19 @@ func (s *Store) SearchText(tenantID, query string, topK int, filters []Filter, c
 
 // SearchSparse ranks tenantID's sparse vectors by dot product with the
 // query (see Engine.SearchSparse). charge is as for SearchText.
+// SearchNamedContext is SearchContext over a tenant's vectors named name.
+func (s *Store) SearchNamedContext(ctx context.Context, tenantID, name string, query []float32, topK, ef int, filters []Filter) ([]Result, error) {
+	t, err := s.acquire(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer t.use.RUnlock()
+	if !t.allow(1) {
+		return nil, ErrRateLimited
+	}
+	return t.engine.SearchNamedContext(ctx, name, query, topK, ef, filters)
+}
+
 func (s *Store) SearchSparse(tenantID string, indices []uint32, values []float32, topK int, filters []Filter, charge bool) ([]Result, error) {
 	t, err := s.acquire(tenantID)
 	if err != nil {

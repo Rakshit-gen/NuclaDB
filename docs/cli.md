@@ -113,7 +113,8 @@ inserted id=1
 
 The same id in two tenants is two different vectors. `-text` stores
 text for keyword search and `-sparse 3:1.5,9:0.5` a sparse vector; see
-[keyword, sparse and hybrid search](features/keyword.md).
+[keyword, sparse and hybrid search](features/keyword.md). `-named
+title=1,0` (repeatable) stores a [named vector](features/named-vectors.md).
 
 ## `import <file>`
 
@@ -161,6 +162,7 @@ lower.
 | `-with-vectors` | Show each match's stored vector                                |
 | `-text`         | Keyword query, ranked by BM25; with a vector, a hybrid search (the vector is then optional) |
 | `-sparse`       | Sparse query as `index:value` pairs, e.g. `3:1,9:0.5`          |
+| `-vector-name`  | Search the named vectors of this name instead of the main ones |
 | `-group-by`     | Best matches per value of this metadata key; `-k` counts groups |
 | `-group-size`   | Matches per group with `-group-by` (default 1)                 |
 | `-tenant`       | Tenant (default: `default`)                                     |

@@ -33,6 +33,16 @@ func protoJSON(m protoreflect.Message) map[string]any {
 				items[j] = protoValue(fd, l.Get(j))
 			}
 			out[string(fd.Name())] = items
+		case fd.IsMap() && fd.Name() == "named_vectors":
+			if v.Map().Len() == 0 {
+				continue
+			}
+			mm := map[string]any{} // name -> plain list, as requests send it
+			v.Map().Range(func(k protoreflect.MapKey, mv protoreflect.Value) bool {
+				mm[k.String()] = protoJSON(mv.Message())["values"]
+				return true
+			})
+			out[string(fd.Name())] = mm
 		case fd.IsMap():
 			mm := map[string]any{}
 			v.Map().Range(func(k protoreflect.MapKey, mv protoreflect.Value) bool {

@@ -178,6 +178,18 @@ def _matches(resp) -> list[ScoredVector]:
 
 
 @dataclass
+class Record:
+    """Everything stored under one id, from get_record."""
+
+    id: str
+    values: list
+    metadata: dict
+    text: str = ""
+    sparse: dict = field(default_factory=dict)
+    named_vectors: dict = field(default_factory=dict)
+
+
+@dataclass
 class ScoredVector:
     id: str
     score: float
@@ -334,11 +346,18 @@ class Client:
         self._stub.RevokeAPIKey(pb.RevokeAPIKeyRequest(id=id))
 
     def insert(
-        self, id: str, vector: list[float], metadata: dict | None = None, text: str = "", sparse: dict | None = None
+        self,
+        id: str,
+        vector: list[float],
+        metadata: dict | None = None,
+        text: str = "",
+        sparse: dict | None = None,
+        named_vectors: dict | None = None,
     ) -> str:
-        """text is for keyword search; sparse is {index: value}."""
+        """text is for keyword search; sparse is {index: value};
+        named_vectors is {name: vector}, searched with vector_name."""
         resp = self._stub.Insert(
-            pb.InsertRequest(vector=self._vector(id, vector, metadata, text, sparse))
+            pb.InsertRequest(vector=self._vector(id, vector, metadata, text, sparse, named_vectors))
         )
         return resp.id
 
@@ -370,6 +389,24 @@ class Client:
                 return None
             raise
         return list(resp.vector.values), _decode_meta(resp.vector.metadata)
+
+    def get_record(self, id: str) -> "Record | None":
+        """Everything stored for id, or None if it isn't stored."""
+        try:
+            resp = self._stub.Get(pb.GetRequest(id=id, tenant_id=self.tenant_id))
+        except NotFound as e:
+            if "tenant not found" not in e.message:
+                return None
+            raise
+        v = resp.vector
+        return Record(
+            id=v.id,
+            values=list(v.values),
+            metadata=_decode_meta(v.metadata),
+            text=v.text,
+            sparse=dict(zip(v.sparse.indices, v.sparse.values)),
+            named_vectors={k: list(d.values) for k, d in v.named_vectors.items()},
+        )
 
     def get_many(self, ids: Iterable[str]) -> dict[str, tuple[list[float], dict]]:
         """Fetches up to 1000 ids in one call: {id: (vector, metadata)} for
@@ -419,11 +456,13 @@ class Client:
         with_vectors: bool = False,
         text_query: str = "",
         sparse_query: dict | None = None,
+        vector_name: str = "",
     ) -> list[ScoredVector]:
         """query is the dense vector; pass None (or []) for a text_query or
         sparse_query search alone. Giving more than one runs a hybrid
         search, fused by reciprocal rank. Scores stay lower-is-better: a
         text or sparse score is minus its BM25 score or dot product.
+        vector_name searches the named vectors of that name with query.
 
         filters are key=value matches. where takes (key, op) or
         (key, op, value) tuples, op one of eq, ne, in, not_in, gt, gte, lt,
@@ -431,7 +470,7 @@ class Client:
         to match. max_score drops matches scored above it (scores are
         distances, lower is closer), so a search can return fewer than
         top_k, or none. with_vectors fills each match's values."""
-        req = self._search_request(query, top_k, metric, ef_search, filters, where, max_score, with_vectors, text_query, sparse_query)
+        req = self._search_request(query, top_k, metric, ef_search, filters, where, max_score, with_vectors, text_query, sparse_query, vector_name)
         return _matches(self._stub.Search(req))
 
     def search_groups(
@@ -464,12 +503,14 @@ class Client:
         with_vectors: bool = False,
         text_query: str = "",
         sparse_query: dict | None = None,
+        vector_name: str = "",
     ) -> "pb.SearchRequest":
         clauses = _clauses(filters, where)
         return pb.SearchRequest(
             query=query or [],
             text_query=text_query,
             sparse_query=_sparse(sparse_query),
+            vector_name=vector_name,
             top_k=top_k,
             metric=int(metric),
             ef_search=ef_search,
@@ -480,7 +521,13 @@ class Client:
         )
 
     def _vector(
-        self, id: str, values: list[float], metadata: dict | None, text: str = "", sparse: dict | None = None
+        self,
+        id: str,
+        values: list[float],
+        metadata: dict | None,
+        text: str = "",
+        sparse: dict | None = None,
+        named_vectors: dict | None = None,
     ) -> pb.Vector:
         return pb.Vector(
             id=id,
@@ -489,4 +536,5 @@ class Client:
             tenant_id=self.tenant_id,
             text=text,
             sparse=_sparse(sparse),
+            named_vectors={k: pb.DenseVector(values=v) for k, v in (named_vectors or {}).items()},
         )

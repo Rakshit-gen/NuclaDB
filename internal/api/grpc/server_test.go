@@ -495,3 +495,49 @@ func TestGRPCGroupBy(t *testing.T) {
 		t.Fatalf("group_size 101: %v, want InvalidArgument", err)
 	}
 }
+
+func TestGRPCNamedVectors(t *testing.T) {
+	client := startTestServer(t)
+	ctx := context.Background()
+	named := func(v ...float32) map[string]*pb.DenseVector {
+		return map[string]*pb.DenseVector{"title": {Values: v}}
+	}
+	meta := map[string]string{"k": "v"}
+	docs := []*pb.Vector{
+		{Id: "1", Values: []float32{1, 0, 0, 0}, NamedVectors: named(1, 0), Metadata: meta},
+		{Id: "2", Values: []float32{0, 1, 0, 0}, NamedVectors: named(0, 1)},
+		{Id: "3", Values: []float32{0, 0, 1, 0}},
+	}
+	if _, err := client.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: docs}); err != nil {
+		t.Fatal(err)
+	}
+	if len(meta) != 1 {
+		t.Fatalf("the request's metadata map was changed: %v", meta)
+	}
+	r, err := client.Search(ctx, &pb.SearchRequest{Query: []float32{0, 1}, VectorName: "title", TopK: 5, WithVectors: true})
+	if err != nil || len(r.GetMatches()) != 2 || r.GetMatches()[0].GetId() != "2" ||
+		!slices.Equal(r.GetMatches()[0].GetValues(), []float32{0, 1}) || len(r.GetMatches()[0].GetMetadata()) != 0 {
+		t.Fatalf("named search: %v, %v", r, err)
+	}
+	g, err := client.Get(ctx, &pb.GetRequest{Id: "1"})
+	if err != nil || !slices.Equal(g.GetVector().GetNamedVectors()["title"].GetValues(), []float32{1, 0}) ||
+		len(g.GetVector().GetMetadata()) != 1 {
+		t.Fatalf("get: %v, %v", g, err)
+	}
+	for name, req := range map[string]*pb.SearchRequest{
+		"unknown name": {Query: []float32{0, 1}, VectorName: "nope", TopK: 5},
+		"wrong size":   {Query: []float32{0, 1, 0}, VectorName: "title", TopK: 5},
+	} {
+		if _, err := client.Search(ctx, req); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%s: %v, want InvalidArgument", name, err)
+		}
+	}
+	bad := &pb.Vector{Id: "4", Values: []float32{1, 1, 0, 0}, NamedVectors: named(1, 2, 3)}
+	if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: bad}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("wrong-size named vector: %v, want InvalidArgument", err)
+	}
+	bad.NamedVectors = map[string]*pb.DenseVector{"has space": {Values: []float32{1, 0}}}
+	if _, err := client.Insert(ctx, &pb.InsertRequest{Vector: bad}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("bad name: %v, want InvalidArgument", err)
+	}
+}

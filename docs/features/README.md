@@ -9,6 +9,7 @@ the measured numbers behind it.
 |---|---|---|
 | [Fast similarity search](search.md) | Finds the closest matches without checking every item | Yes |
 | [Keyword, sparse and hybrid search](keyword.md) | Finds exact words with BM25, or sparse vectors, alone or mixed with meaning | Yes |
+| [Named vectors](named-vectors.md) | Several embeddings per item, such as title and body, each searchable | Yes |
 | [Crash-safe writes](durability.md) | Once it says OK, your data survives a crash or power cut | Yes |
 | [Quick restarts](restarts.md) | Reloads from a saved file instead of starting over | Yes |
 | [Many apps, one server](tenants.md) | Each app gets its own space, key and limits | Yes |
