@@ -13,7 +13,7 @@ the measured numbers behind it.
 | [Crash-safe writes](durability.md) | Once it says OK, your data survives a crash or power cut | Yes |
 | [Quick restarts](restarts.md) | Reloads from a saved file instead of starting over | Yes |
 | [Many apps, one server](tenants.md) | Each app gets its own space, key and limits | Yes |
-| [Works from any language](api.md) | gRPC, REST, a CLI, and Python and TypeScript clients | Yes |
+| [Works from any language](api.md) | gRPC, REST, a CLI, and Python, TypeScript and Go clients | Yes |
 | [Memory for AI agents](mcp.md) | Lets Claude and other agents save and search notes | Yes, as a separate client |
 | [Compression](compression.md) | Searches small codes instead of full vectors | Yes: `-index sq8`, half the memory at 1M at the same speed; `-index pq`, slower searches |
 | [Multiple machines](cluster.md) | Splits one collection across several servers | Yes, over mutual TLS; tested on one machine so far |
