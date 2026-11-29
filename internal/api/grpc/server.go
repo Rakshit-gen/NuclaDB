@@ -58,6 +58,9 @@ type Cluster interface {
 	// cluster requires.
 	BeforeWrite(tenantID string) (done func(), err error)
 	AfterWrite(ctx context.Context, tenantID string) error
+	// BeforeRead refuses a read of a shard tenant this node doesn't lead
+	// and returns once the read can't see a write the cluster could lose.
+	BeforeRead(ctx context.Context, tenantID string) error
 }
 
 // ServeCluster puts the server in cluster mode.
@@ -87,6 +90,14 @@ func (s *Server) localWrite(ctx context.Context, tenantID string, write func() e
 		return err
 	}
 	return s.cluster.AfterWrite(ctx, tenantID)
+}
+
+// localRead runs the cluster's check before a read of a local tenant.
+func (s *Server) localRead(ctx context.Context, tenantID string) error {
+	if s.cluster == nil {
+		return nil
+	}
+	return s.cluster.BeforeRead(ctx, tenantID)
 }
 
 // forward returns ctx with the caller's key set for an outgoing call.
@@ -471,6 +482,9 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.Search(forward(ctx), req)
 	}
+	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
+		return nil, err
+	}
 	// HNSW bakes its metric into which neighbors get linked, so a search
 	// can't switch metrics the way a brute-force scan could. A request
 	// naming a different one is refused rather than silently ignored.
@@ -755,6 +769,9 @@ func (s *Server) GetBatch(ctx context.Context, req *pb.GetBatchRequest) (*pb.Get
 		}
 		return getBatchResponse(keys, found), nil
 	}
+	if err := s.localRead(ctx, tenant); err != nil {
+		return nil, err
+	}
 	ids := make([]uint64, len(keys))
 	owners := make([]string, len(keys))
 	for i, k := range keys {
@@ -828,6 +845,9 @@ func (s *Server) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, 
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.Get(forward(ctx), req)
 	}
+	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
+		return nil, err
+	}
 	id, owner, err := parseID(req.GetId())
 	if err != nil {
 		return nil, err
@@ -854,6 +874,9 @@ func (s *Server) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespons
 	}
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.List(forward(ctx), req)
+	}
+	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
+		return nil, err
 	}
 	size := int(req.GetPageSize())
 	if size < 0 || size > MaxPageSize {
@@ -894,6 +917,9 @@ func (s *Server) Count(ctx context.Context, req *pb.CountRequest) (*pb.CountResp
 	}
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.Count(forward(ctx), req)
+	}
+	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
+		return nil, err
 	}
 	st, err := s.store.Stats(req.GetTenantId())
 	if err != nil {

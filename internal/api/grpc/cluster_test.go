@@ -51,6 +51,8 @@ func (f *fakeCluster) BeforeWrite(string) (func(), error) {
 
 func (f *fakeCluster) AfterWrite(context.Context, string) error { f.after++; return nil }
 
+func (f *fakeCluster) BeforeRead(context.Context, string) error { return nil }
+
 func TestServeCluster(t *testing.T) {
 	store, err := engine.OpenStore(t.TempDir(), hnsw.Config{Dim: 2, Metric: hnsw.L2(), Seed: 1})
 	if err != nil {

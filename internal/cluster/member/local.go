@@ -38,7 +38,6 @@ func (m *Member) localLoop(ctx context.Context) {
 	}
 	following := map[string]follower{}
 	applied := map[string]raft.TenantSpec{}
-	led := map[string]bool{}
 	member := false
 	defer func() {
 		for _, f := range following {
@@ -93,10 +92,6 @@ func (m *Member) localLoop(ctx context.Context) {
 					}
 					applied[name] = t
 				}
-				if isLeader && !led[name] {
-					m.acks.reset(name)
-				}
-				led[name] = isLeader
 
 				addr := ""
 				// A node can be listed as both for a moment while a shard
@@ -111,6 +106,13 @@ func (m *Member) localLoop(ctx context.Context) {
 				if _, ok := following[name]; !ok && addr != "" {
 					fctx, cancel := context.WithCancel(ctx)
 					following[name] = follower{addr: addr, cancel: cancel}
+					// Following can replace this copy from a snapshot,
+					// restarting its sequence numbers below acks it got
+					// as a leader. Not reset on becoming leader: the
+					// replica's first ack can arrive before this loop
+					// sees the change, and without new writes no other
+					// ack would come.
+					m.acks.reset(name)
 					go m.follow(fctx, name, addr)
 				}
 			}
@@ -119,11 +121,6 @@ func (m *Member) localLoop(ctx context.Context) {
 			if !wanted[name] {
 				f.cancel()
 				delete(following, name)
-			}
-		}
-		for name := range led {
-			if !wanted[name] {
-				delete(led, name)
 			}
 		}
 		// Drop copies this node no longer holds, but only once its view
@@ -138,6 +135,7 @@ func (m *Member) localLoop(ctx context.Context) {
 						log.Printf("member: dropping %s: %v", id, err)
 					}
 					delete(applied, id)
+					m.acks.reset(id)
 				}
 			}
 		}
@@ -275,6 +273,32 @@ func (m *Member) fenceLocal(ctx context.Context, payload []byte) ([]byte, error)
 // AfterWrite implements grpcapi.Cluster: with AckReplica, it waits until
 // a replica has the write on disk.
 func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
+	return m.confirmed(ctx, tenantID, "the write is on shard %d's leader, but no replica confirmed it within %s; retrying it is safe")
+}
+
+// BeforeRead refuses a read of a shard this node doesn't lead and, with
+// writes confirmed by a replica, returns once every write applied here
+// is confirmed. Without that wait a read could see a write that is still
+// unconfirmed, which a failover can lose: the key would appear, then
+// vanish with no delete.
+// Known limit: a leader cut off from Raft that hasn't learned it was
+// replaced can still serve reads of what it has; reads don't check in
+// with a quorum.
+func (m *Member) BeforeRead(ctx context.Context, tenantID string) error {
+	_, shard, ok := router.ParseShardTenant(tenantID)
+	if !ok {
+		return nil
+	}
+	if st := m.state.Load(); st == nil || st.ShardLeader[shard] != m.cfg.Self.ID {
+		return status.Errorf(codes.Unavailable, "this node doesn't lead shard %d", shard)
+	}
+	return m.confirmed(ctx, tenantID, "shard %d's leader holds writes no replica confirmed within %s; try again")
+}
+
+// confirmed waits until a replica has every write applied to tenantID,
+// when writes need that. msg formats the error with the shard and the
+// timeout.
+func (m *Member) confirmed(ctx context.Context, tenantID, msg string) error {
 	_, shard, ok := router.ParseShardTenant(tenantID)
 	if !ok || m.cfg.WriteAck == AckLeader {
 		return nil
@@ -291,7 +315,7 @@ func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
 	seq := e.LastSeq()
 	if !m.acks.wait(ctx, tenantID, seq) {
 		log.Printf("member: %s: no replica confirmed seq %d within %s (best confirmed: %d)", tenantID, seq, m.cfg.AckTimeout, m.acks.get(tenantID))
-		return status.Errorf(codes.Unavailable, "the write is on shard %d's leader, but no replica confirmed it within %s; retrying it is safe", shard, m.cfg.AckTimeout)
+		return status.Errorf(codes.Unavailable, msg, shard, m.cfg.AckTimeout)
 	}
 	return nil
 }
@@ -318,8 +342,8 @@ func (a *ackTracker) ack(name string, seq uint64) {
 	}
 }
 
-// reset forgets acks from before this node led name: after a resync its
-// sequence numbers can restart below them.
+// reset forgets name's acks: after a resync or a drop its sequence
+// numbers can restart below them.
 func (a *ackTracker) reset(name string) {
 	a.mu.Lock()
 	delete(a.acked, name)

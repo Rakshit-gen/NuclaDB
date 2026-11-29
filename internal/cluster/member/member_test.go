@@ -12,14 +12,17 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 
 	grpcapi "github.com/Rakshit-gen/nucladb/internal/api/grpc"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/clustertls"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/raft"
+	"github.com/Rakshit-gen/nucladb/internal/cluster/router"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
@@ -49,6 +52,9 @@ type testNode struct {
 // moved off it. Short, so tests see rebalancing; a test may raise it.
 var testDownAfter = time.Second
 
+// testAckTimeout is how long a test node's writes wait for a replica.
+var testAckTimeout = 2 * time.Second
+
 const adminKey = "admin-key-for-member-tests-0123"
 
 func startNode(t *testing.T, self Peer, peers []Peer, join []string, tlsCfg *tls.Config) *testNode {
@@ -74,7 +80,7 @@ func startNodeIn(t *testing.T, dir string, self Peer, peers []Peer, join []strin
 		Keys:       keys,
 		TLS:        tlsCfg,
 		DownAfter:  testDownAfter,
-		AckTimeout: 2 * time.Second,
+		AckTimeout: testAckTimeout,
 		// Slower than the package defaults: a 50ms lease lapses on a busy CI
 		// runner and calls fail with "no cluster leader" mid-test.
 		Timeouts:       raft.Timeouts{Heartbeat: 400 * time.Millisecond, Election: 400 * time.Millisecond, LeaderLease: 200 * time.Millisecond, Commit: 10 * time.Millisecond},
@@ -550,5 +556,53 @@ func TestWritesContinueWhenOnlyReplicaDies(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
+	}
+}
+
+// A read on a shard's leader never sees a write no replica has confirmed:
+// a failover could still lose it, so the key would appear and then vanish.
+// Two nodes, so with one stopped there is nowhere to add a new replica and
+// the write stays unconfirmed.
+func TestNoReadOfUnconfirmedWrite(t *testing.T) {
+	testDownAfter, testAckTimeout = time.Hour, 300*time.Millisecond
+	t.Cleanup(func() { testDownAfter, testAckTimeout = time.Second, 2*time.Second })
+	ctx := context.Background()
+	peers := []Peer{newPeer(t, "n0"), newPeer(t, "n1")}
+	nodes := map[string]*testNode{}
+	for _, p := range peers {
+		nodes[p.ID] = startNode(t, p, peers, nil, nil)
+	}
+	eventually(t, "shards assigned", func() error { return assigned(nodes["n0"].m, 4) })
+
+	// A shard n0 leads, with n1 its replica; id lands on it.
+	shard := -1
+	eventually(t, "a shard led by n0", func() error {
+		st := nodes["n0"].m.State()
+		for s := range 4 {
+			if st.ShardLeader[s] == "n0" && slices.Equal(st.ShardReplicas[s], []string{"n1"}) {
+				shard = s
+				return nil
+			}
+		}
+		return fmt.Errorf("none yet: %v %v", st.ShardLeader, st.ShardReplicas)
+	})
+	id := 0
+	for router.ShardFor(uint64(id), 4) != shard {
+		id++
+	}
+	c := client(t, peers[0].API, adminKey)
+	nodes["n1"].stop()
+
+	wctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := c.Insert(wctx, &pb.InsertRequest{Vector: &pb.Vector{Id: strconv.Itoa(id), Values: []float32{1, 1}}}); err == nil {
+		t.Fatal("write confirmed with its only replica down")
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := c.Get(rctx, &pb.GetRequest{Id: strconv.Itoa(id)}); err == nil {
+		t.Fatal("read returned a write no replica confirmed")
+	} else if code := status.Code(err); code != codes.Unavailable && code != codes.DeadlineExceeded {
+		t.Fatalf("read of an unconfirmed write: %v, want Unavailable", err)
 	}
 }
