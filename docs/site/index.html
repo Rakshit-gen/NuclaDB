@@ -219,13 +219,15 @@
 
     <section id="install">
       <h2>Install</h2>
-      <p>Fastest path: downloads both binaries from the latest release into <code>~/.local/bin</code>:</p>
-      <pre><code>$ curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/main/install.sh | sh</code></pre>
+      <p>Downloads both binaries for a release into <code>~/.local/bin</code>. The script and the release are pinned to the same tag:</p>
+      <pre><code>$ v=v0.5.1
+$ curl -fsSL "https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/$v/install.sh" | NUCLADB_VERSION=$v sh</code></pre>
       <p style="font-size:14px;color:var(--text-dim); max-width:720px">
         It picks the build for your system (Linux or macOS, amd64 or arm64)
-        and checks its SHA256 before installing. If there's no release to
-        download yet, it builds from source with <code>go install</code>
-        instead, which needs Go.
+        and checks its SHA256 before installing, plus the release's Sigstore
+        signature when <code>cosign</code> or a logged-in <code>gh</code> is
+        installed. <code>NUCLADB_BUILD_FROM_SOURCE=1</code> builds that same
+        version with <code>go install</code> instead.
       </p>
 
       <p>Or build from source, or reach for the Python client instead:</p>
