@@ -26,8 +26,11 @@ hard you let it look.
 
 ## Admission under load
 
-Each server limits concurrent expensive local searches to half of its
-configured Go CPU parallelism, with a minimum of one. Text and sparse
+Each server defaults to limiting concurrent expensive local searches to
+half of its configured Go CPU parallelism, with a minimum of one. Set
+`-expensive-search-limit` to an explicit value from 1 to 127 to tune this
+limit per server. Use 0 for the default. The upper bound leaves one slot
+in the overall local admission limit for light work. Text and sparse
 searches, requests with `ef_search > 128`, and requests with
 `top_k > 32` use this limit. A full queue or a wait longer than one
 second returns gRPC `RESOURCE_EXHAUSTED` or HTTP 429. Light searches
