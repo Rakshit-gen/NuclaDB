@@ -114,3 +114,20 @@ func BenchmarkL2(b *testing.B) {
 		}
 	})
 }
+
+func TestExtremeFiniteDistances(t *testing.T) {
+	a := []float32{math.MaxFloat32, math.MaxFloat32}
+	for _, b := range [][]float32{{math.MaxFloat32, math.MaxFloat32}, {-math.MaxFloat32, math.MaxFloat32}} {
+		for _, metric := range []Metric{L2(), Dot(), Cosine()} {
+			score := float64(metric.Distance(a, b))
+			if math.IsNaN(score) || math.IsInf(score, 0) {
+				t.Fatalf("%s returned %v for finite input", metric.Name(), score)
+			}
+		}
+	}
+	tiny := []float32{math.SmallestNonzeroFloat32, 0}
+	normalize(tiny)
+	if tiny[0] != 1 || tiny[1] != 0 {
+		t.Fatalf("subnormal vector normalized to %v", tiny)
+	}
+}

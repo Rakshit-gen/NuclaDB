@@ -115,6 +115,8 @@ message SparseVector {
 
 message InsertRequest {
   Vector vector = 1;
+  // Apply only at the shard sequence returned by Get for this vector.
+  optional uint64 if_sequence = 2;
 }
 
 message InsertResponse {
@@ -250,6 +252,8 @@ message GetRequest {
 // is what comes back.
 message GetResponse {
   Vector vector = 1;
+  // Current tenant sequence on the shard that owns this vector.
+  uint64 sequence = 2;
 }
 
 message GetBatchRequest {

@@ -32,6 +32,8 @@ type Point struct {
 	QPSMax   float64
 	P50      time.Duration
 	P95      time.Duration
+	P99      time.Duration
+	PassQPS  []float64
 	RSSBytes uint64
 	// FootprintBytes is macOS's physical footprint (0 elsewhere): memory
 	// the process holds that the OS can't just drop, so unlike RSS it
@@ -108,6 +110,7 @@ func Run(backend Backend, base, queries [][]float32, groundtruth [][]int32, efVa
 			}
 			qps = append(qps, float64(len(queries))/time.Since(start).Seconds())
 		}
+		passQPS := append([]float64(nil), qps...)
 		sort.Float64s(qps)
 		sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
 
@@ -124,6 +127,8 @@ func Run(backend Backend, base, queries [][]float32, groundtruth [][]int32, efVa
 			QPSMax:   qps[len(qps)-1],
 			P50:      latencies[len(latencies)*50/100],
 			P95:      latencies[len(latencies)*95/100],
+			P99:      latencies[len(latencies)*99/100],
+			PassQPS:  passQPS,
 			RSSBytes: rss,
 
 			FootprintBytes: footprintBytes(backend),

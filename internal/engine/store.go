@@ -78,9 +78,34 @@ type Store struct {
 
 	exactFilterLimit int          // 0 = engine default
 	maxDim           atomic.Int64 // 0 = DefaultMaxDim
+	forceSync        bool         // protected by mu
 	fsyncInterval    atomic.Int64 // nanoseconds; 0 = DefaultFsyncInterval
 	closed           atomic.Bool
 	lock             *os.File // held while open; see lockDir
+}
+
+// RequireSynchronousWAL enables durable replication even for stores
+// opened from older cluster data configured with interval syncing.
+func (s *Store) RequireSynchronousWAL() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tenants {
+		if t.engine == nil {
+			continue
+		}
+		e := t.engine
+		e.mu.Lock()
+		err := e.w.RequireSync()
+		if err == nil {
+			e.syncEvery = 0
+		}
+		e.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	s.forceSync = true
+	return nil
 }
 
 // SetFsyncInterval sets how often "interval" tenants fsync. Tenants that
@@ -378,6 +403,9 @@ func (s *Store) createTenantLocked(tenantID string, quota Quota, cfg hnsw.Config
 	if err := saveIndex(dir, cfg, fsync); err != nil {
 		return err
 	}
+	if err := syncDir(s.rootDir); err != nil {
+		return err
+	}
 	// quota.json last: it marks the directory as a finished tenant.
 	if err := saveQuota(dir, quota); err != nil {
 		return err
@@ -610,7 +638,7 @@ func (s *Store) acquire(tenantID string) (*tenant, error) {
 		return nil, ErrTenantNotFound
 	}
 	if t.engine == nil {
-		eng, err := Open(filepath.Join(s.rootDir, tenantID), t.cfg)
+		eng, err := s.openTenant(tenantID, t.cfg)
 		if err != nil {
 			err = fmt.Errorf("tenant %s: %w", tenantID, err)
 			if t.openErr != err.Error() {
@@ -623,7 +651,7 @@ func (s *Store) acquire(tenantID string) (*tenant, error) {
 		if s.exactFilterLimit > 0 {
 			eng.SetExactFilterLimit(s.exactFilterLimit)
 		}
-		if t.fsync == "interval" {
+		if t.fsync == "interval" && !s.forceSync {
 			eng.SetSyncInterval(s.FsyncInterval())
 		}
 		t.engine = eng
@@ -631,6 +659,25 @@ func (s *Store) acquire(tenantID string) (*tenant, error) {
 	t.use.RLock()
 	t.lastUsed.Store(time.Now().UnixNano())
 	return t, nil
+}
+
+// openTenant resolves the tenant directory inside the configured store
+// root and fsyncs that directory after creating the WAL.
+func (s *Store) openTenant(id string, cfg hnsw.Config) (*Engine, error) {
+	if !filepath.IsLocal(id) || filepath.Base(id) != id {
+		return nil, ErrInvalidTenantID
+	}
+	root, err := os.OpenRoot(s.rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := root.Open(id)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return openEngine(filepath.Join(s.rootDir, id), cfg, dir.Sync)
 }
 
 // Engine returns tenantID's underlying Engine, opening it on first access
@@ -743,19 +790,35 @@ func (s *Store) SetQuota(tenantID string, quota Quota) error {
 
 // Get returns id's vector and metadata within tenantID.
 func (s *Store) Get(tenantID string, id uint64) ([]float32, map[string]string, error) {
+	v, md, _, err := s.get(tenantID, id, false)
+	return v, md, err
+}
+
+// GetWithSequence reads a record and its tenant's sequence atomically.
+func (s *Store) GetWithSequence(tenantID string, id uint64) ([]float32, map[string]string, uint64, error) {
+	return s.get(tenantID, id, true)
+}
+
+func (s *Store) get(tenantID string, id uint64, sequence bool) ([]float32, map[string]string, uint64, error) {
 	t, err := s.acquire(tenantID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	defer t.use.RUnlock()
 	if !t.allow(1) {
-		return nil, nil, ErrRateLimited
+		return nil, nil, 0, ErrRateLimited
+	}
+	var seq uint64
+	if sequence {
+		t.engine.mu.Lock()
+		defer t.engine.mu.Unlock()
+		seq = t.engine.seq
 	}
 	v, md, ok := t.engine.Get(id)
 	if !ok {
-		return nil, nil, ErrNotFound
+		return nil, nil, 0, ErrNotFound
 	}
-	return v, md, nil
+	return v, md, seq, nil
 }
 
 // Stored is one vector read back by GetMany. Found is false for an id
@@ -864,6 +927,11 @@ func (s *Store) reserve(t *tenant, ids []uint64) (release func(), err error) {
 
 // Insert durably upserts id -> (vector, metadata) within tenantID.
 func (s *Store) Insert(tenantID string, id uint64, vector []float32, metadata map[string]string) error {
+	return s.InsertIfSequence(tenantID, id, vector, metadata, nil)
+}
+
+// InsertIfSequence optionally compares the tenant sequence before upserting.
+func (s *Store) InsertIfSequence(tenantID string, id uint64, vector []float32, metadata map[string]string, expected *uint64) error {
 	t, err := s.acquire(tenantID)
 	if err != nil {
 		return err
@@ -877,7 +945,7 @@ func (s *Store) Insert(tenantID string, id uint64, vector []float32, metadata ma
 		return err
 	}
 	defer release()
-	return t.engine.Insert(id, vector, metadata)
+	return t.engine.insert(id, vector, metadata, expected)
 }
 
 // InsertBatch durably upserts items within tenantID with one shared fsync.
@@ -1037,6 +1105,17 @@ type TenantStats struct {
 	// OpenError is why the tenant's files couldn't be opened the last
 	// time it was used, or "" if they could (or it hasn't been used yet).
 	OpenError string
+}
+
+// CheckTenant opens a tenant and verifies that its state is readable
+// without consuming its request quota.
+func (s *Store) CheckTenant(tenantID string) error {
+	t, err := s.acquire(tenantID)
+	if err != nil {
+		return err
+	}
+	t.use.RUnlock()
+	return nil
 }
 
 // Stats returns tenantID's current usage.

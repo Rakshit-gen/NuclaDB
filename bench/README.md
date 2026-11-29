@@ -151,3 +151,24 @@ tenant.
 
 The sparse benchmark had a bug in the first run (repeated indices) and
 has no `before` number.
+
+
+## Reproducing the audit workloads
+
+`download.sh` verifies the extracted SIFT files and selects Qdrant
+1.19.0. The existing SIFT reports remain the sequential baselines. Add
+`-raw /tmp/compare.json` to `cmd/compare` to save the per-pass QPS and
+run parameters. The harness reports duration fields in nanoseconds.
+
+```sh
+go run ./cmd/loadtest -data ./data/siftsmall -arrivals 2000 -conns 16 \
+  -duration 30s -filter-buckets 100 -churn 0.05 -memory-limit 512MiB \
+  -recovery > /tmp/open-loop.json
+```
+
+Use `-data` with a representative embedding corpus in the same fvecs
+layout. Open-loop latency includes queue time. Dropped arrivals and
+failed RPCs are counted separately. Bucket workloads measure serving
+latency. Sequential recall uses the matching ground-truth file. The
+recovery time includes a process kill, restart, and successful Get.
+Fitting a Go memory limit is independent of the reported process RSS.

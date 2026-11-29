@@ -32,25 +32,18 @@ func Cosine() Metric { return cosineMetric{} }
 func (cosineMetric) Name() string { return "cosine" }
 
 func (cosineMetric) Distance(a, b []float32) float32 {
-	var dot, normA, normB float32
-	i := 0
-	for ; i+4 <= len(a); i += 4 {
-		a0, a1, a2, a3 := a[i], a[i+1], a[i+2], a[i+3]
-		b0, b1, b2, b3 := b[i], b[i+1], b[i+2], b[i+3]
-		dot += a0*b0 + a1*b1 + a2*b2 + a3*b3
-		normA += a0*a0 + a1*a1 + a2*a2 + a3*a3
-		normB += b0*b0 + b1*b1 + b2*b2 + b3*b3
-	}
-	for ; i < len(a); i++ {
-		dot += a[i] * b[i]
-		normA += a[i] * a[i]
-		normB += b[i] * b[i]
+	var dot, normA, normB float64
+	for i, value := range a {
+		x, y := float64(value), float64(b[i])
+		dot += x * y
+		normA += x * x
+		normB += y * y
 	}
 	if normA == 0 || normB == 0 {
 		return 1
 	}
-	sim := float64(dot) / (math.Sqrt(float64(normA)) * math.Sqrt(float64(normB)))
-	return float32(1 - sim)
+	sim := dot / (math.Sqrt(normA) * math.Sqrt(normB))
+	return float32(1 - max(-1, min(1, sim)))
 }
 
 // unitCosine is cosine distance for vectors already scaled to unit length.
@@ -67,9 +60,9 @@ func normalize(v []float32) {
 	if sum == 0 {
 		return
 	}
-	inv := float32(1 / math.Sqrt(sum))
+	inv := 1 / math.Sqrt(sum)
 	for i := range v {
-		v[i] *= inv
+		v[i] = float32(float64(v[i]) * inv)
 	}
 }
 
@@ -84,7 +77,9 @@ func (l2Metric) Name() string { return "l2" }
 
 // Distance is the hot loop of both build and search. On arm64 it runs in
 // NEON assembly (distance_arm64.s); elsewhere it is l2Go.
-func (l2Metric) Distance(a, b []float32) float32 { return l2(a, b) }
+func (l2Metric) Distance(a, b []float32) float32 {
+	return min(l2(a, b), math.MaxFloat32)
+}
 
 // l2Go is the portable L2 kernel. Four independent float32 accumulators let
 // the CPU keep several multiply-adds in flight instead of waiting on one
@@ -119,7 +114,17 @@ func Dot() Metric { return dotMetric{} }
 
 func (dotMetric) Name() string { return "dot" }
 
-func (dotMetric) Distance(a, b []float32) float32 { return -dot(a, b) }
+func (dotMetric) Distance(a, b []float32) float32 {
+	d := -dot(a, b)
+	if d >= -math.MaxFloat32 && d <= math.MaxFloat32 {
+		return d
+	}
+	var wide float64
+	for i, x := range a {
+		wide -= float64(x) * float64(b[i])
+	}
+	return float32(max(-math.MaxFloat32, min(math.MaxFloat32, wide)))
+}
 
 // dotGo is the portable dot product, unrolled like l2Go.
 func dotGo(a, b []float32) float32 {

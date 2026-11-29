@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -50,9 +51,21 @@ func main() {
 		ef          = flag.Int("ef", 100, "HNSW efSearch (100 = recall@10 1.0 on this dataset per bench/results.md)")
 		topK        = flag.Int("top-k", 10, "k for the search")
 		writeMix    = flag.Float64("write-mix", 0.1, "fraction of ops that are Inserts in the mixed run at the top level (0 to skip)")
+		arrivals    = flag.Int("arrivals", 0, "offered operations per second in open-loop mode")
+		buckets     = flag.Int("filter-buckets", 0, "number of equally sized metadata buckets in open-loop mode")
+		churn       = flag.Float64("churn", 0, "fraction of open-loop operations that delete and replace a vector")
+		memoryLimit = flag.String("memory-limit", "", "set the server's GOMEMLIMIT for the open-loop run")
+		recovery    = flag.Bool("recovery", false, "kill and restart the server after the open-loop run")
 		clientConns = flag.Int("client-conns", 16, "gRPC client connections the workers round-robin over (one shared conn serializes on a single HTTP/2 write loop)")
 	)
 	flag.Parse()
+	if *arrivals < 0 || *buckets < 0 || *churn < 0 || *churn > 1 || *duration <= 0 {
+		log.Fatal("invalid offered rate, bucket count, churn fraction or duration")
+	}
+
+	if *memoryLimit != "" {
+		must(os.Setenv("GOMEMLIMIT", *memoryLimit))
+	}
 
 	base, queries, groundtruth, err := bench.LoadSIFT(*dataDir)
 	must(err)
@@ -68,7 +81,45 @@ func main() {
 	log.Println("loadtest: starting nucladbd...")
 	be, err := bench.StartNuclaDB(*nucladbdBin, dataDirTmp, dim, "l2", grpcAddr)
 	must(err)
-	defer be.Close()
+	defer func() {
+		if be != nil {
+			_ = be.Close()
+		}
+	}()
+
+	clients, closePool := dialPool(grpcAddr, *clientConns)
+	defer closePool()
+	if *arrivals > 0 {
+		if *buckets > 0 {
+			must(seedBuckets(clients[0], base, *buckets))
+		} else {
+			must(be.Upsert(base))
+		}
+		r := runOpenLoop(clients, base, queries, *arrivals, conns[len(conns)-1], *topK, *ef, *buckets, *churn, *duration)
+		rss, err := be.RSSBytes()
+		must(err)
+		var recoveryTime time.Duration
+		if *recovery {
+			must(be.Close())
+			be = nil
+			start := time.Now()
+			restarted, err := bench.StartNuclaDB(*nucladbdBin, dataDirTmp, dim, "l2", grpcAddr)
+			must(err)
+			defer restarted.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_, err = clients[0].Get(ctx, &pb.GetRequest{Id: "0"}, grpc.WaitForReady(true))
+			cancel()
+			must(err)
+			recoveryTime = time.Since(start)
+		}
+		must(json.NewEncoder(os.Stdout).Encode(struct {
+			Arguments    []string
+			RSSBytes     uint64
+			RecoveryTime time.Duration
+			openLoopResult
+		}{os.Args[1:], rss, recoveryTime, r}))
+		return
+	}
 
 	log.Printf("loadtest: bulk-loading %d vectors in batches...", len(base))
 	loadStart := time.Now()
@@ -77,9 +128,6 @@ func main() {
 
 	recall := measureRecall(be, queries, groundtruth, *topK, *ef)
 	rss, _ := be.RSSBytes()
-
-	clients, closePool := dialPool(grpcAddr, *clientConns)
-	defer closePool()
 
 	fmt.Printf("\nNuclaDB concurrent load test\n")
 	fmt.Printf("%d vectors dim=%d  ef=%d  top-k=%d  recall@%d=%.4f  server RSS %.1f MB\n",

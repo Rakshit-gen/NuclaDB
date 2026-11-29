@@ -40,27 +40,38 @@ func tokenize(s string) []string {
 	})
 }
 
-// EncodeSparse checks a sparse vector and returns its stored form,
-// "index:value" pairs separated by spaces. Indices must be distinct and
-// values finite; zeros are dropped.
-func EncodeSparse(indices []uint32, values []float32) (string, error) {
+// ValidateSparse checks that the sparse vector has unique indices and
+// finite values.
+func ValidateSparse(indices []uint32, values []float32) error {
 	if len(indices) != len(values) {
-		return "", fmt.Errorf("%w: %d indices but %d values", ErrBadSparse, len(indices), len(values))
+		return fmt.Errorf("%w: %d indices but %d values", ErrBadSparse, len(indices), len(values))
 	}
 	if len(indices) > MaxSparseEntries {
-		return "", fmt.Errorf("%w: at most %d entries", ErrBadSparse, MaxSparseEntries)
+		return fmt.Errorf("%w: at most %d entries", ErrBadSparse, MaxSparseEntries)
 	}
 	seen := make(map[uint32]struct{}, len(indices))
+	for i, idx := range indices {
+		v := float64(values[i])
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("%w: value at index %d is not finite", ErrBadSparse, idx)
+		}
+		if _, dup := seen[idx]; dup {
+			return fmt.Errorf("%w: index %d appears twice", ErrBadSparse, idx)
+		}
+		seen[idx] = struct{}{}
+	}
+	return nil
+}
+
+// EncodeSparse returns the stored form, "index:value" pairs separated
+// by spaces. Zero values are dropped.
+func EncodeSparse(indices []uint32, values []float32) (string, error) {
+	if err := ValidateSparse(indices, values); err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	for i, idx := range indices {
 		v := values[i]
-		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
-			return "", fmt.Errorf("%w: value at index %d is not finite", ErrBadSparse, idx)
-		}
-		if _, dup := seen[idx]; dup {
-			return "", fmt.Errorf("%w: index %d appears twice", ErrBadSparse, idx)
-		}
-		seen[idx] = struct{}{}
 		if v == 0 {
 			continue
 		}
@@ -242,7 +253,7 @@ func (e *Engine) SearchText(query string, topK int, filters []Filter, stats *Tex
 // SearchSparse ranks vectors by the dot product of their sparse vector
 // with query, negated so lower is better.
 func (e *Engine) SearchSparse(indices []uint32, values []float32, topK int, filters []Filter) ([]Result, error) {
-	if _, err := EncodeSparse(indices, values); err != nil {
+	if err := ValidateSparse(indices, values); err != nil {
 		return nil, err
 	}
 	if err := validFilters(filters); err != nil {
@@ -272,7 +283,7 @@ func (e *Engine) topScored(scores map[uint64]float64, topK int, filters []Filter
 		if len(filters) > 0 && !matchesFilters(md, filters) {
 			continue
 		}
-		out = append(out, Result{ID: id, Distance: float32(-s)})
+		out = append(out, Result{ID: id, Distance: float32(max(-math.MaxFloat32, -s))})
 	}
 	slices.SortFunc(out, func(a, b Result) int {
 		if c := cmp.Compare(a.Distance, b.Distance); c != 0 {

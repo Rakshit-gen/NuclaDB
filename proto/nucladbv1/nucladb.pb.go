@@ -529,8 +529,10 @@ func (x *SparseVector) GetValues() []float32 {
 }
 
 type InsertRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Vector        *Vector                `protobuf:"bytes,1,opt,name=vector,proto3" json:"vector,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Vector *Vector                `protobuf:"bytes,1,opt,name=vector,proto3" json:"vector,omitempty"`
+	// Apply only at the shard sequence returned by Get for this vector.
+	IfSequence    *uint64 `protobuf:"varint,2,opt,name=if_sequence,json=ifSequence,proto3,oneof" json:"if_sequence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -570,6 +572,13 @@ func (x *InsertRequest) GetVector() *Vector {
 		return x.Vector
 	}
 	return nil
+}
+
+func (x *InsertRequest) GetIfSequence() uint64 {
+	if x != nil && x.IfSequence != nil {
+		return *x.IfSequence
+	}
+	return 0
 }
 
 type InsertResponse struct {
@@ -1446,8 +1455,10 @@ func (x *GetRequest) GetTenantId() string {
 // For cosine indexes the stored vector is scaled to unit length, so that
 // is what comes back.
 type GetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Vector        *Vector                `protobuf:"bytes,1,opt,name=vector,proto3" json:"vector,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Vector *Vector                `protobuf:"bytes,1,opt,name=vector,proto3" json:"vector,omitempty"`
+	// Current tenant sequence on the shard that owns this vector.
+	Sequence      uint64 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1487,6 +1498,13 @@ func (x *GetResponse) GetVector() *Vector {
 		return x.Vector
 	}
 	return nil
+}
+
+func (x *GetResponse) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
 }
 
 type GetBatchRequest struct {
@@ -2756,9 +2774,12 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\x06values\x18\x01 \x03(\x02R\x06values\"@\n" +
 	"\fSparseVector\x12\x18\n" +
 	"\aindices\x18\x01 \x03(\rR\aindices\x12\x16\n" +
-	"\x06values\x18\x02 \x03(\x02R\x06values\";\n" +
+	"\x06values\x18\x02 \x03(\x02R\x06values\"q\n" +
 	"\rInsertRequest\x12*\n" +
-	"\x06vector\x18\x01 \x01(\v2\x12.nucladb.v1.VectorR\x06vector\" \n" +
+	"\x06vector\x18\x01 \x01(\v2\x12.nucladb.v1.VectorR\x06vector\x12$\n" +
+	"\vif_sequence\x18\x02 \x01(\x04H\x00R\n" +
+	"ifSequence\x88\x01\x01B\x0e\n" +
+	"\f_if_sequence\" \n" +
 	"\x0eInsertResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"_\n" +
 	"\x12BatchUpsertRequest\x12,\n" +
@@ -2829,9 +2850,10 @@ const file_proto_nucladb_proto_rawDesc = "" +
 	"\n" +
 	"GetRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
-	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"9\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"U\n" +
 	"\vGetResponse\x12*\n" +
-	"\x06vector\x18\x01 \x01(\v2\x12.nucladb.v1.VectorR\x06vector\"@\n" +
+	"\x06vector\x18\x01 \x01(\v2\x12.nucladb.v1.VectorR\x06vector\x12\x1a\n" +
+	"\bsequence\x18\x02 \x01(\x04R\bsequence\"@\n" +
 	"\x0fGetBatchRequest\x12\x10\n" +
 	"\x03ids\x18\x01 \x03(\tR\x03ids\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"Z\n" +
@@ -3094,6 +3116,7 @@ func file_proto_nucladb_proto_init() {
 	if File_proto_nucladb_proto != nil {
 		return
 	}
+	file_proto_nucladb_proto_msgTypes[6].OneofWrappers = []any{}
 	file_proto_nucladb_proto_msgTypes[13].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

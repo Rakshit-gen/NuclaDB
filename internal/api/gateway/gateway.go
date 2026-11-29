@@ -175,11 +175,14 @@ func (v vectorJSON) pb() *pb.Vector {
 }
 
 func (h *Handler) insert(w http.ResponseWriter, r *http.Request) {
-	var body vectorJSON
+	var body struct {
+		vectorJSON
+		IfSequence *uint64 `json:"if_sequence,omitempty"`
+	}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	resp, err := h.svc.Insert(r.Context(), &pb.InsertRequest{Vector: body.pb()})
+	resp, err := h.svc.Insert(r.Context(), &pb.InsertRequest{Vector: body.pb(), IfSequence: body.IfSequence})
 	writeResult(w, resp, err)
 }
 
@@ -476,15 +479,20 @@ func writeResult(w http.ResponseWriter, resp proto.Message, err error) {
 		writeErrorCode(w, statusCodeFor(err), st.Code().String(), st.Message())
 		return
 	}
+	body, marshalErr := json.Marshal(protoJSON(resp.ProtoReflect()))
+	if marshalErr != nil {
+		writeErrorCode(w, http.StatusInternalServerError, codes.Internal.String(), "could not encode response")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(protoJSON(resp.ProtoReflect()))
+	_, _ = w.Write(append(body, '\n'))
 }
 
 func statusCodeFor(err error) int {
 	switch status.Code(err) {
 	case codes.InvalidArgument:
 		return http.StatusBadRequest
-	case codes.FailedPrecondition:
+	case codes.Aborted, codes.FailedPrecondition:
 		return http.StatusConflict // e.g. a full quota or a damaged tenant
 	case codes.Unavailable:
 		return http.StatusServiceUnavailable

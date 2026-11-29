@@ -114,10 +114,12 @@ class SparseVector(_message.Message):
     def __init__(self, indices: _Optional[_Iterable[int]] = ..., values: _Optional[_Iterable[float]] = ...) -> None: ...
 
 class InsertRequest(_message.Message):
-    __slots__ = ("vector",)
+    __slots__ = ("vector", "if_sequence")
     VECTOR_FIELD_NUMBER: _ClassVar[int]
+    IF_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
     vector: Vector
-    def __init__(self, vector: _Optional[_Union[Vector, _Mapping]] = ...) -> None: ...
+    if_sequence: int
+    def __init__(self, vector: _Optional[_Union[Vector, _Mapping]] = ..., if_sequence: _Optional[int] = ...) -> None: ...
 
 class InsertResponse(_message.Message):
     __slots__ = ("id",)
@@ -274,10 +276,12 @@ class GetRequest(_message.Message):
     def __init__(self, id: _Optional[str] = ..., tenant_id: _Optional[str] = ...) -> None: ...
 
 class GetResponse(_message.Message):
-    __slots__ = ("vector",)
+    __slots__ = ("vector", "sequence")
     VECTOR_FIELD_NUMBER: _ClassVar[int]
+    SEQUENCE_FIELD_NUMBER: _ClassVar[int]
     vector: Vector
-    def __init__(self, vector: _Optional[_Union[Vector, _Mapping]] = ...) -> None: ...
+    sequence: int
+    def __init__(self, vector: _Optional[_Union[Vector, _Mapping]] = ..., sequence: _Optional[int] = ...) -> None: ...
 
 class GetBatchRequest(_message.Message):
     __slots__ = ("ids", "tenant_id")

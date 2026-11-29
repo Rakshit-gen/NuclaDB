@@ -107,6 +107,10 @@ type Engine struct {
 // since that snapshot, and returns a ready-to-use Engine. A brand-new,
 // empty dir produces an empty database.
 func Open(dir string, cfg hnsw.Config) (*Engine, error) {
+	return openEngine(dir, cfg, func() error { return syncDir(dir) })
+}
+
+func openEngine(dir string, cfg hnsw.Config, syncParent func() error) (*Engine, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -198,6 +202,11 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 		return nil, err
 	}
 
+	if err := syncParent(); err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+
 	e := &Engine{
 		dir:         dir,
 		cfg:         cfg,
@@ -240,7 +249,13 @@ func (e *Engine) SetSyncInterval(d time.Duration) {
 // record is durable and applied. Under one writer this is one fsync per
 // insert, same as before; under N concurrent writers it is roughly one per
 // round instead of N.
+var ErrSequenceChanged = errors.New("tenant sequence changed; read the vector again")
+
 func (e *Engine) Insert(id uint64, vector []float32, metadata map[string]string) error {
+	return e.insert(id, vector, metadata, nil)
+}
+
+func (e *Engine) insert(id uint64, vector []float32, metadata map[string]string, expected *uint64) error {
 	if err := validateStoredVector(vector, e.cfg); err != nil {
 		return err
 	}
@@ -260,6 +275,15 @@ func (e *Engine) Insert(id uint64, vector []float32, metadata map[string]string)
 			return err
 		}
 		extra = b
+	}
+
+	if expected != nil {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.seq != *expected {
+			return ErrSequenceChanged
+		}
+		return e.commitLocked([]wal.Record{{Op: wal.OpInsert, ID: id, Vector: vector, Extra: extra}}, []map[string]string{metadata})
 	}
 
 	return e.group(&pendingOp{

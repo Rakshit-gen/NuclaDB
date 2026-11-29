@@ -23,6 +23,7 @@ import (
 	"math"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -157,6 +158,7 @@ type Member struct {
 	// current maps a shard tenant this node follows to the leader address
 	// it is streaming from, once the stream has passed its handshake.
 	current sync.Map
+	aligned sync.Map // shard tenant -> term of the last successful replication handshake
 	// gates holds a *sync.RWMutex per shard tenant: local writes hold it
 	// for reading from BeforeWrite until applied, and a handover fence
 	// takes it for writing to wait them out.
@@ -209,6 +211,9 @@ func Start(cfg Config) (*Member, error) {
 	}
 	if cfg.DownAfter <= 0 {
 		cfg.DownAfter = 30 * time.Second
+	}
+	if err := cfg.Store.RequireSynchronousWAL(); err != nil {
+		return nil, fmt.Errorf("member: enable synchronous WAL: %w", err)
 	}
 	m := &Member{cfg: cfg, interval: cfg.HealthInterval, acks: newAckTracker()}
 	if m.interval <= 0 {
@@ -268,7 +273,7 @@ func Start(cfg Config) (*Member, error) {
 		dial = []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
 	}
 	m.cluster = cluster.New(m.node, cfg.Shards, 64, cfg.ReplicationFactor)
-	m.cluster.SetReplicaProgress(m.shardProgress)
+	m.cluster.SetReplicaPrefixes(m.shardPrefixes)
 	m.Service = router.NewService(m.cluster, dial...)
 	// Nodes are never evicted from Raft by the checker: a node that's
 	// down has its shards copied elsewhere (see converge) but keeps its
@@ -325,6 +330,23 @@ func (m *Member) Close() error {
 // State is the node's view of the cluster.
 func (m *Member) State() raft.State { return m.node.State() }
 
+// Ready reports whether the node knows a leader and has a complete,
+// stable shard assignment from its local topology view.
+func (m *Member) Ready() bool {
+	st := m.state.Load()
+	if st == nil || !m.node.Synced() || m.node.Leader() == "" || !allLed(*st, m.cfg.Shards) || len(st.Moving) != 0 {
+		return false
+	}
+	for shard := range m.cfg.Shards {
+		if st.ShardLeader[shard] == m.cfg.Self.ID || slices.Contains(st.ShardReplicas[shard], m.cfg.Self.ID) {
+			if err := m.cfg.Store.CheckTenant(router.ShardTenant(engine.DefaultTenant, shard)); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // isCurrent reports whether this node's copy of a shard tenant is in
 // step with the shard's leader: it is the leader, or it is streaming from
 // the leader past the handshake.
@@ -351,25 +373,68 @@ func (m *Member) lookup(name string) (*engine.Engine, error) {
 	return m.cfg.Store.Engine(name)
 }
 
-// shardProgress is how far nodeID's copies of shard have got, summed over
-// tenants: what failover compares to promote the most caught-up replica.
-func (m *Member) shardProgress(shard int, nodeID string) (uint64, bool) {
+// shardPrefixes samples the durable sequence of each tenant independently.
+type prefixRequest struct {
+	Shard  int
+	Leader string
+	Term   uint64
+	Tenant string // empty requests every tenant for promotion
+}
+
+const opReplicaPrefix = "replica-prefix"
+
+func (m *Member) replicaPrefixes(payload []byte) ([]byte, error) {
+	var req prefixRequest
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return nil, err
+	}
+	st := m.state.Load()
+	if st == nil || st.ShardLeader[req.Shard] != req.Leader || st.Terms[req.Shard] != req.Term ||
+		req.Leader == m.cfg.Self.ID || !slices.Contains(st.ShardReplicas[req.Shard], m.cfg.Self.ID) {
+		return nil, errors.New("replica assignment changed")
+	}
+	prefixes := make(map[string]uint64)
+	for tenant := range st.Tenants {
+		if req.Tenant != "" && req.Tenant != tenant {
+			continue
+		}
+		name := router.ShardTenant(tenant, req.Shard)
+		term, ok := m.aligned.Load(name)
+		if !ok || term != req.Term {
+			continue
+		}
+		e, err := m.lookup(name)
+		if err != nil {
+			return nil, err
+		}
+		prefixes[tenant] = e.LastSeq()
+	}
+	return json.Marshal(prefixes)
+}
+
+func (m *Member) queryPrefixes(ctx context.Context, addr string, req prefixRequest) (map[string]uint64, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := m.client.Request(ctx, addr, opReplicaPrefix, payload)
+	if err != nil {
+		return nil, err
+	}
+	var prefixes map[string]uint64
+	return prefixes, json.Unmarshal(reply, &prefixes)
+}
+
+func (m *Member) shardPrefixes(shard int, nodeID string) (map[string]uint64, bool) {
 	st := m.node.State()
 	addr := st.Peers[nodeID].Repl
 	if addr == "" {
-		return 0, false
+		return nil, false
 	}
-	var sum uint64
-	for id := range st.Tenants {
-		ctx, cancel := context.WithTimeout(context.Background(), m.interval)
-		seq, err := m.client.Progress(ctx, addr, router.ShardTenant(id, shard))
-		cancel()
-		if err != nil {
-			return 0, false
-		}
-		sum += seq
-	}
-	return sum, true
+	ctx, cancel := context.WithTimeout(context.Background(), m.interval)
+	defer cancel()
+	prefixes, err := m.queryPrefixes(ctx, addr, prefixRequest{Shard: shard, Leader: st.ShardLeader[shard], Term: st.Terms[shard]})
+	return prefixes, err == nil && len(prefixes) == len(st.Tenants)
 }
 
 // toLeader sends a request to the Raft leader, handling it here if this
@@ -395,8 +460,11 @@ var errNoLeader = errors.New("member: no cluster leader right now; try again")
 // handle answers requests from other nodes: the leader carries them out,
 // any other node passes them on to the leader.
 func (m *Member) handle(ctx context.Context, op string, payload []byte) ([]byte, error) {
-	if op == opFence {
+	switch op {
+	case opFence:
 		return m.fenceLocal(ctx, payload)
+	case opReplicaPrefix:
+		return m.replicaPrefixes(payload)
 	}
 	if m.node.IsLeader() {
 		return m.handleLeader(op, payload)
