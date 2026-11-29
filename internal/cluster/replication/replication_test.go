@@ -371,3 +371,64 @@ func TestTLSFollowAcksAndProgress(t *testing.T) {
 		t.Fatal("plain TCP client got progress from a TLS server")
 	}
 }
+
+// CurrentProgress answers only for a copy the server's Current hook
+// vouches for, and FollowReady says when a follower has passed the
+// handshake.
+func TestCurrentProgressAndReady(t *testing.T) {
+	leader, err := engine.Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leader.Close()
+	for id := range 3 {
+		if err := leader.Insert(uint64(id), []float32{float32(id), 0, 0, 0}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	current := map[string]bool{"in-step": true}
+	srv := &Server{
+		Lookup:  func(string) (*engine.Engine, error) { return leader, nil },
+		Current: func(name string) bool { return current[name] },
+	}
+	go func() { _ = srv.Serve(ctx, ln) }()
+	addr := ln.Addr().String()
+
+	pctx, pcancel := context.WithTimeout(ctx, 2*time.Second)
+	defer pcancel()
+	if seq, err := (Client{}).CurrentProgress(pctx, addr, "in-step"); err != nil || seq != leader.LastSeq() {
+		t.Fatalf("in-step copy: %d, %v; want %d", seq, err, leader.LastSeq())
+	}
+	if _, err := (Client{}).CurrentProgress(pctx, addr, "stale"); err == nil {
+		t.Fatal("a copy the server doesn't vouch for reported progress")
+	}
+	if _, err := (Client{}).Progress(pctx, addr, "stale"); err != nil {
+		t.Fatalf("plain progress: %v", err)
+	}
+
+	follower, err := engine.Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	ready := make(chan uint64, 1)
+	go func() {
+		_ = (Client{}).FollowReady(ctx, addr, "x", follower, func() { ready <- follower.LastSeq() })
+	}()
+	select {
+	case seq := <-ready:
+		// In step means a prefix of the leader's log, not caught up.
+		if seq > leader.LastSeq() {
+			t.Fatalf("ready at seq %d, past the leader's %d", seq, leader.LastSeq())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("FollowReady never called ready")
+	}
+	awaitLen(t, follower, 3, 2*time.Second)
+}

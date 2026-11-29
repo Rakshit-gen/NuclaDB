@@ -11,7 +11,10 @@
 //     bytes of name (a shard's tenant id on a cluster node, or empty for
 //     a listener that serves a single engine). For 'P' the server answers
 //     with the engine's last applied sequence (8 bytes, big-endian) and
-//     closes; the steps below are for 'F'.
+//     closes. 'C' is the same, but for a checked copy: the server
+//     answers only if its Current hook says the copy is in step with the
+//     shard's leader, and otherwise closes without answering. The steps
+//     below are for 'F'.
 //  1. The follower then sends its current sequence number (8
 //     bytes, big-endian; 0 for a brand-new replica), then one byte that is
 //     1 if it still has that record in its WAL, then that record's WAL
@@ -72,6 +75,7 @@ const (
 
 	modeFollow   byte = 'F'
 	modeProgress byte = 'P'
+	modeCurrent  byte = 'C'
 	modeRequest  byte = 'Q'
 
 	maxRequest = 16 << 20
@@ -89,6 +93,9 @@ type Server struct {
 	// OnAck, when set, is called with each sequence a follower of name
 	// reports it has durably applied.
 	OnAck func(name string, seq uint64)
+	// Current, when set, says whether the copy called name is in step
+	// with its leader, for Client.CurrentProgress. Unset, every copy is.
+	Current func(name string) bool
 	// Handle, when set, answers Client.Request calls; the name is the op.
 	Handle func(ctx context.Context, op string, payload []byte) ([]byte, error)
 }
@@ -171,7 +178,19 @@ func readFrame(r io.Reader) ([]byte, error) {
 // Progress asks the server at addr for the last sequence its engine name
 // has applied.
 func (c Client) Progress(ctx context.Context, addr, name string) (uint64, error) {
-	conn, err := c.dial(ctx, addr, modeProgress, name)
+	return c.progress(ctx, addr, name, modeProgress)
+}
+
+// CurrentProgress is Progress for a copy known to be in step with its
+// leader: a replica streaming from the shard's current leader past the
+// handshake, or the leader itself. Any other copy fails, since its
+// sequence may count writes that never reached the leader.
+func (c Client) CurrentProgress(ctx context.Context, addr, name string) (uint64, error) {
+	return c.progress(ctx, addr, name, modeCurrent)
+}
+
+func (c Client) progress(ctx context.Context, addr, name string, mode byte) (uint64, error) {
+	conn, err := c.dial(ctx, addr, mode, name)
 	if err != nil {
 		return 0, err
 	}
@@ -276,7 +295,10 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		return fmt.Errorf("replication: %q: %w", name, err)
 	}
 	switch open[0] {
-	case modeProgress:
+	case modeProgress, modeCurrent:
+		if open[0] == modeCurrent && s.Current != nil && !s.Current(string(name)) {
+			return nil
+		}
 		var buf [8]byte
 		binary.BigEndian.PutUint64(buf[:], e.LastSeq())
 		_, err := conn.Write(buf[:])
@@ -466,6 +488,14 @@ func FollowNamed(ctx context.Context, addr, name string, e *engine.Engine) error
 
 // Follow is FollowNamed through c.
 func (c Client) Follow(ctx context.Context, addr, name string, e *engine.Engine) error {
+	return c.FollowReady(ctx, addr, name, e, nil)
+}
+
+// FollowReady is Follow, calling ready once e is in step with the leader:
+// the handshake has passed (and any snapshot loaded) and the first ack
+// is sent. From then until FollowReady returns, e holds a prefix of the
+// leader's log.
+func (c Client) FollowReady(ctx context.Context, addr, name string, e *engine.Engine, ready func()) error {
 	conn, err := c.dial(ctx, addr, modeFollow, name)
 	if err != nil {
 		return err
@@ -518,6 +548,9 @@ func (c Client) Follow(ctx context.Context, addr, name string, e *engine.Engine)
 	}
 	if err := ack(); err != nil {
 		return fmt.Errorf("replication: ack: %w", err)
+	}
+	if ready != nil {
+		ready()
 	}
 
 	// Apply everything that has already arrived as one batch, so a burst
