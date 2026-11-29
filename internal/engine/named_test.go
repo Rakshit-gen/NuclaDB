@@ -108,3 +108,36 @@ func TestNamedVectors(t *testing.T) {
 		t.Fatalf("NamedVectors = %v", got)
 	}
 }
+
+// Once every vector under a name is deleted, a new size is accepted, as
+// it would be after a restart rebuilds the graphs.
+func TestEmptyNameTakesANewSize(t *testing.T) {
+	e, err := Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	title := func(v ...float32) map[string]string {
+		s, err := EncodeNamed("title", v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{NamedPrefix + "title": s}
+	}
+	main := []float32{1, 0, 0, 0, 0, 0, 0, 0}
+	if err := e.Insert(1, main, title(1, 2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Insert(2, main, title(1, 2, 3)); !errors.Is(err, ErrBadNamedVector) {
+		t.Fatalf("wrong size while the name is in use: %v", err)
+	}
+	if err := e.Delete(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Insert(2, main, title(1, 2, 3)); err != nil {
+		t.Fatalf("new size after the name emptied: %v", err)
+	}
+	if got := e.NamedVectors()["title"]; got != 3 {
+		t.Fatalf("title size %d, want 3", got)
+	}
+}

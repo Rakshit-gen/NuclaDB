@@ -186,6 +186,13 @@ func (e *Engine) setNamed(id uint64, old, md map[string]string) {
 		if _, kept := after[name]; !kept {
 			if g := e.namedGraph(name); g != nil {
 				_ = g.Delete(id)
+				// A name with no vectors left is gone, as it would be
+				// after a rebuild, so its size no longer binds new ones.
+				if g.Len() == 0 {
+					e.namedMu.Lock()
+					delete(e.named, name)
+					e.namedMu.Unlock()
+				}
 			}
 		}
 	}
