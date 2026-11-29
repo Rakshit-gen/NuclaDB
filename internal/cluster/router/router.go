@@ -7,6 +7,7 @@ package router
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"sort"
@@ -275,9 +276,104 @@ func (r *Router) Search(ctx context.Context, query []float32, topK, efSearch int
 	}, r.tenantFor)
 }
 
-// search is Search for a ready request. Each shard gets a copy scoped to
-// its own tenant.
+// rrfK and maxTopK match the server's: a match ranked r-th (from 1) in a
+// list adds 1/(rrfK+r), and no request asks for more than maxTopK.
+const (
+	rrfK    = 60
+	maxTopK = 1000
+)
+
+// search is Search for a ready request. A request with several parts
+// (query vector, text, sparse) runs each part across every shard and
+// fuses the merged lists once here: a shard's own fused score only ranks
+// that shard's matches, so merging those would pick each shard's local
+// winner over a better match elsewhere.
+// Known limit: text scores use each shard's own BM25 statistics, so a
+// text match's score depends a little on which shard holds it.
 func (r *Router) search(ctx context.Context, req *pb.SearchRequest, tenantFor func(shard int) string) ([]Match, error) {
+	var parts []*pb.SearchRequest
+	only := func(set func(p *pb.SearchRequest)) {
+		p := proto.Clone(req).(*pb.SearchRequest)
+		p.Query, p.TextQuery, p.SparseQuery, p.MaxScore = nil, "", nil, nil
+		set(p)
+		parts = append(parts, p)
+	}
+	if len(req.GetQuery()) > 0 {
+		only(func(p *pb.SearchRequest) { p.Query = req.GetQuery() })
+	}
+	if strings.TrimSpace(req.GetTextQuery()) != "" {
+		only(func(p *pb.SearchRequest) { p.TextQuery = req.GetTextQuery() })
+	}
+	if len(req.GetSparseQuery().GetIndices()) > 0 {
+		only(func(p *pb.SearchRequest) { p.SparseQuery = req.GetSparseQuery() })
+	}
+	if len(parts) < 2 {
+		return r.searchShards(ctx, req, tenantFor)
+	}
+
+	topK := int(req.GetTopK())
+	k := int32(min(maxTopK, max(4*topK, 50)))
+	lists := make([][]Match, len(parts))
+	errs := make([]error, len(parts))
+	var wg sync.WaitGroup
+	for i, p := range parts {
+		p.TopK = k
+		wg.Go(func() { lists[i], errs[i] = r.searchShards(ctx, p, tenantFor) })
+	}
+	wg.Wait()
+	var partial error
+	for _, err := range errs {
+		var pe *PartialError
+		if err != nil && !errors.As(err, &pe) {
+			return nil, err
+		}
+		if err != nil {
+			partial = err
+		}
+	}
+	out := fuse(lists, topK)
+	if req.MaxScore != nil {
+		for i, m := range out {
+			if m.Score > req.GetMaxScore() {
+				out = out[:i]
+				break
+			}
+		}
+	}
+	return out, partial
+}
+
+// fuse merges best-first lists by reciprocal rank fusion, scored as minus
+// the fused score so lower is better, as everywhere else.
+func fuse(lists [][]Match, topK int) []Match {
+	score := map[uint64]float64{}
+	first := map[uint64]Match{}
+	for _, list := range lists {
+		for rank, m := range list {
+			score[m.ID] += 1 / float64(rrfK+rank+1)
+			if _, ok := first[m.ID]; !ok {
+				first[m.ID] = m
+			}
+		}
+	}
+	out := make([]Match, 0, len(score))
+	for id, sc := range score {
+		m := first[id]
+		m.Score = float32(-sc)
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score < out[j].Score
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out[:min(topK, len(out))]
+}
+
+// searchShards runs req on every shard, each copy scoped to the shard's
+// tenant, and merges the results by score.
+func (r *Router) searchShards(ctx context.Context, req *pb.SearchRequest, tenantFor func(shard int) string) ([]Match, error) {
 	numShards := r.resolver.NumShards()
 	if numShards <= 0 {
 		return nil, fmt.Errorf("router: resolver returned invalid shard count %d", numShards)
