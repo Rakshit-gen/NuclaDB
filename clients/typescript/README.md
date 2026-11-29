@@ -77,11 +77,35 @@ new Client(url, {
 });
 ```
 
-Failures throw `NucladbError` with the server's `code` (`NOT_FOUND`,
-`INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, and so on) and the HTTP
-`status`. A server that can't be reached gives `UNAVAILABLE` and 503.
-The client refuses to send an API key over plain `http://` to a host
-that isn't local, unless you pass `allowInsecure: true`.
+Failures throw a subclass of `NucladbError`, which carries the server's
+`code` and the HTTP `status`:
+
+| Class | Code | Means |
+|---|---|---|
+| `InvalidArgumentError` | `INVALID_ARGUMENT` | malformed request: wrong vector size, bad filter |
+| `NotFoundError` | `NOT_FOUND` | no such tenant, id or key |
+| `AlreadyExistsError` | `ALREADY_EXISTS` | |
+| `UnauthenticatedError` | `UNAUTHENTICATED` | no API key, or an unknown one |
+| `PermissionDeniedError` | `PERMISSION_DENIED` | the key doesn't cover this tenant |
+| `FailedPreconditionError` | `FAILED_PRECONDITION` | the tenant can't take this now; retrying won't help |
+| `QuotaExceededError` | `FAILED_PRECONDITION` | the tenant is at `maxVectors` (a `FailedPreconditionError`) |
+| `RateLimitedError` | `RESOURCE_EXHAUSTED` | over `maxQps` after every retry |
+| `UnavailableError` | `UNAVAILABLE` | server unreachable (status 503); a write may or may not have landed, and retrying is safe |
+
+```ts
+try {
+  await db.insert({ id: "1", values: [0.1, 0.2, 0.3] });
+} catch (e) {
+  if (e instanceof QuotaExceededError) { /* delete vectors or raise the quota */ }
+}
+```
+
+## TLS and API keys
+
+Use an `https://` URL for TLS. On Node, trust a private CA with
+`NODE_EXTRA_CA_CERTS=ca.pem`. The client refuses to send an API key
+over plain `http://` to a host that isn't local, unless you pass
+`allowInsecure: true`.
 
 ## Tests
 

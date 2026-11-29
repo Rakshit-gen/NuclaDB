@@ -12,7 +12,9 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "engines": {
     "node": ">=18"
   },
@@ -23,9 +25,20 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test test/"
+    "test": "npm run build && node --test test/",
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
     "typescript": "^5.6.0"
-  }
+  },
+  "keywords": [
+    "vector database",
+    "vector search",
+    "embeddings",
+    "hnsw",
+    "bm25",
+    "hybrid search",
+    "rag"
+  ],
+  "homepage": "https://github.com/Rakshit-gen/NuclaDB/tree/main/clients/typescript"
 }

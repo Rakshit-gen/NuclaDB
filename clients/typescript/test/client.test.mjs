@@ -5,30 +5,45 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, NucladbError } from "../dist/index.js";
+import {
+  Client, NucladbError, InvalidArgumentError, FailedPreconditionError, QuotaExceededError, UnavailableError,
+  PermissionDeniedError, UnauthenticatedError,
+} from "../dist/index.js";
+import { randomBytes } from "node:crypto";
 
 const port = 18300 + Math.floor(Math.random() * 500);
 const url = `http://127.0.0.1:${port}`;
-let server, dir;
+const servers = [];
+let dir;
 
-before(async () => {
-  dir = mkdtempSync(join(tmpdir(), "nucladb-ts-"));
-  server = spawn(process.env.NUCLADB_BIN || "nucladbd", [
-    "-data-dir", join(dir, "data"),
+async function startServer(port, env = {}) {
+  const server = spawn(process.env.NUCLADB_BIN || "nucladbd", [
+    "-data-dir", join(dir, `data-${port}`),
     "-http-addr", `127.0.0.1:${port}`,
     "-grpc-addr", `127.0.0.1:${port + 1000}`,
-  ], { stdio: "ignore" });
+  ], { stdio: "ignore", env: { ...process.env, ...env } });
+  servers.push(server);
   for (let i = 0; i < 100; i++) {
     try {
-      if ((await fetch(url + "/healthz")).ok) return;
+      if ((await fetch(`http://127.0.0.1:${port}/healthz`)).ok) return;
     } catch {}
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error("nucladbd didn't start");
+}
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), "nucladb-ts-"));
+  await startServer(port);
 });
 
-after(() => {
-  server?.kill();
+after(async () => {
+  // A stopped server writes a final snapshot; wait for it before cleaning up.
+  await Promise.all(servers.map((s) => new Promise((r) => {
+    if (s.exitCode !== null) return r();
+    s.once("exit", r);
+    s.kill();
+  })));
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -101,12 +116,41 @@ test("tenants and errors", async () => {
   assert.equal((await db.listTenants()).find((t) => t.tenantId === "ts").maxVectors, 5);
 
   await assert.rejects(new Client(url, { tenantId: "ts" }).search([1, 2, 3]), (e) =>
-    e instanceof NucladbError && e.code === "INVALID_ARGUMENT" && e.status === 400);
-  await assert.rejects(db.createKey(), (e) => e.code === "FAILED_PRECONDITION");
-  await assert.rejects(new Client("http://127.0.0.1:1").count(), (e) => e.code === "UNAVAILABLE");
+    e instanceof InvalidArgumentError && e instanceof NucladbError && e.code === "INVALID_ARGUMENT" &&
+    e.status === 400 && e.name === "InvalidArgumentError");
+  await assert.rejects(db.createKey(), FailedPreconditionError);
+  await assert.rejects(new Client("http://127.0.0.1:1").count(), UnavailableError);
+  // A full tenant is its own error: retrying won't help.
+  const full = new Client(url, { tenantId: "full" });
+  await full.createTenant("full", { dim: 2, maxVectors: 1 });
+  await full.insert({ id: "1", values: [1, 0] });
+  await assert.rejects(full.insert({ id: "2", values: [0, 1] }), QuotaExceededError);
   assert.throws(() => new Client("http://example.com", { apiKey: "k" }), /without TLS/);
   new Client("https://example.com", { apiKey: "k" });
 
   await db.deleteTenant("ts");
   assert.equal((await db.listTenants()).some((t) => t.tenantId === "ts"), false);
+});
+
+test("API keys", async () => {
+  const keyPort = port + 1;
+  const admin = randomBytes(16).toString("hex"); // made per run, not a real key
+  await startServer(keyPort, { NUCLADB_API_KEY: admin });
+  const keyed = `http://127.0.0.1:${keyPort}`;
+
+  await assert.rejects(new Client(keyed).count(), UnauthenticatedError);
+  const db = new Client(keyed, { apiKey: admin });
+  await db.createTenant("a", { dim: 2 });
+  await db.createTenant("b", { dim: 2 });
+
+  const { key, info } = await db.createKey({ name: "app", tenants: ["a"] });
+  assert.deepEqual(info.tenants, ["a"]);
+  assert.ok((await db.listKeys()).some((k) => k.id === info.id));
+
+  const scoped = new Client(keyed, { apiKey: key, tenantId: "a" });
+  await scoped.insert({ id: "1", values: [1, 0] });
+  await assert.rejects(new Client(keyed, { apiKey: key, tenantId: "b" }).count(), PermissionDeniedError);
+
+  await db.revokeKey(info.id);
+  await assert.rejects(scoped.count(), UnauthenticatedError);
 });

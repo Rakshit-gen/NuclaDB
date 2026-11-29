@@ -127,8 +127,47 @@ export class NucladbError extends Error {
     readonly status: number,
   ) {
     super(message);
-    this.name = "NucladbError";
+    this.name = new.target.name;
   }
+}
+
+/** The request was malformed: wrong vector size, bad filter, and so on. */
+export class InvalidArgumentError extends NucladbError {}
+/** The tenant, id or key doesn't exist. */
+export class NotFoundError extends NucladbError {}
+export class AlreadyExistsError extends NucladbError {}
+/** No API key, or one the server doesn't know. */
+export class UnauthenticatedError extends NucladbError {}
+/** The key doesn't cover this tenant, or isn't an admin key. */
+export class PermissionDeniedError extends NucladbError {}
+/** The tenant can't take this request in its current state; retrying won't help. */
+export class FailedPreconditionError extends NucladbError {}
+/** The tenant is at its maxVectors; delete vectors or raise the quota. */
+export class QuotaExceededError extends FailedPreconditionError {}
+/** The tenant is over its maxQps and the client ran out of retries. */
+export class RateLimitedError extends NucladbError {}
+/**
+ * The server, or the part of a cluster holding the data, can't be reached.
+ * A write's outcome is unknown; upserts are idempotent, so retrying is safe.
+ */
+export class UnavailableError extends NucladbError {}
+
+const byCode: Record<string, typeof NucladbError> = {
+  INVALID_ARGUMENT: InvalidArgumentError,
+  NOT_FOUND: NotFoundError,
+  ALREADY_EXISTS: AlreadyExistsError,
+  UNAUTHENTICATED: UnauthenticatedError,
+  PERMISSION_DENIED: PermissionDeniedError,
+  FAILED_PRECONDITION: FailedPreconditionError,
+  RESOURCE_EXHAUSTED: RateLimitedError,
+  UNAVAILABLE: UnavailableError,
+};
+
+/** The NucladbError subclass for a server error code. */
+export function errorFor(code: string, message: string, status: number): NucladbError {
+  let cls = byCode[code] ?? NucladbError;
+  if (cls === FailedPreconditionError && message.includes("quota")) cls = QuotaExceededError;
+  return new cls(message, code, status);
 }
 
 const httpCodes: Record<number, string> = {
@@ -245,7 +284,7 @@ export class Client {
       const resp = await this.call("GET", "/v1/vectors/" + encodeURIComponent(id), undefined, this.tenant());
       return stored(resp.vector as Body);
     } catch (e) {
-      if (e instanceof NucladbError && e.code === "NOT_FOUND" && !e.message.includes("tenant not found")) {
+      if (e instanceof NotFoundError && !e.message.includes("tenant not found")) {
         return null;
       }
       throw e;
@@ -391,7 +430,7 @@ export class Client {
           signal: AbortSignal.timeout(this.timeoutMs),
         });
       } catch (e) {
-        throw new NucladbError(`can't reach ${this.url}: ${(e as Error).message}`, "UNAVAILABLE", 503);
+        throw errorFor("UNAVAILABLE", `can't reach ${this.url}: ${(e as Error).message}`, 503);
       }
       const text = await resp.text();
       if (resp.ok) {
@@ -413,7 +452,7 @@ export class Client {
       } catch {
         // not JSON: keep the raw text
       }
-      throw new NucladbError(message, code || httpCodes[resp.status] || "UNKNOWN", resp.status);
+      throw errorFor(code || httpCodes[resp.status] || "UNKNOWN", message, resp.status);
     }
   }
 }
