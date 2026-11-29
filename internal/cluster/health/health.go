@@ -9,6 +9,7 @@ package health
 
 import (
 	"context"
+	"log"
 	"maps"
 	"sync"
 	"time"
@@ -125,6 +126,9 @@ func (c *Checker) tick(ctx context.Context) {
 		id := r.id
 		c.mu.Lock()
 		if r.err == nil {
+			if c.failures[id] >= c.failureThreshold {
+				log.Printf("health: %s answers again", id)
+			}
 			delete(c.failures, id)
 			delete(c.failedOver, id)
 			c.mu.Unlock()
@@ -133,6 +137,9 @@ func (c *Checker) tick(ctx context.Context) {
 		c.failures[id]++
 		n := c.failures[id]
 		c.mu.Unlock()
+		if n == c.failureThreshold {
+			log.Printf("health: %s missed %d checks in a row (%v); failing over the shards it leads", id, n, r.err)
+		}
 		switch {
 		case n >= c.evictThreshold:
 			if err := c.cluster.Leave(id, c.probeTimeout); err == nil {
@@ -144,6 +151,8 @@ func (c *Checker) tick(ctx context.Context) {
 		case n >= c.failureThreshold && !c.failedOver[id]:
 			if err := c.cluster.FailoverNode(id, c.isDown); err == nil {
 				c.failedOver[id] = true
+			} else {
+				log.Printf("health: failing over %s: %v", id, err)
 			}
 		}
 	}
