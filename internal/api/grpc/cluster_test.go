@@ -126,3 +126,33 @@ func TestServeCluster(t *testing.T) {
 		t.Fatalf("list should go to the cluster: %v", err)
 	}
 }
+
+func TestExpensiveSearchReservationKeepsLightAdmissionAvailable(t *testing.T) {
+	s := New(nil)
+	s.heavyActive = make(chan struct{}, 1)
+	releaseHeavy, err := s.admitHeavySearch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseHeavy()
+
+	if !expensiveSearch(&pb.SearchRequest{TextQuery: "common", TopK: 10}) ||
+		!expensiveSearch(&pb.SearchRequest{EfSearch: 1024, TopK: 10}) ||
+		expensiveSearch(&pb.SearchRequest{EfSearch: 64, TopK: 10}) {
+		t.Fatal("unexpected classification of the benchmark queries")
+	}
+	releaseLight, err := s.admitSearch("light", false)
+	if err != nil {
+		t.Fatalf("heavy work blocked light admission: %v", err)
+	}
+	releaseLight()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.admitHeavySearch(ctx); status.Code(err) != codes.Canceled {
+		t.Fatalf("cancelled queue entry: got %v", err)
+	}
+	if len(s.heavyPending) != 0 {
+		t.Fatal("cancelled request leaked a queue position")
+	}
+}

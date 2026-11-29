@@ -11,6 +11,7 @@ import (
 	"log"
 	"maps"
 	"math"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +43,8 @@ type Server struct {
 
 	searchMu       sync.Mutex
 	searchActive   [2]int
+	heavyActive    chan struct{}
+	heavyPending   chan struct{}
 	searchByTenant map[searchSlot]int
 }
 
@@ -156,7 +159,11 @@ func (s *Server) KnownKey(ctx context.Context) error {
 
 // New wraps store as a gRPC service.
 func New(store *engine.Store) *Server {
-	return &Server{store: store}
+	return &Server{
+		store:        store,
+		heavyActive:  make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2)),
+		heavyPending: make(chan struct{}, 128),
+	}
 }
 
 var metricNames = map[pb.DistanceMetric]string{
@@ -476,6 +483,37 @@ type searchSlot struct {
 	tier   int
 }
 
+// Classify expensive local work before entering the search engine.
+// The expensive lane uses at most half the configured CPU parallelism.
+func expensiveSearch(req *pb.SearchRequest) bool {
+	return req.GetEfSearch() > 128 || req.GetTopK() > 32 ||
+		strings.TrimSpace(req.GetTextQuery()) != "" || len(req.GetSparseQuery().GetIndices()) > 0
+}
+
+func (s *Server) admitHeavySearch(ctx context.Context) (func(), error) {
+	select {
+	case s.heavyPending <- struct{}{}:
+	default:
+		return nil, status.Error(codes.ResourceExhausted, "expensive search queue is full")
+	}
+	defer func() { <-s.heavyPending }()
+
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case s.heavyActive <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-s.heavyActive
+			return nil, status.FromContextError(err).Err()
+		}
+		return func() { <-s.heavyActive }, nil
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	case <-timer.C:
+		return nil, status.Error(codes.ResourceExhausted, "expensive search queue wait exceeded one second")
+	}
+}
+
 // admitSearch bounds local execution and routed fan-out independently.
 // Rejecting immediately also keeps routed calls from waiting on each other.
 func (s *Server) admitSearch(tenant string, routed bool) (func(), error) {
@@ -560,6 +598,13 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		return nil, err
 	}
 	routed := s.routed(req.GetTenantId())
+	if !routed && expensiveSearch(req) {
+		releaseHeavy, err := s.admitHeavySearch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer releaseHeavy()
+	}
 	releaseSearch, err := s.admitSearch(req.GetTenantId(), routed)
 	if err != nil {
 		return nil, err

@@ -16,6 +16,7 @@ import (
 	"github.com/Rakshit-gen/nucladb/internal/cluster/raft"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/router"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
+	"github.com/Rakshit-gen/nucladb/internal/telemetry"
 )
 
 // shardQuota is a tenant's quota for one shard. Vectors spread evenly by
@@ -316,11 +317,13 @@ func (m *Member) confirmShardLeader(ctx context.Context, tenantID string) error 
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
 	defer cancel()
+	start := time.Now()
 	_, err := m.toLeader(ctx, "confirm-shard-leader", struct {
 		Shard int
 		Node  string
 		Epoch uint64
 	}{shard, m.cfg.Self.ID, st.Epochs[shard]})
+	telemetry.ObserveSince(telemetry.LeaderFence, start)
 	if err != nil {
 		return status.Errorf(codes.Unavailable, "cannot establish leadership of shard %d: %v", shard, err)
 	}
@@ -368,7 +371,10 @@ func (m *Member) confirmed(ctx context.Context, tenantID, msg string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
 	defer cancel()
-	if !m.acks.wait(ctx, tenantID, seq) {
+	start := time.Now()
+	acked := m.acks.wait(ctx, tenantID, seq)
+	telemetry.ObserveSince(telemetry.ReplicaWait, start)
+	if !acked {
 		return status.Errorf(codes.Unavailable, msg, shard, m.cfg.AckTimeout)
 	}
 	for _, replica := range st.ShardReplicas[shard] {
@@ -376,16 +382,20 @@ func (m *Member) confirmed(ctx context.Context, tenantID, msg string) error {
 			continue
 		}
 		probe, stop := context.WithTimeout(ctx, m.interval)
+		start = time.Now()
 		prefixes, err := m.queryPrefixes(probe, st.Peers[replica].Repl, prefixRequest{
 			Shard: shard, Leader: m.cfg.Self.ID, Term: st.Terms[shard], Tenant: tenant,
 		})
+		telemetry.ObserveSince(telemetry.FollowerProof, start)
 		stop()
 		if err != nil || prefixes[tenant] < seq {
 			continue
 		}
+		start = time.Now()
 		_, err = m.toLeader(ctx, "commit-shard", shardCommit{
 			Shard: shard, Leader: m.cfg.Self.ID, Replica: replica, Tenant: tenant, Epoch: st.Epochs[shard], Seq: seq,
 		})
+		telemetry.ObserveSince(telemetry.RaftCommit, start)
 		if err == nil {
 			return nil
 		}

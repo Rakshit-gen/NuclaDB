@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/raft"
@@ -21,6 +22,7 @@ type Node struct {
 	snaps raft.SnapshotStore
 
 	proposeTimeout time.Duration
+	barrierApplied atomic.Uint64
 }
 
 // Deps bundles the raft.NewRaft dependencies so callers can supply either
@@ -66,6 +68,8 @@ func New(id string, deps Deps) (*Node, error) {
 	cfg.ElectionTimeout = pick(t.Election, 100*time.Millisecond)
 	cfg.LeaderLeaseTimeout = pick(t.LeaderLease, 50*time.Millisecond)
 	cfg.CommitTimeout = pick(t.Commit, 10*time.Millisecond)
+	// Persist concurrent proposals together. Each caller still waits for its own FSM result.
+	cfg.BatchApplyCh = true
 
 	fsm := newFSM()
 	r, err := raft.NewRaft(cfg, fsm, deps.Logs, deps.Stable, deps.Snapshots, deps.Transport)
@@ -114,25 +118,53 @@ func (n *Node) IsLeader() bool {
 	return n.raft.State() == raft.Leader
 }
 
-// State returns the FSM's current topology. Safe to call on any node.
-// ConfirmLeadership checks the Raft quorum. A committed entry from this
-// term establishes the read barrier once the FSM has applied through it.
-// A newly elected or lagging leader uses Raft's explicit barrier.
+// ConfirmLeadership checks the Raft quorum and verifies that the FSM has
+// applied every topology command through the observed commit index.
 func (n *Node) ConfirmLeadership() error {
 	term := n.raft.CurrentTerm()
 	if err := n.raft.VerifyLeader().Error(); err != nil {
 		return err
 	}
 	commit := n.raft.CommitIndex()
-	if term == n.raft.CurrentTerm() && n.fsm.appliedIndex() >= commit {
-		var entry raft.Log
-		if err := n.logs.GetLog(commit, &entry); err == nil && entry.Term == term {
-			return nil
-		}
+	if n.commandsApplied(commit, term) && term == n.raft.CurrentTerm() {
+		return nil
 	}
-	return n.raft.Barrier(n.proposeTimeout).Error()
+	if err := n.raft.Barrier(n.proposeTimeout).Error(); err != nil {
+		return err
+	}
+	// The completed barrier covers at least the index sampled before it.
+	for old := n.barrierApplied.Load(); old < commit && !n.barrierApplied.CompareAndSwap(old, commit); old = n.barrierApplied.Load() {
+	}
+	return nil
 }
 
+// The FSM's index advances on commands only. A committed no-op, barrier,
+// or Raft configuration entry does not change the shard topology.
+func (n *Node) commandsApplied(commit, term uint64) bool {
+	var entry raft.Log
+	if err := n.logs.GetLog(commit, &entry); err != nil || entry.Term != term {
+		return false
+	}
+	applied := max(n.fsm.appliedIndex(), n.barrierApplied.Load())
+	for index := commit; index > applied; index-- {
+		if commit-index >= 32 {
+			return false
+		}
+		if index != commit {
+			if err := n.logs.GetLog(index, &entry); err != nil {
+				return false
+			}
+		}
+		switch entry.Type {
+		case raft.LogNoop, raft.LogBarrier, raft.LogConfiguration:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// State returns the FSM's current topology. Safe to call on any node.
 func (n *Node) State() State {
 	return n.fsm.State()
 }
@@ -203,6 +235,18 @@ func (n *Node) SetDraining(nodeID string, draining bool) error {
 		flag = "1"
 	}
 	return n.propose(Command{Op: OpSetDraining, NodeID: nodeID, Addr: flag})
+}
+
+// HasOtherMove checks the latest applied fences before starting a new hold.
+func (n *Node) HasOtherMove(shard int) bool {
+	n.fsm.mu.RLock()
+	defer n.fsm.mu.RUnlock()
+	for id, target := range n.fsm.state.Moving {
+		if id != shard && target != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // SetMoving marks shardID as being handed to nodeID; "" clears it.

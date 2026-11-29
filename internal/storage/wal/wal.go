@@ -34,6 +34,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/Rakshit-gen/nucladb/internal/telemetry"
 )
 
 // Op identifies the kind of operation a Record represents.
@@ -159,12 +161,19 @@ func (w *Writer) syncLoop(d time.Duration, stop <-chan struct{}) {
 
 // syncLocked makes what was just written durable, or in interval mode
 // leaves that to syncLoop.
-func (w *Writer) syncLocked() error {
+func (w *Writer) syncLocked(replica bool) error {
 	if w.interval > 0 {
 		w.dirty = true
 		return nil
 	}
-	return w.f.Sync()
+	start := time.Now()
+	err := w.f.Sync()
+	observer := telemetry.WALSync
+	if replica {
+		observer = telemetry.FollowerWALSync
+	}
+	telemetry.ObserveSince(observer, start)
+	return err
 }
 
 // ErrWriterFailed means a previous append had an ambiguous I/O result. The
@@ -290,7 +299,7 @@ func (w *Writer) AppendWithExtra(op Op, id uint64, vector []float32, extra []byt
 	if _, err := w.f.Write(buf); err != nil {
 		return 0, w.failLocked(err)
 	}
-	if err := w.syncLocked(); err != nil {
+	if err := w.syncLocked(false); err != nil {
 		return 0, w.failLocked(err)
 	}
 	w.nextSeq++
@@ -329,7 +338,7 @@ func (w *Writer) AppendRecords(recs []Record) error {
 	if _, err := w.f.Write(buf); err != nil {
 		return w.failLocked(err)
 	}
-	if err := w.syncLocked(); err != nil {
+	if err := w.syncLocked(true); err != nil {
 		return w.failLocked(err)
 	}
 	w.nextSeq = next
@@ -371,7 +380,7 @@ func (w *Writer) AppendBatch(items []Record) ([]uint64, error) {
 	if _, err := w.f.Write(buf); err != nil {
 		return nil, w.failLocked(err)
 	}
-	if err := w.syncLocked(); err != nil {
+	if err := w.syncLocked(false); err != nil {
 		return nil, w.failLocked(err)
 	}
 	w.nextSeq = nextSeq

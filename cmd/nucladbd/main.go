@@ -189,6 +189,7 @@ func main() {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	metrics := telemetry.NewMetrics(registry)
+	telemetry.RegisterWriteStages(registry)
 
 	store, err := engine.OpenStore(*dataDir, hnsw.Config{
 		Dim:            *dim,

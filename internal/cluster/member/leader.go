@@ -210,7 +210,7 @@ func (m *Member) converge(ctx context.Context) error {
 			return fmt.Errorf("shard %d: %w", shard, err)
 		}
 	}
-	return m.removeDrained(st)
+	return m.removeDrained(m.node.State())
 }
 
 func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, desired []string, failures map[string]int) error {
@@ -260,6 +260,11 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 	// 2. Hand leadership over: hold writes, wait until the new leader has
 	// everything the old one has, then switch.
 	if target := desired[0]; target != leader {
+		if st.Moving[shard] == leader {
+			// The previous plan fenced replica removal. The new plan
+			// needs a leadership transfer, so release that hold first.
+			return m.node.SetMoving(shard, "")
+		}
 		// Not to a node that is failing health checks: the move holds the
 		// shard's writes until the target catches up, which a dead node
 		// never does. It moves once the node answers again.
@@ -280,10 +285,8 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 			}
 			// One shard at a time: each hold waits on its own fence, and
 			// holds started together would wait on each other's turn.
-			for other, to := range st.Moving {
-				if other != shard && to != "" {
-					return nil
-				}
+			if m.node.HasOtherMove(shard) {
+				return nil
 			}
 			return m.node.SetMoving(shard, target)
 		}
@@ -332,7 +335,7 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 		return nil
 	}
 	if st.Moving[shard] != leader {
-		if len(st.Moving) != 0 {
+		if m.node.HasOtherMove(shard) {
 			return nil
 		}
 		lead, ok := m.progress(st, shard, leader)

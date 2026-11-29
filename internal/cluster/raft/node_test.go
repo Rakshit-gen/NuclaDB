@@ -287,3 +287,34 @@ func TestCommittedPrefixesFencePromotionAndStaleAcknowledgement(t *testing.T) {
 		t.Fatalf("wrong state after promotion: %+v", st)
 	}
 }
+
+func TestCommandsAppliedSkipsOnlyNonTopologyEntries(t *testing.T) {
+	logs := raft.NewInmemStore()
+	n := &Node{logs: logs, fsm: newFSM()}
+	for _, entry := range []*raft.Log{
+		{Index: 1, Term: 1, Type: raft.LogNoop},
+		{Index: 2, Term: 2, Type: raft.LogCommand, Data: []byte(`{"op":"add_node","node_id":"n1"}`)},
+		{Index: 3, Term: 2, Type: raft.LogNoop},
+		{Index: 4, Term: 2, Type: raft.LogBarrier},
+	} {
+		if err := logs.StoreLog(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n.commandsApplied(4, 2) {
+		t.Fatal("skipped an unapplied topology command")
+	}
+	var command raft.Log
+	if err := logs.GetLog(2, &command); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.fsm.Apply(&command); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !n.commandsApplied(4, 2) {
+		t.Fatal("non-topology entries prevented the fast fence")
+	}
+	if n.commandsApplied(4, 3) {
+		t.Fatal("an entry from a previous term established the fence")
+	}
+}
