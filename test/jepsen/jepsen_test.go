@@ -14,6 +14,7 @@ package jepsen
 import (
 	"context"
 	"maps"
+	"math"
 	"math/rand"
 	"net"
 	"sync"
@@ -367,6 +368,12 @@ func runOn(storeFor func(client int) store, numClients int, duration time.Durati
 				}
 				ret := time.Now().UnixNano()
 				cancel()
+				if output.err {
+					// A write that failed may still land later: it can be
+					// applied after the client gave up. Like Jepsen's
+					// indeterminate ops, it stays open to the end.
+					ret = math.MaxInt64
+				}
 
 				if record {
 					mu.Lock()
