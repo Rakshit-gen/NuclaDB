@@ -1,0 +1,41 @@
+name: fuzz
+
+# Each fuzz target runs briefly on pull requests and longer every night.
+# A failing input is uploaded; add it under testdata/fuzz in the package
+# so it stays a regression test.
+on:
+  pull_request:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { name: FuzzDecodePayload, pkg: ./internal/storage/wal }
+          - { name: FuzzRecordRoundTrip, pkg: ./internal/storage/wal }
+          - { name: FuzzSparse, pkg: ./internal/engine }
+          - { name: FuzzParseID, pkg: ./internal/engine }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: fuzz
+        env:
+          FUZZTIME: ${{ github.event_name == 'pull_request' && '30s' || '10m' }}
+        run: go test -run '^$' -fuzz "^${{ matrix.target.name }}\$" -fuzztime "$FUZZTIME" ${{ matrix.target.pkg }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target.name }}
+          path: "**/testdata/fuzz/${{ matrix.target.name }}/*"
