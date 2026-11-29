@@ -88,11 +88,31 @@ func runGet(addr string, args []string) error {
 		}
 		v := resp.GetVector()
 		if *jsonOut {
-			return printJSON(map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": engine.Metadata(v.GetMetadata())})
+			return printJSON(vectorJSON(v))
 		}
 		printVector(v)
 		return nil
 	})
+}
+
+// vectorJSON is v for -json output, with text, sparse and named vectors
+// only when set.
+func vectorJSON(v *pb.Vector) map[string]any {
+	out := map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": engine.Metadata(v.GetMetadata())}
+	if v.GetText() != "" {
+		out["text"] = v.GetText()
+	}
+	if sv := v.GetSparse(); sv != nil {
+		out["sparse"] = map[string]any{"indices": sv.GetIndices(), "values": sv.GetValues()}
+	}
+	if len(v.GetNamedVectors()) > 0 {
+		named := map[string][]float32{}
+		for name, nv := range v.GetNamedVectors() {
+			named[name] = nv.GetValues()
+		}
+		out["named_vectors"] = named
+	}
+	return out
 }
 
 func printVector(v *pb.Vector) {
@@ -119,7 +139,7 @@ func getMany(addr string, ids []string, tenant string, jsonOut bool) error {
 		if jsonOut {
 			vecs := make([]map[string]any, 0, len(resp.GetVectors()))
 			for _, v := range resp.GetVectors() {
-				vecs = append(vecs, map[string]any{"id": v.GetId(), "values": v.GetValues(), "metadata": engine.Metadata(v.GetMetadata())})
+				vecs = append(vecs, vectorJSON(v))
 			}
 			return printJSON(map[string]any{"vectors": vecs, "missing": append([]string{}, resp.GetMissing()...)})
 		}
