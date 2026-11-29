@@ -83,5 +83,43 @@ jobs:
           persist-credentials: false
       - name: build image
         run: docker build -t nucladb:ci .
-      - name: image starts
-        run: docker run --rm --entrypoint nucladbd nucladb:ci -version
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: 5cd9dcfaaf6b07759ce5e493efa732a583aa32ea # v0.5.2
+          path: .ci-baseline
+          persist-credentials: false
+      - name: persistent startup, upgrade, and rollback
+        run: |
+          docker build -t nucladb:baseline .ci-baseline
+          docker volume create nucladb-ci
+          start() {
+            docker run -d --name nucladb-ci -e NUCLADB_API_KEY=ci-test \
+              -p 127.0.0.1:18080:8080 -v nucladb-ci:/data \
+              "$1" -dim=2 -metric=l2
+            curl --fail --retry 20 --retry-all-errors --retry-delay 1 \
+              "http://127.0.0.1:18080/$2"
+          }
+          stop() {
+            docker stop nucladb-ci
+            docker rm nucladb-ci
+          }
+          insert() {
+            jq -nc --arg id "$1" '{id:$id,values:[1,2]}' |
+              curl --fail -H 'Authorization: Bearer ci-test' -H 'Content-Type: application/json' \
+                -d @- http://127.0.0.1:18080/v1/vectors
+          }
+          get() {
+            curl --fail -H 'Authorization: Bearer ci-test' \
+              "http://127.0.0.1:18080/v1/vectors/$1" | jq -e --arg id "$1" '.vector.id == $id'
+          }
+          trap 'docker logs nucladb-ci; docker rm -f nucladb-ci; docker volume rm nucladb-ci' EXIT
+          start nucladb:baseline healthz
+          insert before-upgrade
+          stop
+          start nucladb:ci readyz
+          get before-upgrade
+          insert after-upgrade
+          stop
+          start nucladb:baseline healthz
+          get before-upgrade
+          get after-upgrade

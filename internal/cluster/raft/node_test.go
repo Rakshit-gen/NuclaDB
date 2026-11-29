@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -236,5 +237,53 @@ func TestNewAppliesTimeouts(t *testing.T) {
 	// rather than run with it.
 	if _, err := New("bad", deps(Timeouts{LeaderLease: time.Second})); err == nil {
 		t.Fatal("New with lease > heartbeat: got nil error")
+	}
+}
+
+func TestCommittedPrefixesFencePromotionAndStaleAcknowledgement(t *testing.T) {
+	f := newFSM()
+	var index uint64
+	apply := func(cmd Command) error {
+		t.Helper()
+		index++
+		data, err := json.Marshal(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := f.Apply(&raft.Log{Index: index, Data: data})
+		if result == nil {
+			return nil
+		}
+		return result.(error)
+	}
+	for _, cmd := range []Command{
+		{Op: OpSetTenant, Tenant: &TenantSpec{ID: "a"}},
+		{Op: OpSetTenant, Tenant: &TenantSpec{ID: "b"}},
+		{Op: OpSetShardLeader, NodeID: "leader"},
+		{Op: OpAddShardReplica, NodeID: "replica"},
+	} {
+		if err := apply(cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	epoch := f.State().Epochs[0]
+	commit := Command{Op: OpCommitShard, NodeID: "leader", Replica: "replica", Epoch: epoch, Prefixes: map[string]uint64{"a": 10}}
+	if err := apply(commit); err != nil {
+		t.Fatal(err)
+	}
+	promotion := Command{Op: OpPromoteShard, NodeID: "replica", Epoch: epoch, Prefixes: map[string]uint64{"a": 9, "b": 100}}
+	if err := apply(promotion); err == nil {
+		t.Fatal("promoted a candidate with a missing committed prefix")
+	}
+	promotion.Prefixes["a"] = 10
+	if err := apply(promotion); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(commit); err == nil {
+		t.Fatal("accepted a commit after the previous leader was fenced")
+	}
+	st := f.State()
+	if st.ShardLeader[0] != "replica" || st.Committed[0]["a"] != 10 {
+		t.Fatalf("wrong state after promotion: %+v", st)
 	}
 }

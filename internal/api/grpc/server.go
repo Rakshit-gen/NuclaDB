@@ -39,6 +39,10 @@ type Server struct {
 	requireTenant bool // refuse data calls with an empty tenant_id
 
 	cluster Cluster // nil: single node
+
+	searchMu       sync.Mutex
+	searchActive   [2]int
+	searchByTenant map[searchSlot]int
 }
 
 // Cluster is what a cluster node hands the server (see
@@ -56,11 +60,11 @@ type Cluster interface {
 	// so a shard handover can wait out writes already admitted.
 	// AfterWrite returns once the write is replicated as far as the
 	// cluster requires.
-	BeforeWrite(tenantID string) (done func(), err error)
+	BeforeWrite(ctx context.Context, tenantID string) (done func(), err error)
 	AfterWrite(ctx context.Context, tenantID string) error
 	// BeforeRead refuses a read of a shard tenant this node doesn't lead
 	// and returns once the read can't see a write the cluster could lose.
-	BeforeRead(ctx context.Context, tenantID string) error
+	BeforeRead(ctx context.Context, tenantID string) (func(), error)
 }
 
 // ServeCluster puts the server in cluster mode.
@@ -80,22 +84,21 @@ func (s *Server) localWrite(ctx context.Context, tenantID string, write func() e
 	if s.cluster == nil {
 		return write()
 	}
-	done, err := s.cluster.BeforeWrite(tenantID)
+	done, err := s.cluster.BeforeWrite(ctx, tenantID)
 	if err != nil {
 		return err
 	}
-	err = write()
-	done()
-	if err != nil {
+	defer done()
+	if err := write(); err != nil {
 		return err
 	}
 	return s.cluster.AfterWrite(ctx, tenantID)
 }
 
-// localRead runs the cluster's check before a read of a local tenant.
-func (s *Server) localRead(ctx context.Context, tenantID string) error {
+// localRead holds the cluster read fence until done is called.
+func (s *Server) localRead(ctx context.Context, tenantID string) (func(), error) {
 	if s.cluster == nil {
-		return nil
+		return func() {}, nil
 	}
 	return s.cluster.BeforeRead(ctx, tenantID)
 }
@@ -308,7 +311,7 @@ func (s *Server) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertR
 		return nil, err
 	}
 	if err := s.localWrite(ctx, v.GetTenantId(), func() error {
-		return toStatus(s.store.Insert(v.GetTenantId(), id, v.GetValues(), md))
+		return toStatus(s.store.InsertIfSequence(v.GetTenantId(), id, v.GetValues(), md, req.IfSequence))
 	}); err != nil {
 		return nil, err
 	}
@@ -382,27 +385,26 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 			}
 		}
 		for _, b := range batches {
-			done, err := s.cluster.BeforeWrite(b.TenantID)
+			done, err := s.cluster.BeforeWrite(ctx, b.TenantID)
 			if err != nil {
 				release()
 				return nil, err
 			}
 			dones = append(dones, done)
 		}
-		err := s.store.InsertBatches(batches)
-		release()
-		if err != nil {
+		if err := s.store.InsertBatches(batches); err != nil {
+			release()
 			return nil, toStatus(err)
 		}
-	} else if err := s.store.InsertBatches(batches); err != nil {
-		return nil, toStatus(err)
-	}
-	if s.cluster != nil {
 		for _, b := range batches {
 			if err := s.cluster.AfterWrite(ctx, b.TenantID); err != nil {
+				release()
 				return nil, err
 			}
 		}
+		release()
+	} else if err := s.store.InsertBatches(batches); err != nil {
+		return nil, toStatus(err)
 	}
 	if len(routed) > 0 {
 		if _, err := s.cluster.BatchUpsert(forward(ctx), &pb.BatchUpsertRequest{Vectors: routed}); err != nil {
@@ -469,6 +471,81 @@ func (s *Server) DeleteByFilter(ctx context.Context, req *pb.DeleteByFilterReque
 	return &pb.DeleteByFilterResponse{Deleted: int64(n)}, nil
 }
 
+type searchSlot struct {
+	tenant string
+	tier   int
+}
+
+// admitSearch bounds local execution and routed fan-out independently.
+// Rejecting immediately also keeps routed calls from waiting on each other.
+func (s *Server) admitSearch(tenant string, routed bool) (func(), error) {
+	if tenant == "" {
+		tenant = engine.DefaultTenant
+	}
+	tier := 0
+	if routed {
+		tier = 1
+	} else if s.cluster != nil {
+		if parent, ok := s.cluster.ShardOf(tenant); ok {
+			tenant = parent
+		}
+	}
+	slot := searchSlot{tenant, tier}
+	s.searchMu.Lock()
+	if s.searchActive[tier] >= 128 || s.searchByTenant[slot] >= 32 {
+		s.searchMu.Unlock()
+		return nil, status.Error(codes.ResourceExhausted, "too many concurrent searches")
+	}
+	if s.searchByTenant == nil {
+		s.searchByTenant = make(map[searchSlot]int)
+	}
+	s.searchActive[tier]++
+	s.searchByTenant[slot]++
+	s.searchMu.Unlock()
+	return func() {
+		s.searchMu.Lock()
+		defer s.searchMu.Unlock()
+		s.searchActive[tier]--
+		s.searchByTenant[slot]--
+		if s.searchByTenant[slot] == 0 {
+			delete(s.searchByTenant, slot)
+		}
+	}, nil
+}
+
+func validateSearch(req *pb.SearchRequest) error {
+	if req.GetTextStatsOnly() {
+		return nil
+	}
+	topK := int(req.GetTopK())
+	if topK <= 0 || topK > MaxTopK {
+		return status.Errorf(codes.InvalidArgument, "top_k must be between 1 and %d", MaxTopK)
+	}
+	ef := int(req.GetEfSearch())
+	if ef < 0 || ef > MaxEf {
+		return status.Errorf(codes.InvalidArgument, "ef_search must be between 0 (server default) and %d", MaxEf)
+	}
+
+	if metric := req.GetMetric(); metric != pb.DistanceMetric_DISTANCE_METRIC_UNSPECIFIED && metricNames[metric] == "" {
+		return status.Error(codes.InvalidArgument, "unknown distance metric")
+	}
+	for _, x := range req.GetQuery() {
+		if math.IsInf(float64(x), 0) || math.IsNaN(float64(x)) {
+			return toStatus(hnsw.ErrNonFiniteVector)
+		}
+	}
+	if sparse := req.GetSparseQuery(); sparse != nil {
+		if err := engine.ValidateSparse(sparse.GetIndices(), sparse.GetValues()); err != nil {
+			return toStatus(err)
+		}
+	}
+	if len(req.GetQuery()) == 0 && strings.TrimSpace(req.GetTextQuery()) == "" && len(req.GetSparseQuery().GetIndices()) == 0 {
+		return status.Error(codes.InvalidArgument, "a search needs a query vector, a text_query or a sparse_query")
+	}
+
+	return nil
+}
+
 func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchResponse, error) {
 	if req.GetGroupBy() != "" {
 		return s.searchGroups(ctx, req) // its inner Search does the checks
@@ -479,12 +556,23 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 	if req.MaxScore != nil && math.IsNaN(float64(req.GetMaxScore())) {
 		return nil, status.Error(codes.InvalidArgument, "max_score must be a number")
 	}
-	if s.routed(req.GetTenantId()) {
-		return s.cluster.Search(forward(ctx), req)
-	}
-	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
+	if err := validateSearch(req); err != nil {
 		return nil, err
 	}
+	routed := s.routed(req.GetTenantId())
+	releaseSearch, err := s.admitSearch(req.GetTenantId(), routed)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseSearch()
+	if routed {
+		return s.cluster.Search(forward(ctx), req)
+	}
+	done, err := s.localRead(ctx, req.GetTenantId())
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	if req.GetTextStatsOnly() {
 		st, err := s.store.TextStats(req.GetTenantId(), req.GetTextQuery())
 		if err != nil {
@@ -505,16 +593,8 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 				"tenant's index was built with metric %s; search cannot use a different one", spec.Metric)
 		}
 	}
-	topK := int(req.GetTopK())
-	if topK <= 0 || topK > MaxTopK {
-		return nil, status.Errorf(codes.InvalidArgument, "top_k must be between 1 and %d", MaxTopK)
-	}
-	ef := int(req.GetEfSearch())
-	if ef < 0 || ef > MaxEf {
-		return nil, status.Errorf(codes.InvalidArgument, "ef_search must be between 0 (server default) and %d", MaxEf)
-	}
 
-	results, err := s.searchParts(ctx, req, topK, ef)
+	results, err := s.searchParts(ctx, req, int(req.GetTopK()), int(req.GetEfSearch()))
 	if err != nil {
 		return nil, err
 	}
@@ -637,9 +717,6 @@ func (s *Server) searchParts(ctx context.Context, req *pb.SearchRequest, topK, e
 		if on {
 			parts++
 		}
-	}
-	if parts == 0 {
-		return nil, status.Error(codes.InvalidArgument, "a search needs a query vector, a text_query or a sparse_query")
 	}
 	k := topK
 	if parts > 1 {
@@ -780,9 +857,11 @@ func (s *Server) GetBatch(ctx context.Context, req *pb.GetBatchRequest) (*pb.Get
 		}
 		return getBatchResponse(keys, found), nil
 	}
-	if err := s.localRead(ctx, tenant); err != nil {
+	done, err := s.localRead(ctx, tenant)
+	if err != nil {
 		return nil, err
 	}
+	defer done()
 	ids := make([]uint64, len(keys))
 	owners := make([]string, len(keys))
 	for i, k := range keys {
@@ -856,14 +935,16 @@ func (s *Server) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, 
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.Get(forward(ctx), req)
 	}
-	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
+	done, err := s.localRead(ctx, req.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
+	defer done()
 	id, owner, err := parseID(req.GetId())
 	if err != nil {
 		return nil, err
 	}
-	v, md, err := s.store.Get(req.GetTenantId(), id)
+	v, md, seq, err := s.store.GetWithSequence(req.GetTenantId(), id)
 	if err != nil {
 		return nil, toStatus(err)
 	}
@@ -871,7 +952,7 @@ func (s *Server) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, 
 		return nil, toStatus(engine.ErrNotFound)
 	}
 	_, public := engine.ExternalID(id, md)
-	return &pb.GetResponse{Vector: withText(&pb.Vector{
+	return &pb.GetResponse{Sequence: seq, Vector: withText(&pb.Vector{
 		Id: req.GetId(), Values: v, Metadata: public, TenantId: req.GetTenantId(),
 	}, md)}, nil
 }
@@ -886,9 +967,11 @@ func (s *Server) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespons
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.List(forward(ctx), req)
 	}
-	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
+	done, err := s.localRead(ctx, req.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
+	defer done()
 	size := int(req.GetPageSize())
 	if size < 0 || size > MaxPageSize {
 		return nil, status.Errorf(codes.InvalidArgument, "page_size must be between 0 (default 100) and %d", MaxPageSize)
@@ -929,9 +1012,11 @@ func (s *Server) Count(ctx context.Context, req *pb.CountRequest) (*pb.CountResp
 	if s.routed(req.GetTenantId()) {
 		return s.cluster.Count(forward(ctx), req)
 	}
-	if err := s.localRead(ctx, req.GetTenantId()); err != nil {
+	done, err := s.localRead(ctx, req.GetTenantId())
+	if err != nil {
 		return nil, err
 	}
+	defer done()
 	st, err := s.store.Stats(req.GetTenantId())
 	if err != nil {
 		return nil, toStatus(err)
@@ -1149,6 +1234,8 @@ func toStatus(err error) error {
 		errors.Is(err, engine.ErrBadIndexSpec), errors.Is(err, engine.ErrMetadataTooLarge), errors.Is(err, engine.ErrBadMetadata),
 		errors.Is(err, engine.ErrBatchTooLarge):
 		return status.Error(codes.InvalidArgument, plain(err))
+	case errors.Is(err, engine.ErrSequenceChanged):
+		return status.Error(codes.Aborted, plain(err))
 	case errors.Is(err, engine.ErrQuotaExceeded):
 		// Not ResourceExhausted: that means retry later, and a full
 		// quota stays full until something is deleted or it's raised.

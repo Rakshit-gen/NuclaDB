@@ -34,7 +34,9 @@ func shardQuota(t raft.TenantSpec, shards int) engine.Quota {
 func (m *Member) localLoop(ctx context.Context) {
 	type follower struct {
 		addr   string
+		term   uint64
 		cancel context.CancelFunc
+		done   <-chan struct{}
 	}
 	following := map[string]follower{}
 	applied := map[string]raft.TenantSpec{}
@@ -42,6 +44,9 @@ func (m *Member) localLoop(ctx context.Context) {
 	defer func() {
 		for _, f := range following {
 			f.cancel()
+		}
+		for _, f := range following {
+			<-f.done
 		}
 	}()
 	topology := map[int]string{}
@@ -54,7 +59,6 @@ func (m *Member) localLoop(ctx context.Context) {
 		// Synced is asked.
 		synced := m.node.Synced()
 		st := m.node.State()
-		m.state.Store(&st)
 		m.syncKeys(st)
 		self := m.cfg.Self.ID
 		if _, in := st.Nodes[self]; in != member {
@@ -99,13 +103,19 @@ func (m *Member) localLoop(ctx context.Context) {
 				if isReplica && !isLeader && leader != "" {
 					addr = st.Peers[leader].Repl
 				}
-				if f, ok := following[name]; ok && f.addr != addr {
+				term := st.Terms[shard]
+				if f, ok := following[name]; ok && (f.addr != addr || f.term != term) {
 					f.cancel()
+					<-f.done
 					delete(following, name)
 				}
 				if _, ok := following[name]; !ok && addr != "" {
+					gate := m.gate(name)
+					gate.Lock()
+					gate.Unlock()
 					fctx, cancel := context.WithCancel(ctx)
-					following[name] = follower{addr: addr, cancel: cancel}
+					done := make(chan struct{})
+					following[name] = follower{addr: addr, term: term, cancel: cancel, done: done}
 					// Following can replace this copy from a snapshot,
 					// restarting its sequence numbers below acks it got
 					// as a leader. Not reset on becoming leader: the
@@ -113,16 +123,23 @@ func (m *Member) localLoop(ctx context.Context) {
 					// sees the change, and without new writes no other
 					// ack would come.
 					m.acks.reset(name)
-					go m.follow(fctx, name, addr)
+					go func() {
+						defer close(done)
+						m.follow(fctx, name, addr, term)
+					}()
 				}
 			}
 		}
 		for name, f := range following {
 			if !wanted[name] {
 				f.cancel()
+				<-f.done
 				delete(following, name)
 			}
 		}
+		// Publish new leadership after the old follower has stopped
+		// applying records to the shared engine.
+		m.state.Store(&st)
 		// Drop copies this node no longer holds, but only once its view
 		// of the cluster is complete: a node still replaying its Raft log
 		// would otherwise see a tenant or role it hasn't applied yet as
@@ -136,6 +153,7 @@ func (m *Member) localLoop(ctx context.Context) {
 					}
 					delete(applied, id)
 					m.acks.reset(id)
+					m.aligned.Delete(id)
 				}
 			}
 		}
@@ -163,7 +181,7 @@ func allLed(st raft.State, shards int) bool {
 // ensureTenant creates name with t's settings, or updates its quota.
 func (m *Member) ensureTenant(name string, t raft.TenantSpec) error {
 	q := shardQuota(t, m.cfg.Shards)
-	err := m.cfg.Store.CreateTenantWithIndex(name, q, engine.IndexSpec{Dim: t.Dim, Metric: t.Metric, Index: t.Index, Fsync: t.Fsync})
+	err := m.cfg.Store.CreateTenantWithIndex(name, q, engine.IndexSpec{Dim: t.Dim, Metric: t.Metric, Index: t.Index, Fsync: "always"})
 	if errors.Is(err, engine.ErrTenantExists) {
 		return m.cfg.Store.SetQuota(name, q)
 	}
@@ -172,7 +190,7 @@ func (m *Member) ensureTenant(name string, t raft.TenantSpec) error {
 
 // follow streams name from addr until ctx ends, reconnecting after
 // errors.
-func (m *Member) follow(ctx context.Context, name, addr string) {
+func (m *Member) follow(ctx context.Context, name, addr string, term uint64) {
 	e, err := m.cfg.Store.Engine(name)
 	if err != nil {
 		log.Printf("member: %s: %v", name, err)
@@ -181,6 +199,10 @@ func (m *Member) follow(ctx context.Context, name, addr string) {
 	for ctx.Err() == nil {
 		start := time.Now()
 		err := m.client.FollowReady(ctx, addr, name, e, func() {
+			if ctx.Err() != nil {
+				return
+			}
+			m.aligned.Store(name, term)
 			m.current.Store(name, addr)
 			log.Printf("member: %s in step with %s at seq %d after %s", name, addr, e.LastSeq(), time.Since(start).Round(time.Millisecond))
 		})
@@ -203,7 +225,7 @@ func (m *Member) ShardOf(tenantID string) (string, bool) {
 
 // BeforeWrite implements grpcapi.Cluster: only a shard's leader takes
 // writes, and not while the shard is being handed to another node.
-func (m *Member) BeforeWrite(tenantID string) (func(), error) {
+func (m *Member) BeforeWrite(ctx context.Context, tenantID string) (func(), error) {
 	_, shard, ok := router.ParseShardTenant(tenantID)
 	if !ok {
 		return func() {}, nil
@@ -220,6 +242,10 @@ func (m *Member) BeforeWrite(tenantID string) (func(), error) {
 	if st.Moving[shard] != "" {
 		g.RUnlock()
 		return nil, status.Errorf(codes.Unavailable, "shard %d is moving to %s", shard, st.Moving[shard])
+	}
+	if err := m.confirmShardLeader(ctx, tenantID); err != nil {
+		g.RUnlock()
+		return nil, err
 	}
 	return g.RUnlock, nil
 }
@@ -270,54 +296,102 @@ func (m *Member) fenceLocal(ctx context.Context, payload []byte) ([]byte, error)
 	return json.Marshal(out)
 }
 
-// AfterWrite implements grpcapi.Cluster: with AckReplica, it waits until
-// a replica has the write on disk.
+// AfterWrite waits for a synchronous replica and a committed Raft
+// watermark in AckReplica mode.
 func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
-	return m.confirmed(ctx, tenantID, "the write is on shard %d's leader, but no replica confirmed it within %s; retrying it is safe")
+	if err := m.confirmed(ctx, tenantID, "no replica confirmed the write on shard %d within %s"); err != nil {
+		return err
+	}
+	return m.confirmShardLeader(ctx, tenantID)
 }
 
-// BeforeRead refuses a read of a shard this node doesn't lead and, with
-// writes confirmed by a replica, returns once every write applied here
-// is confirmed. Without that wait a read could see a write that is still
-// unconfirmed, which a failover can lose: the key would appear, then
-// vanish with no delete.
-// Known limit: a leader cut off from Raft that hasn't learned it was
-// replaced can still serve reads of what it has; reads don't check in
-// with a quorum.
-func (m *Member) BeforeRead(ctx context.Context, tenantID string) error {
+func (m *Member) confirmShardLeader(ctx context.Context, tenantID string) error {
 	_, shard, ok := router.ParseShardTenant(tenantID)
 	if !ok {
 		return nil
 	}
-	if st := m.state.Load(); st == nil || st.ShardLeader[shard] != m.cfg.Self.ID {
-		return status.Errorf(codes.Unavailable, "this node doesn't lead shard %d", shard)
+	st := m.state.Load()
+	if st == nil || st.ShardLeader[shard] != m.cfg.Self.ID || st.Moving[shard] != "" {
+		return status.Errorf(codes.Unavailable, "shard %d is unavailable on this node", shard)
 	}
-	return m.confirmed(ctx, tenantID, "shard %d's leader holds writes no replica confirmed within %s; try again")
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
+	defer cancel()
+	_, err := m.toLeader(ctx, "confirm-shard-leader", struct {
+		Shard int
+		Node  string
+		Epoch uint64
+	}{shard, m.cfg.Self.ID, st.Epochs[shard]})
+	if err != nil {
+		return status.Errorf(codes.Unavailable, "cannot establish leadership of shard %d: %v", shard, err)
+	}
+	return nil
+}
+
+// BeforeRead pins the local write gate until the caller has read the
+// confirmed prefix. The topology check fences isolated former leaders.
+func (m *Member) BeforeRead(ctx context.Context, tenantID string) (func(), error) {
+	gate := m.gate(tenantID)
+	gate.Lock()
+	if err := m.confirmShardLeader(ctx, tenantID); err != nil {
+		gate.Unlock()
+		return nil, err
+	}
+	if err := m.confirmed(ctx, tenantID, "shard %d's leader holds writes no replica confirmed within %s; try again"); err != nil {
+		gate.Unlock()
+		return nil, err
+	}
+	return gate.Unlock, nil
 }
 
 // confirmed waits until a replica has every write applied to tenantID,
 // when writes need that. msg formats the error with the shard and the
 // timeout.
 func (m *Member) confirmed(ctx context.Context, tenantID, msg string) error {
-	_, shard, ok := router.ParseShardTenant(tenantID)
-	if !ok || m.cfg.WriteAck == AckLeader {
+	tenant, shard, ok := router.ParseShardTenant(tenantID)
+	if !ok || m.cfg.WriteAck == AckLeader || m.cfg.ReplicationFactor == 1 {
 		return nil
 	}
-	if st := m.state.Load(); st == nil || len(st.ShardReplicas[shard]) == 0 {
-		return nil // nothing to copy to, as with a replication factor of 1
+	st := m.state.Load()
+	if st == nil || len(st.ShardReplicas[shard]) == 0 {
+		return status.Errorf(codes.Unavailable, "shard %d has no assigned replicas", shard)
 	}
 	e, err := m.cfg.Store.Engine(tenantID)
 	if err != nil {
 		return err
 	}
+	seq := e.LastSeq()
+	if seq < st.Committed[shard][tenant] {
+		return status.Errorf(codes.Unavailable, "shard %d is missing its committed prefix", shard)
+	}
+	if seq == st.Committed[shard][tenant] {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
 	defer cancel()
-	seq := e.LastSeq()
 	if !m.acks.wait(ctx, tenantID, seq) {
-		log.Printf("member: %s: no replica confirmed seq %d within %s (best confirmed: %d)", tenantID, seq, m.cfg.AckTimeout, m.acks.get(tenantID))
 		return status.Errorf(codes.Unavailable, msg, shard, m.cfg.AckTimeout)
 	}
-	return nil
+	for _, replica := range st.ShardReplicas[shard] {
+		if replica == m.cfg.Self.ID || st.Peers[replica].Repl == "" {
+			continue
+		}
+		probe, stop := context.WithTimeout(ctx, m.interval)
+		prefixes, err := m.queryPrefixes(probe, st.Peers[replica].Repl, prefixRequest{
+			Shard: shard, Leader: m.cfg.Self.ID, Term: st.Terms[shard], Tenant: tenant,
+		})
+		stop()
+		if err != nil || prefixes[tenant] < seq {
+			continue
+		}
+		_, err = m.toLeader(ctx, "commit-shard", shardCommit{
+			Shard: shard, Leader: m.cfg.Self.ID, Replica: replica, Tenant: tenant, Epoch: st.Epochs[shard], Seq: seq,
+		})
+		if err == nil {
+			return nil
+		}
+		return status.Errorf(codes.Unavailable, "shard %d commit failed: %v", shard, err)
+	}
+	return status.Errorf(codes.Unavailable, msg, shard, m.cfg.AckTimeout)
 }
 
 // ackTracker holds the highest sequence any follower has confirmed, per

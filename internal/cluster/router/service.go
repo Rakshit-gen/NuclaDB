@@ -146,7 +146,7 @@ func gaveUp(shard int, err error) error {
 	if strings.Contains(msg, "retrying it is safe") {
 		return status.Error(codes.Unavailable, msg)
 	}
-	return status.Errorf(codes.Unavailable, "shard %d has no reachable leader (%s); a write may or may not have been applied, and retrying it is safe", shard, msg)
+	return status.Errorf(codes.Unavailable, "shard %d has no reachable leader (%s); a write may or may not have been applied", shard, msg)
 }
 
 func (s *Service) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertResponse, error) {
@@ -161,7 +161,7 @@ func (s *Service) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.Insert
 	}
 	shard := ShardFor(id, n)
 	err = s.onShard(ctx, shard, func(c pb.NuclaDBClient) error {
-		_, err := c.Insert(ctx, &pb.InsertRequest{Vector: forShard(v, ShardTenant(v.GetTenantId(), shard))})
+		_, err := c.Insert(ctx, &pb.InsertRequest{Vector: forShard(v, ShardTenant(v.GetTenantId(), shard)), IfSequence: req.IfSequence})
 		return err
 	})
 	if err != nil {

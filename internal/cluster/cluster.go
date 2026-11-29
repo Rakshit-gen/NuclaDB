@@ -31,6 +31,14 @@ type Cluster struct {
 	ring     *ring.Ring
 	addrs    map[string]string // node id -> API address, snapshotted alongside ring
 	progress ReplicaProgress
+	prefixes func(int, string) (map[string]uint64, bool)
+}
+
+// SetReplicaPrefixes enables promotion fenced by per-tenant commits.
+func (c *Cluster) SetReplicaPrefixes(p func(int, string) (map[string]uint64, bool)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prefixes = p
 }
 
 // ReplicaProgress reports the last WAL sequence nodeID's copy of shard has
@@ -264,12 +272,31 @@ func (c *Cluster) FailoverShardLeader(shardID int, deadNodeID string, down func(
 		return nil
 	}
 	c.mu.RLock()
-	progress := c.progress
+	progress, prefixes := c.progress, c.prefixes
 	c.mu.RUnlock()
 
 	best, bestSeq, bestKnown := "", uint64(0), false
+	var bestPrefixes map[string]uint64
 	for _, replica := range state.ShardReplicas[shardID] {
 		if replica == deadNodeID || (down != nil && down(replica)) {
+			continue
+		}
+		if prefixes != nil {
+			got, ok := prefixes(shardID, replica)
+			if !ok {
+				continue
+			}
+			var total uint64
+			eligible := true
+			for tenant, seq := range state.Committed[shardID] {
+				eligible = eligible && got[tenant] >= seq
+			}
+			for _, seq := range got {
+				total += seq
+			}
+			if eligible && (!bestKnown || total > bestSeq) {
+				best, bestSeq, bestKnown, bestPrefixes = replica, total, true, got
+			}
 			continue
 		}
 		if progress == nil {
@@ -293,11 +320,14 @@ func (c *Cluster) FailoverShardLeader(shardID int, deadNodeID string, down func(
 	// replicated) instead of leaving the shard a copy short. It is added
 	// first: a node wrongly judged dead that is briefly neither leader nor
 	// replica would delete its copy.
+	if prefixes != nil {
+		return c.node.PromoteShard(shardID, best, state.Epochs[shardID], bestPrefixes)
+	}
 	if err := c.node.AddShardReplica(shardID, deadNodeID); err != nil {
-		return fmt.Errorf("cluster: failover shard %d: %w", shardID, err)
+		return err
 	}
 	if err := c.node.SetShardLeader(shardID, best); err != nil {
-		return fmt.Errorf("cluster: failover shard %d to %s: %w", shardID, best, err)
+		return err
 	}
 	if err := c.node.RemoveShardReplica(shardID, best); err != nil {
 		return fmt.Errorf("cluster: failover shard %d: %w", shardID, err)

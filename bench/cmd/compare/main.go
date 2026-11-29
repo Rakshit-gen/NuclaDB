@@ -9,13 +9,16 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"time"
 
 	"github.com/Rakshit-gen/nucladb/bench"
 )
@@ -29,6 +32,7 @@ func main() {
 		iterations  = flag.Int("iterations", 5, "measured passes over the query set per ef; QPS is the median pass")
 		m           = flag.Int("m", 16, "HNSW M (bidirectional links per node)")
 		efConstruct = flag.Int("ef-construct", 200, "HNSW build-time candidate list size")
+		raw         = flag.String("raw", "", "optional JSON run report with pass-level results")
 		out         = flag.String("out", "results.md", "markdown report to write")
 		index       = flag.String("index", "hnsw", "nucladbd -index: hnsw or sq8")
 		qdrantSQ    = flag.Bool("qdrant-sq", false, "turn on Qdrant's int8 scalar quantization, original vectors on disk")
@@ -81,6 +85,17 @@ func main() {
 	printReport(qdrantReport, *topK)
 	printComparison(nuclaReport, qdrantReport, *topK)
 	must(writeMarkdown(*out, filepath.Base(*dataDir), nuclaReport, qdrantReport, *topK))
+	if *raw != "" {
+		data, err := json.MarshalIndent(struct {
+			Arguments []string
+			Platform  string
+			GoVersion string
+			Timestamp time.Time
+			Reports   []*bench.Report
+		}{os.Args[1:], runtime.GOOS + "/" + runtime.GOARCH, runtime.Version(), time.Now().UTC(), []*bench.Report{nuclaReport, qdrantReport}}, "", "  ")
+		must(err)
+		must(os.WriteFile(*raw, append(data, '\n'), 0o644))
+	}
 }
 
 func printReport(r *bench.Report, topK int) {

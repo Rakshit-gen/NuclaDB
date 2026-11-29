@@ -75,8 +75,9 @@ addrs="$(ip_of 0):19090,$(ip_of 1):19090,$(ip_of 2):19090"
 # Each server gets one core; the workload uses what's left.
 start() {
   local i=$1
+  local data_dir=${2:-d$i}
   sudo env GOMAXPROCS=1 NUCLADB_API_KEY="$NUCLADB_API_KEY" ip netns exec "ns$i" \
-    ./nucladbd -data-dir "d$i" -http-addr "$(ip_of "$i"):18080" \
+    ./nucladbd -data-dir "$data_dir" -http-addr "$(ip_of "$i"):18080" \
     -cluster-node-id "n$i" -cluster-peers "$peers" \
     -cluster-cert "certs/n$i.pem" -cluster-key "certs/n$i-key.pem" -cluster-ca certs/ca.pem \
     -dim 128 -metric cosine >>"log$i" 2>&1 </dev/null &
@@ -87,7 +88,7 @@ stop() {
 }
 healthy() {
   for _ in $(seq 60); do
-    curl -sfk "https://$(ip_of "$1"):18080/healthz" >/dev/null && return 0
+    curl -sfk "https://$(ip_of "$1"):18080/readyz" >/dev/null && return 0
     sleep 1
   done
   echo "server $1 didn't become healthy:" >&2
@@ -160,6 +161,16 @@ cat acked-kill.txt acked-partition.txt acked-delay.txt >acked-all.txt
 # still have landed, so the count can be higher.
 run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.txt)))
 run workload search -concurrency 4 -queries 200
+
+say "6. restore the stopped cluster into fresh data directories and verify"
+for i in 0 1 2; do stop "$i"; done
+sudo python3 "$repo/test/cluster/checkpoint.py" backup checkpoint n0=d0 n1=d1 n2=d2
+sudo python3 "$repo/test/cluster/checkpoint.py" restore checkpoint n0=restore0 n1=restore1 n2=restore2
+SECONDS=0
+for i in 0 1 2; do start "$i" "restore$i"; done
+for i in 0 1 2; do healthy "$i"; done
+run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.txt)))
+echo "clean-room restore and readback: ${SECONDS}s" | tee -a "$results"
 
 say "done"
 echo "results in $results"

@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 echo "==> Downloading siftsmall dataset (texmex corpus)..."
 mkdir -p data
 if [ ! -f data/siftsmall/siftsmall_base.fvecs ]; then
-  curl -sL -o data/siftsmall.tar.gz "ftp://ftp.irisa.fr/local/texmex/corpus/siftsmall.tar.gz"
+  curl -fsSL -o data/siftsmall.tar.gz "ftp://ftp.irisa.fr/local/texmex/corpus/siftsmall.tar.gz"
   tar xzf data/siftsmall.tar.gz -C data
   rm data/siftsmall.tar.gz
 else
@@ -20,7 +20,7 @@ fi
 if [ "${SIFT1M:-0}" = 1 ]; then
   echo "==> Downloading SIFT-1M (168MB compressed, ~550MB extracted)..."
   if [ ! -f data/sift/sift_base.fvecs ]; then
-    curl -sL -o data/sift.tar.gz "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz"
+    curl -fsSL -o data/sift.tar.gz "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz"
     tar xzf data/sift.tar.gz -C data
     rm data/sift.tar.gz
   else
@@ -28,9 +28,16 @@ if [ "${SIFT1M:-0}" = 1 ]; then
   fi
 fi
 
-echo "==> Downloading Qdrant binary..."
+if [ "${SIFT1M:-0}" = 1 ]; then
+  shasum -a 256 -c sift.sha256
+else
+  awk '$2 ~ /^data\/siftsmall\// { print }' sift.sha256 | shasum -a 256 -c
+fi
+
+VERSION=v1.19.0
+echo "==> Downloading Qdrant $VERSION..."
 mkdir -p .qdrant-bin
-if [ ! -x .qdrant-bin/qdrant ]; then
+if ! .qdrant-bin/qdrant --version 2>/dev/null | grep -qx "qdrant ${VERSION#v}"; then
   OS="$(uname -s)"
   ARCH="$(uname -m)"
   case "$OS-$ARCH" in
@@ -40,8 +47,7 @@ if [ ! -x .qdrant-bin/qdrant ]; then
     Linux-aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
     *) echo "unsupported platform $OS-$ARCH; download a Qdrant release manually from https://github.com/qdrant/qdrant/releases" >&2; exit 1 ;;
   esac
-  VERSION="$(curl -s https://api.github.com/repos/qdrant/qdrant/releases/latest | grep '"tag_name"' | cut -d'"' -f4)"
-  curl -sL -o .qdrant-bin/qdrant.tar.gz "https://github.com/qdrant/qdrant/releases/download/${VERSION}/qdrant-${TARGET}.tar.gz"
+  curl -fsSL -o .qdrant-bin/qdrant.tar.gz "https://github.com/qdrant/qdrant/releases/download/${VERSION}/qdrant-${TARGET}.tar.gz"
   tar xzf .qdrant-bin/qdrant.tar.gz -C .qdrant-bin
   rm .qdrant-bin/qdrant.tar.gz
   chmod +x .qdrant-bin/qdrant

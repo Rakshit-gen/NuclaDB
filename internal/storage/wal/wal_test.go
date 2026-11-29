@@ -158,10 +158,7 @@ func TestCrashRecoveryTruncatedTail(t *testing.T) {
 	}
 }
 
-// TestCrashRecoveryCorruptChecksum simulates bit-rot / a torn write that
-// left a full-length record whose bytes don't match its CRC. This must
-// also be treated as end-of-log, not a fatal error — a torn write can land
-// exactly on a record boundary and still fail its checksum.
+// A complete record with a bad checksum has ambiguous durability.
 func TestCrashRecoveryCorruptChecksum(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wal.log")
@@ -197,8 +194,8 @@ func TestCrashRecoveryCorruptChecksum(t *testing.T) {
 		got = append(got, r)
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("Replay should tolerate a corrupt tail record, got err: %v", err)
+	if !errors.Is(err, ErrCorruptTail) {
+		t.Fatalf("Replay should report a corrupt tail record, got err: %v", err)
 	}
 	if len(got) != 1 {
 		t.Fatalf("recovered %d records, want 1 (corrupt record 2 should be dropped)", len(got))
@@ -222,8 +219,8 @@ func TestReplayStopsAtHugeLengthPrefix(t *testing.T) {
 
 	n := 0
 	last, err := Replay(path, func(Record) error { n++; return nil })
-	if err != nil || n != 1 || last != 1 {
-		t.Fatalf("n=%d last=%d err=%v, want 1 record and clean stop", n, last, err)
+	if !errors.Is(err, ErrCorruptTail) || n != 1 || last != 1 {
+		t.Fatalf("n=%d last=%d err=%v, want 1 record and corrupt tail error", n, last, err)
 	}
 }
 

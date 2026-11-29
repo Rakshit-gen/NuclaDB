@@ -43,8 +43,37 @@ var (
 	errTenantMissing = errors.New("member: tenant not found")
 )
 
+type shardCommit struct {
+	Shard                   int
+	Leader, Replica, Tenant string
+	Epoch, Seq              uint64
+}
+
 func (m *Member) handleLeader(op string, payload []byte) ([]byte, error) {
 	switch op {
+	case "commit-shard":
+		var commit shardCommit
+		if err := json.Unmarshal(payload, &commit); err != nil {
+			return nil, err
+		}
+		return nil, m.node.CommitShard(commit.Shard, commit.Leader, commit.Replica, commit.Tenant, commit.Epoch, commit.Seq)
+	case "confirm-shard-leader":
+		var check struct {
+			Shard int
+			Node  string
+			Epoch uint64
+		}
+		if err := json.Unmarshal(payload, &check); err != nil {
+			return nil, err
+		}
+		if err := m.node.ConfirmLeadership(); err != nil {
+			return nil, err
+		}
+		st := m.node.State()
+		if st.ShardLeader[check.Shard] != check.Node || st.Epochs[check.Shard] != check.Epoch || st.Moving[check.Shard] != "" {
+			return nil, fmt.Errorf("member: shard %d is no longer serving on %s", check.Shard, check.Node)
+		}
+		return nil, nil
 	case opJoin:
 		var j joinRequest
 		if err := json.Unmarshal(payload, &j); err != nil {
@@ -281,21 +310,10 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		// The old leader becomes a replica before it stops leading: a node
-		// that is briefly neither deletes its copy, leaving one full copy
-		// until it has streamed everything back.
-		if err := m.node.AddShardReplica(shard, leader); err != nil {
-			return err
-		}
-		if err := m.node.SetShardLeader(shard, target); err != nil {
-			return err
-		}
-		if err := m.node.RemoveShardReplica(shard, target); err != nil {
-			return err
-		}
-		return m.node.SetMoving(shard, "")
+		// Change leadership and retain the old leader as a replica atomically.
+		return m.node.PromoteShard(shard, target, st.Epochs[shard], lead)
 	}
-	if st.Moving[shard] != "" {
+	if st.Moving[shard] != "" && st.Moving[shard] != leader {
 		return m.node.SetMoving(shard, "")
 	}
 
@@ -308,16 +326,35 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 		}
 	}
 	if len(extra) == 0 {
+		if st.Moving[shard] == leader {
+			return m.node.SetMoving(shard, "")
+		}
 		return nil
 	}
-	lead, ok := m.progress(st, shard, leader)
-	if !ok {
-		return nil
+	if st.Moving[shard] != leader {
+		if len(st.Moving) != 0 {
+			return nil
+		}
+		lead, ok := m.progress(st, shard, leader)
+		if !ok {
+			return nil
+		}
+		for _, id := range desired[1:] {
+			got, ok := m.progress(st, shard, id)
+			if !ok || !within(got, lead, moveLag) {
+				return nil
+			}
+		}
+		return m.node.SetMoving(shard, leader)
+	}
+	lead, err := m.fence(ctx, st, shard, leader)
+	if err != nil {
+		return m.node.SetMoving(shard, "")
 	}
 	for _, id := range desired[1:] {
 		got, ok := m.progress(st, shard, id)
 		if !ok || !caughtUp(got, lead) {
-			return nil
+			return m.node.SetMoving(shard, "")
 		}
 	}
 	for _, id := range extra {
@@ -325,15 +362,9 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 			return err
 		}
 	}
-	return nil
+	return m.node.SetMoving(shard, "")
 }
 
-// caughtUp reports whether a new copy has every write the leader had when
-// lead was read. An old copy is dropped only then: until the new one holds
-// a write, the old one may be its only confirmed copy besides the leader.
-// Known limit: a write the old copy confirms between that reading and the
-// drop is on the new copy only once it streams there; a leader lost in
-// that gap (milliseconds) can lose it.
 // moveLag is how many writes per tenant a handover target may be behind
 // when the move starts holding writes. A replica applies writes at index
 // insert speed, a millisecond or more each on a busy node, so this keeps

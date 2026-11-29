@@ -128,7 +128,7 @@ func sqDist(a, b []float32) float32 {
 		d := float64(a[i]) - float64(b[i])
 		sum += d * d
 	}
-	return float32(sum)
+	return float32(min(math.MaxFloat32, sum))
 }
 
 func finite(v []float32) bool {
@@ -231,5 +231,5 @@ func (t *DistanceTable) Distance(code []byte) float32 {
 		}
 		sum += t.table[s*t.k+int(idx)]
 	}
-	return sum
+	return min(math.MaxFloat32, sum)
 }

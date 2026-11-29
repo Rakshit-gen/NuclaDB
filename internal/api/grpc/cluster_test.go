@@ -42,7 +42,7 @@ func (f *fakeCluster) CreateTenant(_ context.Context, req *pb.CreateTenantReques
 
 func (f *fakeCluster) ShardOf(id string) (string, bool) { return "default", id == "shard-0" }
 
-func (f *fakeCluster) BeforeWrite(string) (func(), error) {
+func (f *fakeCluster) BeforeWrite(context.Context, string) (func(), error) {
 	if f.refuse {
 		return nil, status.Error(codes.FailedPrecondition, "not the leader")
 	}
@@ -51,7 +51,7 @@ func (f *fakeCluster) BeforeWrite(string) (func(), error) {
 
 func (f *fakeCluster) AfterWrite(context.Context, string) error { f.after++; return nil }
 
-func (f *fakeCluster) BeforeRead(context.Context, string) error { return nil }
+func (f *fakeCluster) BeforeRead(context.Context, string) (func(), error) { return func() {}, nil }
 
 func TestServeCluster(t *testing.T) {
 	store, err := engine.OpenStore(t.TempDir(), hnsw.Config{Dim: 2, Metric: hnsw.L2(), Seed: 1})

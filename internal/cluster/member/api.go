@@ -84,7 +84,7 @@ func (m *Member) CreateTenant(ctx context.Context, req *pb.CreateTenantRequest) 
 	switch req.GetFsync() {
 	case "", "always":
 	case "interval":
-		spec.Fsync = "interval"
+		return nil, status.Error(codes.InvalidArgument, "cluster tenants require fsync=always")
 	default:
 		return nil, status.Errorf(codes.InvalidArgument, "bad index settings: fsync %q isn't always or interval", req.GetFsync())
 	}

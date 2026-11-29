@@ -681,3 +681,28 @@ func TestRESTNamedVectors(t *testing.T) {
 		t.Fatalf("get: %d %v", code, resp)
 	}
 }
+
+func TestConditionalRESTUpsertRejectsStaleSequence(t *testing.T) {
+	h := newTestHandler(t)
+	body := map[string]any{"id": "conditional", "values": []float32{1, 2, 3, 4}}
+	if code, resp := doJSON(t, h, "POST", "/v1/vectors", body); code != 200 {
+		t.Fatalf("insert: %d %v", code, resp)
+	}
+	code, resp := doJSON(t, h, "GET", "/v1/vectors/conditional", nil)
+	if code != 200 || resp["sequence"] != float64(1) {
+		t.Fatalf("get: %d %v", code, resp)
+	}
+	body["if_sequence"] = resp["sequence"]
+	body["values"] = []float32{2, 3, 4, 5}
+	if code, resp := doJSON(t, h, "POST", "/v1/vectors", body); code != 200 {
+		t.Fatalf("conditional insert: %d %v", code, resp)
+	}
+	body["values"] = []float32{3, 4, 5, 6}
+	if code, resp := doJSON(t, h, "POST", "/v1/vectors", body); code != 409 {
+		t.Fatalf("stale conditional insert: %d %v", code, resp)
+	}
+	_, resp = doJSON(t, h, "GET", "/v1/vectors/conditional", nil)
+	if resp["sequence"] != float64(2) {
+		t.Fatalf("stale insert changed the sequence: %v", resp)
+	}
+}

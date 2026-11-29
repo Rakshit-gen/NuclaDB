@@ -26,7 +26,7 @@ const sqTrainAt = 1024
 const sqRecheck = 3
 
 type sqState struct {
-	lo, inv float32 // code = round((x - lo) * inv), clipped to 0..255
+	lo, inv float64 // code = round((x - lo) * inv), clipped to 0..255
 }
 
 // trainSQ fixes the scale from the smallest and largest value in the
@@ -36,16 +36,17 @@ type sqState struct {
 // covers the rest. Then it encodes the first n slots, every vector stored
 // so far. Caller holds mu.
 func (g *Graph) trainSQ(n int) {
-	lo, hi := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+	lo, hi := float64(math.MaxFloat32), -float64(math.MaxFloat32)
 	for s := range n {
 		for _, x := range g.vec(uint32(s)) {
-			lo, hi = min(lo, x), max(hi, x)
+			lo, hi = min(lo, float64(x)), max(hi, float64(x))
 		}
 	}
-	if hi <= lo {
-		hi = lo + 1
+	width := hi - lo
+	if width == 0 {
+		width = 1
 	}
-	g.sq = &sqState{lo: lo, inv: 255 / (hi - lo)}
+	g.sq = &sqState{lo: lo, inv: 255 / width}
 	for s := range n {
 		g.encode(g.vec(uint32(s)), g.code(uint32(s)))
 	}
@@ -54,7 +55,7 @@ func (g *Graph) trainSQ(n int) {
 func (g *Graph) encode(v []float32, dst []byte) {
 	st := g.sq
 	for i, x := range v {
-		c := math.Round(float64((x - st.lo) * st.inv))
+		c := math.Round((float64(x) - st.lo) * st.inv)
 		dst[i] = byte(min(max(c, 0), 255))
 	}
 }

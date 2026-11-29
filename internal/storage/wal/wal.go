@@ -32,6 +32,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -58,6 +59,8 @@ type Record struct {
 // ErrCorruptTail is returned internally during replay when the log ends in
 // a partial record — the expected shape of a write that was interrupted by
 // a crash. Replay treats it as end-of-log rather than a fatal error.
+var ErrCorruptTail = errors.New("wal: corrupt final record")
+
 var errCorruptTail = errors.New("wal: corrupt or partial tail record")
 
 // ErrCorruptMidLog is returned by Recover (and so by OpenWriter and Replay)
@@ -104,6 +107,27 @@ func (w *Writer) SyncEvery(d time.Duration) {
 	w.interval = d
 	w.stop = make(chan struct{})
 	go w.syncLoop(d, w.stop)
+}
+
+// RequireSync flushes pending interval writes and enables inline syncing.
+func (w *Writer) RequireSync() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.readyLocked(); err != nil {
+		return err
+	}
+	if w.dirty {
+		if err := w.f.Sync(); err != nil {
+			return w.failLocked(err)
+		}
+		w.dirty = false
+	}
+	if w.stop != nil {
+		close(w.stop)
+		w.stop = nil
+	}
+	w.interval = 0
+	return nil
 }
 
 // SyncInterval is the interval set by SyncEvery, or 0 for fsync on every
@@ -204,6 +228,14 @@ func OpenWriterAt(path string, startSeq uint64, validBytes int64) (*Writer, erro
 func openAppend(path string, startSeq uint64) (*Writer, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err == nil {
+		err = errors.Join(dir.Sync(), dir.Close())
+	}
+	if err != nil {
+		_ = f.Close()
 		return nil, err
 	}
 	return &Writer{f: f, nextSeq: startSeq + 1}, nil
@@ -509,6 +541,9 @@ func Recover(path string, fn func(Record) error) (validBytes int64, lastSeq uint
 			if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errCorruptTail) {
 				if off, found := validFrameAfter(f, validBytes+1, lastSeq); found {
 					return validBytes, lastSeq, fmt.Errorf("%w: bad record at byte %d, valid record at byte %d", ErrCorruptMidLog, validBytes, off)
+				}
+				if errors.Is(err, errCorruptTail) {
+					return validBytes, lastSeq, fmt.Errorf("%w at byte %d", ErrCorruptTail, validBytes)
 				}
 				break
 			}

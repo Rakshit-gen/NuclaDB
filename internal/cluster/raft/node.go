@@ -115,6 +115,14 @@ func (n *Node) IsLeader() bool {
 }
 
 // State returns the FSM's current topology. Safe to call on any node.
+// ConfirmLeadership checks the Raft quorum and waits for committed topology to apply.
+func (n *Node) ConfirmLeadership() error {
+	if err := n.raft.VerifyLeader().Error(); err != nil {
+		return err
+	}
+	return n.raft.Barrier(n.proposeTimeout).Error()
+}
+
 func (n *Node) State() State {
 	return n.fsm.State()
 }
@@ -273,4 +281,14 @@ func (n *Node) AddShardReplica(shardID int, nodeID string) error {
 // RemoveShardReplica proposes removing nodeID as a replica of shardID.
 func (n *Node) RemoveShardReplica(shardID int, nodeID string) error {
 	return n.propose(Command{Op: OpRemoveShardReplica, ShardID: shardID, NodeID: nodeID})
+}
+
+// CommitShard records the durable prefix confirmed by an assigned replica.
+func (n *Node) CommitShard(shard int, leader, replica, tenant string, epoch, seq uint64) error {
+	return n.propose(Command{Op: OpCommitShard, ShardID: shard, NodeID: leader, Replica: replica, Epoch: epoch, Prefixes: map[string]uint64{tenant: seq}})
+}
+
+// PromoteShard checks the candidate against the latest committed prefixes.
+func (n *Node) PromoteShard(shard int, node string, epoch uint64, prefixes map[string]uint64) error {
+	return n.propose(Command{Op: OpPromoteShard, ShardID: shard, NodeID: node, Epoch: epoch, Prefixes: prefixes})
 }

@@ -30,8 +30,11 @@ nucladbd -data-dir /var/lib/nucladb \
 - **TLS.** `-tls-cert` and `-tls-key` serve gRPC and REST over TLS.
   Without them, keys travel in the clear, so put the server behind
   something that terminates TLS.
-- **Health.** `GET /healthz` on the REST port answers 204, and the gRPC
-  port serves the standard health service.
+- **Health.** Use `GET /livez` for process liveness and `GET /readyz` for
+  startup and cluster routing readiness. Readiness opens the default
+  tenant (local default shard copies in cluster mode). Readiness and
+  `/healthz` return 503 for known damaged tenants. A newly opened tenant can reveal damage
+  later. The gRPC port serves the standard process health service.
 - **Metrics.** `GET /metrics` on the REST port, in Prometheus format,
   admin key required when keys are on. A cluster node adds
   `nucladb_cluster_raft_leader`, `nucladb_cluster_nodes`,
@@ -185,10 +188,43 @@ into an empty directory and start a server with that `-data-dir`:
 mkdir /var/lib/nucladb && tar xf backup.tar -C /var/lib/nucladb
 ```
 
-In a cluster each server's backup holds the shard copies it has. To
-restore a cluster, restore every server from its own backup and start
-them with the same peer list. Backups taken at different moments can
-differ by the writes in between.
+The archive's `backup-manifest.json` records each tenant's snapshot
+sequence and whether the local issued-key store is included. Preserve any
+externally configured keys, certificates, and service settings separately.
+Treat archives as sensitive. A complete corrupt WAL record now blocks
+tenant recovery, with the damaged offset in the error. An incomplete
+trailing frame may still be discarded after a crash.
+
+### Cluster checkpoint
+
+For a coordinated checkpoint, stop client writes, confirm the expected
+data is visible, and shut down all nodes cleanly. Keep every node stopped
+while taking the checkpoint. With all data directories mounted on one
+host, run the Python 3.12+ checkpoint tool:
+
+```sh
+python3 test/cluster/checkpoint.py backup /backup/run1 n0=/data/n0 n1=/data/n1 n2=/data/n2
+python3 test/cluster/checkpoint.py restore /backup/run1 n0=/restore/n0 n1=/restore/n1 n2=/restore/n2
+```
+
+The checkpoint includes Raft state, issued keys, and shard data. Restore
+every node with its original identity and peer addresses, and supply its
+original certificate configuration and startup flags. Verify client-visible
+data and measure the restore time before accepting traffic. An online
+`/backup` archive on a cluster member is a set of tenant snapshots for that
+member. Use the stopped checkpoint for cluster recovery.
+
+### Conditional upserts
+
+Pass the `sequence` returned by Get as `if_sequence` on Insert to reject
+the write if the owning shard tenant has changed. A mismatch returns
+gRPC `ABORTED` or HTTP 409. Any intervening write on that shard tenant
+can invalidate the sequence. Use this only after all nodes support the
+field. The cluster protocol now records shard commits and promotions in
+Raft. Stop the entire cluster for an upgrade from v0.5.2. For rollback,
+restore a checkpoint taken before the upgrade using the previous binaries.
+The single-node container test verifies both version transitions using a
+persistent volume.
 
 ## Limits
 

@@ -3,19 +3,17 @@
 // hashicorp/raft so every node agrees on cluster topology even across
 // network partitions and node failures.
 //
-// This governs *metadata* — "who's the leader for shard 7" — not the
-// actual vector writes, which stay on the fast path documented in
-// internal/engine (WAL + snapshot per shard). Running every vector
-// insert through Raft consensus would be correct but far too slow; Raft
-// exists here specifically to make topology decisions durable and
-// agreed-upon, then the shard leader replicates its own WAL stream to
-// followers directly (see internal/cluster/replication, once built).
+// The shard leader streams vector data directly to its replicas. Raft
+// records topology and per-tenant commit watermarks in replica-ack mode,
+// so a promotion can verify the candidate covers committed writes.
 package raft
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/hashicorp/raft"
@@ -40,7 +38,9 @@ const (
 	OpSetTenant    Op = "set_tenant"
 	OpDeleteTenant Op = "delete_tenant"
 	// OpSetKeys replaces the issued API keys.
-	OpSetKeys Op = "set_keys"
+	OpSetKeys      Op = "set_keys"
+	OpCommitShard  Op = "commit_shard"
+	OpPromoteShard Op = "promote_shard"
 )
 
 // TenantSpec is a cluster tenant's settings, applied to every shard.
@@ -63,13 +63,16 @@ type Peer struct {
 // Command is one topology change, serialized as the payload of a Raft
 // log entry.
 type Command struct {
-	Op      Op          `json:"op"`
-	NodeID  string      `json:"node_id,omitempty"`
-	Addr    string      `json:"addr,omitempty"`
-	ShardID int         `json:"shard_id,omitempty"`
-	Peer    Peer        `json:"peer,omitempty"`
-	Tenant  *TenantSpec `json:"tenant,omitempty"`
-	Keys    []byte      `json:"keys,omitempty"`
+	Op       Op                `json:"op"`
+	NodeID   string            `json:"node_id,omitempty"`
+	Addr     string            `json:"addr,omitempty"`
+	ShardID  int               `json:"shard_id,omitempty"`
+	Peer     Peer              `json:"peer,omitempty"`
+	Tenant   *TenantSpec       `json:"tenant,omitempty"`
+	Keys     []byte            `json:"keys,omitempty"`
+	Epoch    uint64            `json:"epoch,omitempty"`
+	Replica  string            `json:"replica,omitempty"`
+	Prefixes map[string]uint64 `json:"prefixes,omitempty"`
 }
 
 // State is the fully replicated cluster topology: every known node's
@@ -78,6 +81,10 @@ type State struct {
 	Nodes         map[string]string `json:"nodes"`          // node id -> address
 	ShardLeader   map[int]string    `json:"shard_leader"`   // shard id -> leader node id
 	ShardReplicas map[int][]string  `json:"shard_replicas"` // shard id -> replica node ids
+
+	Terms     map[int]uint64            `json:"terms,omitempty"`
+	Epochs    map[int]uint64            `json:"epochs,omitempty"`
+	Committed map[int]map[string]uint64 `json:"committed,omitempty"`
 
 	Peers    map[string]Peer       `json:"peers,omitempty"`    // node id -> internal addresses
 	Draining map[string]bool       `json:"draining,omitempty"` // nodes being removed
@@ -91,6 +98,9 @@ func newState() State {
 		Nodes:         make(map[string]string),
 		ShardLeader:   make(map[int]string),
 		ShardReplicas: make(map[int][]string),
+		Terms:         make(map[int]uint64),
+		Epochs:        make(map[int]uint64),
+		Committed:     make(map[int]map[string]uint64),
 		Peers:         make(map[string]Peer),
 		Draining:      make(map[string]bool),
 		Moving:        make(map[int]string),
@@ -108,6 +118,11 @@ func (s State) clone() State {
 	}
 	for k, v := range s.ShardReplicas {
 		out.ShardReplicas[k] = append([]string(nil), v...)
+	}
+	maps.Copy(out.Terms, s.Terms)
+	maps.Copy(out.Epochs, s.Epochs)
+	for shard, prefixes := range s.Committed {
+		out.Committed[shard] = maps.Clone(prefixes)
 	}
 	maps.Copy(out.Peers, s.Peers)
 	maps.Copy(out.Draining, s.Draining)
@@ -194,6 +209,43 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 		delete(f.state.Nodes, cmd.NodeID)
 	case OpSetShardLeader:
 		f.state.ShardLeader[cmd.ShardID] = cmd.NodeID
+		f.state.Terms[cmd.ShardID] = log.Index
+		f.state.Epochs[cmd.ShardID] = log.Index
+	case OpCommitShard:
+		shard := cmd.ShardID
+		if f.state.Epochs[shard] != cmd.Epoch || f.state.ShardLeader[shard] != cmd.NodeID ||
+			f.state.Moving[shard] != "" || !slices.Contains(f.state.ShardReplicas[shard], cmd.Replica) {
+			return fmt.Errorf("shard %d changed assignment before commit", shard)
+		}
+		if f.state.Committed[shard] == nil {
+			f.state.Committed[shard] = make(map[string]uint64)
+		}
+		for tenant, seq := range cmd.Prefixes {
+			if _, exists := f.state.Tenants[tenant]; !exists {
+				return fmt.Errorf("tenant %q no longer exists", tenant)
+			}
+			f.state.Committed[shard][tenant] = max(f.state.Committed[shard][tenant], seq)
+		}
+	case OpPromoteShard:
+		shard := cmd.ShardID
+		if f.state.Epochs[shard] != cmd.Epoch || !slices.Contains(f.state.ShardReplicas[shard], cmd.NodeID) {
+			return fmt.Errorf("shard %d changed assignment before promotion", shard)
+		}
+		for tenant, seq := range f.state.Committed[shard] {
+			if cmd.Prefixes[tenant] < seq {
+				return fmt.Errorf("replica %q lacks the committed prefix of tenant %q", cmd.NodeID, tenant)
+			}
+		}
+		previous := f.state.ShardLeader[shard]
+		replicas := slices.DeleteFunc(f.state.ShardReplicas[shard], func(id string) bool { return id == cmd.NodeID })
+		if previous != "" && !slices.Contains(replicas, previous) {
+			replicas = append(replicas, previous)
+		}
+		f.state.ShardReplicas[shard] = replicas
+		f.state.ShardLeader[shard] = cmd.NodeID
+		f.state.Terms[shard] = log.Index
+		f.state.Epochs[shard] = log.Index
+		delete(f.state.Moving, shard)
 	case OpAddShardReplica:
 		replicas := f.state.ShardReplicas[cmd.ShardID]
 		for _, r := range replicas {
@@ -202,6 +254,7 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 			}
 		}
 		f.state.ShardReplicas[cmd.ShardID] = append(replicas, cmd.NodeID)
+		f.state.Epochs[cmd.ShardID] = log.Index
 	case OpRemoveShardReplica:
 		replicas := f.state.ShardReplicas[cmd.ShardID]
 		filtered := replicas[:0]
@@ -211,6 +264,7 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 			}
 		}
 		f.state.ShardReplicas[cmd.ShardID] = filtered
+		f.state.Epochs[cmd.ShardID] = log.Index
 	case OpSetPeer:
 		f.state.Peers[cmd.NodeID] = cmd.Peer
 	case OpSetDraining:
@@ -231,6 +285,9 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 		}
 	case OpDeleteTenant:
 		delete(f.state.Tenants, cmd.NodeID)
+		for _, prefixes := range f.state.Committed {
+			delete(prefixes, cmd.NodeID)
+		}
 	case OpSetKeys:
 		f.state.Keys = cmd.Keys
 	}
@@ -262,6 +319,15 @@ func (f *FSM) Restore(rc io.ReadCloser) error {
 		s.ShardReplicas = make(map[int][]string)
 	}
 	fresh := newState()
+	if s.Terms == nil {
+		s.Terms = fresh.Terms
+	}
+	if s.Epochs == nil {
+		s.Epochs = fresh.Epochs
+	}
+	if s.Committed == nil {
+		s.Committed = fresh.Committed
+	}
 	if s.Peers == nil {
 		s.Peers = fresh.Peers
 	}
