@@ -106,6 +106,9 @@ func (e *Engine) checkNamed(md map[string]string) error {
 		if _, err := EncodeNamed(name, v); err != nil {
 			return err
 		}
+		if m := e.cfg.Metric; m != nil && m.Name() == "cosine" && !slices.ContainsFunc(v, func(x float32) bool { return x != 0 }) {
+			return fmt.Errorf("%w: %q: %w", ErrBadNamedVector, name, ErrZeroVector)
+		}
 		if g := e.namedGraph(name); g != nil && g.Config().Dim != len(v) {
 			return fmt.Errorf("%w: this tenant's %q vectors have %d numbers, got %d", ErrBadNamedVector, name, g.Config().Dim, len(v))
 		}

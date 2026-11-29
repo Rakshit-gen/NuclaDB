@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
 )
 
 func TestNamedVectors(t *testing.T) {
@@ -139,5 +142,44 @@ func TestEmptyNameTakesANewSize(t *testing.T) {
 	}
 	if got := e.NamedVectors()["title"]; got != 3 {
 		t.Fatalf("title size %d, want 3", got)
+	}
+}
+
+// A cosine tenant refuses an all-zero named vector, as it does a main one.
+func TestZeroNamedVectorInCosineTenant(t *testing.T) {
+	cfg := testConfig()
+	cfg.Metric = hnsw.Cosine()
+	e, err := Open(t.TempDir(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	s, err := EncodeNamed("title", []float32{0, 0, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := []float32{1, 0, 0, 0, 0, 0, 0, 0}
+	if err := e.Insert(1, main, map[string]string{NamedPrefix + "title": s}); !errors.Is(err, ErrZeroVector) {
+		t.Fatalf("zero named vector: %v", err)
+	}
+}
+
+// Replacing metadata keeps the text, and the kept text counts toward the
+// limit, so the result can't be bigger than an insert would allow.
+func TestUpdateMetadataCountsKeptText(t *testing.T) {
+	e, err := Open(t.TempDir(), testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	big := strings.Repeat("a", MaxMetadataBytes*3/4)
+	if err := e.Insert(1, make([]float32, 8), WithText(nil, big, "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.UpdateMetadata(1, map[string]string{"note": big}); !errors.Is(err, ErrMetadataTooLarge) {
+		t.Fatalf("update past the limit with the kept text: %v", err)
+	}
+	if err := e.UpdateMetadata(1, map[string]string{"note": "short"}); err != nil {
+		t.Fatal(err)
 	}
 }

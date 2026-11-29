@@ -461,6 +461,14 @@ func (e *Engine) UpdateMetadata(id uint64, metadata map[string]string) error {
 		}
 	}
 	e.metaMu.RUnlock()
+	// The kept fields count too: the merged record must fit as an insert
+	// of it would.
+	if err := validateMetadata(metadata); err != nil {
+		return err
+	}
+	if err := e.checkNamed(metadata); err != nil {
+		return err
+	}
 	var extra []byte
 	if len(metadata) > 0 {
 		b, err := json.Marshal(metadata)
