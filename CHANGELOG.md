@@ -6,6 +6,12 @@ release is on its GitHub release page.
 
 ## Unreleased
 
+## 0.5.2 (2026-11-29)
+
+### Fixed
+- Cluster keyword and hybrid search use cluster-wide BM25 statistics so
+  scores are comparable across shards. Ties are resolved by vector ID.
+
 ### Security
 - Releases are gated on vet, race tests and govulncheck, sign
   `checksums.txt` with Sigstore, attach an SPDX SBOM per archive, and get
