@@ -50,9 +50,10 @@ curl -fsSL "https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/$v/install.sh"
 The script installs two binaries into `~/.local/bin`: `nucladbd`, the
 server, and `nucladb-cli`, the command-line client. Release builds are
 available for Linux and macOS on amd64 and arm64. The script checks the
-archive's SHA256, and on signed releases checks the Sigstore signature
-with `cosign` or a logged-in `gh` when one is installed; set
-`NUCLADB_VERIFY=require` to refuse an install it couldn't check. Pinning
+archive's SHA256, and for releases after v0.5.1 refuses to install
+unless the release workflow's signature checks out, using `cosign` or a
+logged-in `gh`. `NUCLADB_VERIFY=require` also refuses the unsigned older
+releases. Pinning
 the script and the release to the same tag means a later change to the
 script on `main` can't change what you run. To run with Docker instead, use
 `docker compose up` from a clone of this repository.

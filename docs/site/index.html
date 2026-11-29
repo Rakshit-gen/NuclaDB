@@ -224,9 +224,9 @@
 $ curl -fsSL "https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/$v/install.sh" | NUCLADB_VERSION=$v sh</code></pre>
       <p style="font-size:14px;color:var(--text-dim); max-width:720px">
         It picks the build for your system (Linux or macOS, amd64 or arm64)
-        and checks its SHA256 before installing, plus the release's Sigstore
-        signature when <code>cosign</code> or a logged-in <code>gh</code> is
-        installed. <code>NUCLADB_BUILD_FROM_SOURCE=1</code> builds that same
+        and checks its SHA256 before installing. Releases after v0.5.1 must
+        also pass a signature check with <code>cosign</code> or a logged-in
+        <code>gh</code>. <code>NUCLADB_BUILD_FROM_SOURCE=1</code> builds that same
         version with <code>go install</code> instead.
       </p>
 

@@ -10,10 +10,12 @@ release is on its GitHub release page.
 - Releases are gated on vet, race tests and govulncheck, sign
   `checksums.txt` with Sigstore, attach an SPDX SBOM per archive, and get
   GitHub build provenance attestations.
-- `install.sh` checks the release signature with `cosign` or `gh` when
-  available, takes `NUCLADB_VERIFY=require` to refuse unchecked installs,
-  builds from source only with `NUCLADB_BUILD_FROM_SOURCE=1` and at the
-  requested version, and fails when it can't find the latest release.
+- `install.sh` refuses a release after v0.5.1 unless its signature, tied
+  to the release workflow and tag, checks out with `cosign` or `gh`
+  (`NUCLADB_VERIFY=none` opts out; `require` also refuses older unsigned
+  releases). It builds from source only with
+  `NUCLADB_BUILD_FROM_SOURCE=1`, at the requested version and never with
+  `require`, and fails when it can't find the latest release.
 - Builds use Go 1.26.11 (release builds were on 1.26.0, with standard
   library vulnerabilities reachable from NuclaDB's code) and
   OpenTelemetry 1.47.

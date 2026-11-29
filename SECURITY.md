@@ -39,5 +39,6 @@ cosign verify-blob --bundle checksums.txt.sigstore.json \
 gh attestation verify nucladb_X.Y.Z_linux_amd64.tar.gz --repo Rakshit-gen/NuclaDB
 ```
 
-`install.sh` runs the same check when `cosign` or a logged-in `gh` is
-installed. Releases before the signing workflow landed are checksum only.
+`install.sh` runs one of these checks with `cosign` or a logged-in `gh`,
+and refuses a release after v0.5.1 that fails it or that it can't check
+(unless `NUCLADB_VERIFY=none`). v0.5.1 and earlier are checksum only.
