@@ -60,6 +60,7 @@ this run:
   abbf3cd.
 
 **Known limit:** one machine can't show real network delay, packet
-loss, or a cut link between two servers that both keep running. The
+loss, or a cut link between two servers that both keep running.
+`netns.sh` covers cut links and delay; see [README.md](README.md). The
 servers share cores and one SSD, so these are loopback numbers, not
 what three separate machines would see.

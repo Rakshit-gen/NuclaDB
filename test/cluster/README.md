@@ -10,6 +10,9 @@ cluster confirmed is read back through each server in turn.
   for up to 30 seconds. Only confirmed ids are recorded, and the
   workload then checks them on every server.
 - `local.sh` runs everything on one machine.
+- `netns.sh` runs it on one Linux machine with each server in its own
+  network namespace, so links between servers can be cut and delayed.
+  CI runs it on every push.
 - `run.sh` runs it on three Linux servers over SSH.
 
 ## On one machine: `local.sh`
@@ -35,6 +38,40 @@ Results: [results-local.md](results-local.md).
 loss, or a link cut between two servers that both keep running. All
 three servers also share one machine's cores and disk. The latency
 numbers here are loopback numbers.
+
+## In network namespaces: `netns.sh`
+
+```sh
+test/cluster/netns.sh   # Linux, needs sudo
+```
+
+Each server gets its own network namespace and one core, joined by a
+bridge. Then, while writing:
+
+1. `kill -9` server 2, and restart it 15 s later.
+2. Cut server 1 off from the other two with iptables for 25 s. Clients
+   still reach it, as a client on its side of the split would.
+3. Add 20 ms of delay on server 1 with `tc netem`, then search and
+   write.
+4. Stop all three, start them again, and read back every write
+   confirmed in steps 1 to 3.
+
+First CI run (GitHub's ubuntu-latest, 4 cores, 2026-11-29), with 0
+missing in every step:
+
+| Step | Confirmed writes | Gave up | Longest pause |
+|---|---|---|---|
+| `kill -9` server 2 | 25,096 (627/s) | 0 | 4.4 s |
+| Cut server 1 off for 25 s | 17,637 (441/s) | 0 | 7.1 s |
+| 20 ms delay on server 1 | 4,502 (225/s) | 0 | 38 ms |
+| Full restart, read back all | 47,235 | | |
+
+Ping between servers went from 0.05 ms to 20 ms with the delay on.
+Search recall@10 was 1.000 throughout.
+
+**Known limit:** the three servers still share one machine's cores
+and disk, so this shows how the cluster handles cut links and delay,
+not how fast three real machines are.
 
 ## On three servers: `run.sh`
 
