@@ -299,10 +299,10 @@ func (m *Member) fenceLocal(ctx context.Context, payload []byte) ([]byte, error)
 // AfterWrite waits for a synchronous replica and a committed Raft
 // watermark in AckReplica mode.
 func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
-	if err := m.confirmed(ctx, tenantID, "no replica confirmed the write on shard %d within %s"); err != nil {
-		return err
+	if m.cfg.WriteAck == AckLeader || m.cfg.ReplicationFactor == 1 {
+		return m.confirmShardLeader(ctx, tenantID)
 	}
-	return m.confirmShardLeader(ctx, tenantID)
+	return m.confirmed(ctx, tenantID, "no replica confirmed the write on shard %d within %s")
 }
 
 func (m *Member) confirmShardLeader(ctx context.Context, tenantID string) error {

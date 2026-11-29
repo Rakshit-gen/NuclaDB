@@ -90,10 +90,11 @@ jobs:
           persist-credentials: false
       - name: persistent startup, upgrade, and rollback
         run: |
+          ci_key=$(openssl rand -hex 24)
           docker build -t nucladb:baseline .ci-baseline
           docker volume create nucladb-ci
           start() {
-            docker run -d --name nucladb-ci -e NUCLADB_API_KEY=ci-test \
+            docker run -d --name nucladb-ci -e NUCLADB_API_KEY="$ci_key" \
               -p 127.0.0.1:18080:8080 -v nucladb-ci:/data \
               "$1" -dim=2 -metric=l2
             curl --fail --retry 20 --retry-all-errors --retry-delay 1 \
@@ -105,11 +106,11 @@ jobs:
           }
           insert() {
             jq -nc --arg id "$1" '{id:$id,values:[1,2]}' |
-              curl --fail -H 'Authorization: Bearer ci-test' -H 'Content-Type: application/json' \
+              curl --fail -H "Authorization: Bearer $ci_key" -H 'Content-Type: application/json' \
                 -d @- http://127.0.0.1:18080/v1/vectors
           }
           get() {
-            curl --fail -H 'Authorization: Bearer ci-test' \
+            curl --fail -H "Authorization: Bearer $ci_key" \
               "http://127.0.0.1:18080/v1/vectors/$1" | jq -e --arg id "$1" '.vector.id == $id'
           }
           trap 'docker logs nucladb-ci; docker rm -f nucladb-ci; docker volume rm nucladb-ci' EXIT

@@ -32,7 +32,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -228,14 +227,6 @@ func OpenWriterAt(path string, startSeq uint64, validBytes int64) (*Writer, erro
 func openAppend(path string, startSeq uint64) (*Writer, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return nil, err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err == nil {
-		err = errors.Join(dir.Sync(), dir.Close())
-	}
-	if err != nil {
-		_ = f.Close()
 		return nil, err
 	}
 	return &Writer{f: f, nextSeq: startSeq + 1}, nil

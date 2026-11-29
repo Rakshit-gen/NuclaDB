@@ -107,6 +107,10 @@ type Engine struct {
 // since that snapshot, and returns a ready-to-use Engine. A brand-new,
 // empty dir produces an empty database.
 func Open(dir string, cfg hnsw.Config) (*Engine, error) {
+	return openEngine(dir, cfg, func() error { return syncDir(dir) })
+}
+
+func openEngine(dir string, cfg hnsw.Config, syncParent func() error) (*Engine, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -195,6 +199,11 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 
 	w, err := wal.OpenWriterAt(walPath, lastSeq, walBytes)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := syncParent(); err != nil {
+		_ = w.Close()
 		return nil, err
 	}
 

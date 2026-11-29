@@ -638,7 +638,7 @@ func (s *Store) acquire(tenantID string) (*tenant, error) {
 		return nil, ErrTenantNotFound
 	}
 	if t.engine == nil {
-		eng, err := Open(filepath.Join(s.rootDir, tenantID), t.cfg)
+		eng, err := s.openTenant(tenantID, t.cfg)
 		if err != nil {
 			err = fmt.Errorf("tenant %s: %w", tenantID, err)
 			if t.openErr != err.Error() {
@@ -659,6 +659,25 @@ func (s *Store) acquire(tenantID string) (*tenant, error) {
 	t.use.RLock()
 	t.lastUsed.Store(time.Now().UnixNano())
 	return t, nil
+}
+
+// openTenant resolves the tenant directory inside the configured store
+// root and fsyncs that directory after creating the WAL.
+func (s *Store) openTenant(id string, cfg hnsw.Config) (*Engine, error) {
+	if !filepath.IsLocal(id) || filepath.Base(id) != id {
+		return nil, ErrInvalidTenantID
+	}
+	root, err := os.OpenRoot(s.rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := root.Open(id)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return openEngine(filepath.Join(s.rootDir, id), cfg, dir.Sync)
 }
 
 // Engine returns tenantID's underlying Engine, opening it on first access

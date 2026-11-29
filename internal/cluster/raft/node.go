@@ -115,10 +115,20 @@ func (n *Node) IsLeader() bool {
 }
 
 // State returns the FSM's current topology. Safe to call on any node.
-// ConfirmLeadership checks the Raft quorum and waits for committed topology to apply.
+// ConfirmLeadership checks the Raft quorum. A committed entry from this
+// term establishes the read barrier once the FSM has applied through it.
+// A newly elected or lagging leader uses Raft's explicit barrier.
 func (n *Node) ConfirmLeadership() error {
+	term := n.raft.CurrentTerm()
 	if err := n.raft.VerifyLeader().Error(); err != nil {
 		return err
+	}
+	commit := n.raft.CommitIndex()
+	if term == n.raft.CurrentTerm() && n.fsm.appliedIndex() >= commit {
+		var entry raft.Log
+		if err := n.logs.GetLog(commit, &entry); err == nil && entry.Term == term {
+			return nil
+		}
 	}
 	return n.raft.Barrier(n.proposeTimeout).Error()
 }
