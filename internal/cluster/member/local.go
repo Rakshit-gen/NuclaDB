@@ -2,6 +2,7 @@ package member
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -180,7 +181,9 @@ func (m *Member) follow(ctx context.Context, name, addr string) {
 		return
 	}
 	for ctx.Err() == nil {
-		if err := m.client.Follow(ctx, addr, name, e); err != nil && ctx.Err() == nil {
+		err := m.client.FollowReady(ctx, addr, name, e, func() { m.current.Store(name, addr) })
+		m.current.CompareAndDelete(name, addr)
+		if err != nil && ctx.Err() == nil {
 			log.Printf("member: following %s at %s: %v", name, addr, err)
 		}
 		select {
@@ -198,21 +201,71 @@ func (m *Member) ShardOf(tenantID string) (string, bool) {
 
 // BeforeWrite implements grpcapi.Cluster: only a shard's leader takes
 // writes, and not while the shard is being handed to another node.
-func (m *Member) BeforeWrite(tenantID string) error {
+func (m *Member) BeforeWrite(tenantID string) (func(), error) {
 	_, shard, ok := router.ParseShardTenant(tenantID)
 	if !ok {
-		return nil
+		return func() {}, nil
 	}
+	g := m.gate(tenantID)
+	g.RLock()
 	st := m.state.Load()
 	if st == nil || st.ShardLeader[shard] != m.cfg.Self.ID {
+		g.RUnlock()
 		// Unavailable, not FailedPrecondition: it clears once the caller
 		// finds the new leader, and FailedPrecondition means it won't.
-		return status.Errorf(codes.Unavailable, "this node doesn't lead shard %d", shard)
+		return nil, status.Errorf(codes.Unavailable, "this node doesn't lead shard %d", shard)
 	}
 	if st.Moving[shard] != "" {
-		return status.Errorf(codes.Unavailable, "shard %d is moving to %s", shard, st.Moving[shard])
+		g.RUnlock()
+		return nil, status.Errorf(codes.Unavailable, "shard %d is moving to %s", shard, st.Moving[shard])
 	}
-	return nil
+	return g.RUnlock, nil
+}
+
+func (m *Member) gate(name string) *sync.RWMutex {
+	g, _ := m.gates.LoadOrStore(name, new(sync.RWMutex))
+	return g.(*sync.RWMutex)
+}
+
+// fenceLocal runs on a shard's leader during a handover. Once this node
+// sees the shard as moving, it waits for every write it already admitted
+// to apply, then reports each tenant's last sequence: no write lands
+// after that until the move ends.
+func (m *Member) fenceLocal(ctx context.Context, payload []byte) ([]byte, error) {
+	var shard int
+	if err := json.Unmarshal(payload, &shard); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.interval)
+	defer cancel()
+	var st *raft.State
+	for {
+		st = m.state.Load()
+		if st != nil && st.ShardLeader[shard] != m.cfg.Self.ID {
+			return nil, fmt.Errorf("member: fence: this node doesn't lead shard %d", shard)
+		}
+		if st != nil && st.Moving[shard] != "" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("member: fence: shard %d isn't moving here yet", shard)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	out := map[string]uint64{}
+	for id := range st.Tenants {
+		name := router.ShardTenant(id, shard)
+		g := m.gate(name)
+		g.Lock()
+		g.Unlock() // only waiting out the writes holding it
+		e, err := m.cfg.Store.Engine(name)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = e.LastSeq()
+	}
+	return json.Marshal(out)
 }
 
 // AfterWrite implements grpcapi.Cluster: with AckReplica, it waits until

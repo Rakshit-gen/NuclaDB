@@ -149,7 +149,7 @@ func (c *Checker) tick(ctx context.Context) {
 				c.mu.Unlock()
 			}
 		case n >= c.failureThreshold && !c.failedOver[id]:
-			if err := c.cluster.FailoverNode(id, c.isDown); err == nil {
+			if err := c.cluster.FailoverNode(id, c.IsDown); err == nil {
 				c.failedOver[id] = true
 			} else {
 				log.Printf("health: failing over %s: %v", id, err)
@@ -158,9 +158,9 @@ func (c *Checker) tick(ctx context.Context) {
 	}
 }
 
-// isDown reports whether id has failed enough probes in a row to count as
+// IsDown reports whether id has failed enough probes in a row to count as
 // down, so failover doesn't wait on it.
-func (c *Checker) isDown(id string) bool {
+func (c *Checker) IsDown(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.failures[id] >= c.failureThreshold

@@ -154,10 +154,14 @@ type Member struct {
 	state atomic.Pointer[raft.State] // latest applied, for the write path
 
 	acks *ackTracker
-	// moveSamples remembers, per shard, the progress seen on the last
-	// converge tick of a handover.
-	moveSamples map[int]string
-	keysSeen    []byte
+	// current maps a shard tenant this node follows to the leader address
+	// it is streaming from, once the stream has passed its handshake.
+	current sync.Map
+	// gates holds a *sync.RWMutex per shard tenant: local writes hold it
+	// for reading from BeforeWrite until applied, and a handover fence
+	// takes it for writing to wait them out.
+	gates    sync.Map
+	keysSeen []byte
 }
 
 // Start runs the node. A node with Raft state picks up where it left
@@ -206,7 +210,7 @@ func Start(cfg Config) (*Member, error) {
 	if cfg.DownAfter <= 0 {
 		cfg.DownAfter = 30 * time.Second
 	}
-	m := &Member{cfg: cfg, interval: cfg.HealthInterval, acks: newAckTracker(), moveSamples: map[int]string{}}
+	m := &Member{cfg: cfg, interval: cfg.HealthInterval, acks: newAckTracker()}
 	if m.interval <= 0 {
 		m.interval = time.Second
 	}
@@ -281,10 +285,11 @@ func Start(cfg Config) (*Member, error) {
 		m.run(func() { m.joinLoop(ctx) })
 	}
 	srv := &replication.Server{
-		TLS:    cfg.TLS,
-		Lookup: m.lookup,
-		OnAck:  m.acks.ack,
-		Handle: m.handle,
+		TLS:     cfg.TLS,
+		Lookup:  m.lookup,
+		OnAck:   m.acks.ack,
+		Current: m.isCurrent,
+		Handle:  m.handle,
 	}
 	m.run(func() {
 		if err := srv.Serve(ctx, ln); err != nil {
@@ -319,6 +324,23 @@ func (m *Member) Close() error {
 
 // State is the node's view of the cluster.
 func (m *Member) State() raft.State { return m.node.State() }
+
+// isCurrent reports whether this node's copy of a shard tenant is in
+// step with the shard's leader: it is the leader, or it is streaming from
+// the leader past the handshake.
+func (m *Member) isCurrent(name string) bool {
+	_, shard, ok := router.ParseShardTenant(name)
+	st := m.state.Load()
+	if !ok || st == nil {
+		return false
+	}
+	leader := st.ShardLeader[shard]
+	if leader == m.cfg.Self.ID {
+		return true
+	}
+	addr, ok := m.current.Load(name)
+	return ok && leader != "" && addr == st.Peers[leader].Repl
+}
 
 // lookup serves the local copies of shard tenants to followers and
 // progress checks.
@@ -373,6 +395,9 @@ var errNoLeader = errors.New("member: no cluster leader right now; try again")
 // handle answers requests from other nodes: the leader carries them out,
 // any other node passes them on to the leader.
 func (m *Member) handle(ctx context.Context, op string, payload []byte) ([]byte, error) {
+	if op == opFence {
+		return m.fenceLocal(ctx, payload)
+	}
 	if m.node.IsLeader() {
 		return m.handleLeader(op, payload)
 	}

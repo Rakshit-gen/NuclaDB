@@ -42,11 +42,11 @@ func (f *fakeCluster) CreateTenant(_ context.Context, req *pb.CreateTenantReques
 
 func (f *fakeCluster) ShardOf(id string) (string, bool) { return "default", id == "shard-0" }
 
-func (f *fakeCluster) BeforeWrite(string) error {
+func (f *fakeCluster) BeforeWrite(string) (func(), error) {
 	if f.refuse {
-		return status.Error(codes.FailedPrecondition, "not the leader")
+		return nil, status.Error(codes.FailedPrecondition, "not the leader")
 	}
-	return nil
+	return func() {}, nil
 }
 
 func (f *fakeCluster) AfterWrite(context.Context, string) error { f.after++; return nil }

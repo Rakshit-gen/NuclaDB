@@ -52,9 +52,11 @@ type Cluster interface {
 	// tenants are served locally, to keys allowed on that cluster tenant.
 	ShardOf(tenantID string) (clusterTenant string, ok bool)
 	// BeforeWrite refuses a write to a shard tenant this node doesn't
-	// lead. AfterWrite returns once the write is replicated as far as
-	// the cluster requires.
-	BeforeWrite(tenantID string) error
+	// lead. On success the caller applies the write and then calls done,
+	// so a shard handover can wait out writes already admitted.
+	// AfterWrite returns once the write is replicated as far as the
+	// cluster requires.
+	BeforeWrite(tenantID string) (done func(), err error)
 	AfterWrite(ctx context.Context, tenantID string) error
 }
 
@@ -75,10 +77,13 @@ func (s *Server) localWrite(ctx context.Context, tenantID string, write func() e
 	if s.cluster == nil {
 		return write()
 	}
-	if err := s.cluster.BeforeWrite(tenantID); err != nil {
+	done, err := s.cluster.BeforeWrite(tenantID)
+	if err != nil {
 		return err
 	}
-	if err := write(); err != nil {
+	err = write()
+	done()
+	if err != nil {
 		return err
 	}
 	return s.cluster.AfterWrite(ctx, tenantID)
@@ -356,13 +361,29 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 		n += int64(len(byTenant[tenantID]))
 	}
 	if s.cluster != nil {
-		for _, b := range batches {
-			if err := s.cluster.BeforeWrite(b.TenantID); err != nil {
-				return nil, err
+		// In name order, so two batches over the same shards can't each
+		// hold one and wait on the other while a handover waits on both.
+		slices.SortFunc(batches, func(a, b engine.TenantBatch) int { return strings.Compare(a.TenantID, b.TenantID) })
+		var dones []func()
+		release := func() {
+			for _, d := range dones {
+				d()
 			}
 		}
-	}
-	if err := s.store.InsertBatches(batches); err != nil {
+		for _, b := range batches {
+			done, err := s.cluster.BeforeWrite(b.TenantID)
+			if err != nil {
+				release()
+				return nil, err
+			}
+			dones = append(dones, done)
+		}
+		err := s.store.InsertBatches(batches)
+		release()
+		if err != nil {
+			return nil, toStatus(err)
+		}
+	} else if err := s.store.InsertBatches(batches); err != nil {
 		return nil, toStatus(err)
 	}
 	if s.cluster != nil {

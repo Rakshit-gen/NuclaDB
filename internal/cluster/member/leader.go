@@ -6,9 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Rakshit-gen/nucladb/internal/cluster/raft"
@@ -24,6 +23,9 @@ const (
 	opSetTenant    = "set-tenant"
 	opDeleteTenant = "delete-tenant"
 	opSetKeys      = "set-keys"
+	// opFence goes to a shard's leader, not the Raft leader (see
+	// Member.fenceLocal).
+	opFence = "fence"
 )
 
 type joinRequest struct {
@@ -108,8 +110,6 @@ func (m *Member) leaderLoop(ctx context.Context) {
 			if err := m.converge(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("member: arranging shards: %v", err)
 			}
-		} else {
-			clear(m.moveSamples)
 		}
 		select {
 		case <-ctx.Done():
@@ -202,6 +202,18 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 		return nil // the health checker fails it over if it stays down
 	}
 
+	// 0. Writes wait for a replica to confirm them, so a shard whose every
+	// replica is down takes no writes. Copy it to a healthy node now, not
+	// after DownAfter. Step 3 drops the extra copy once the ring's own
+	// picks have caught up again.
+	if len(replicas) > 0 && !slices.ContainsFunc(replicas, func(id string) bool { return !m.checker.IsDown(id) }) {
+		for _, id := range slices.Sorted(maps.Keys(st.Nodes)) {
+			if id != leader && !slices.Contains(replicas, id) && !st.Draining[id] && failures[id] == 0 {
+				return m.node.AddShardReplica(shard, id)
+			}
+		}
+	}
+
 	// 1. Every node meant to hold the shard gets a copy first.
 	added := false
 	for _, id := range desired {
@@ -219,23 +231,53 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 	// 2. Hand leadership over: hold writes, wait until the new leader has
 	// everything the old one has, then switch.
 	if target := desired[0]; target != leader {
+		// Not to a node that is failing health checks: the move holds the
+		// shard's writes until the target catches up, which a dead node
+		// never does. It moves once the node answers again.
+		if failures[target] > 0 {
+			if st.Moving[shard] != "" {
+				return m.node.SetMoving(shard, "")
+			}
+			return nil
+		}
 		if st.Moving[shard] != target {
-			delete(m.moveSamples, shard)
+			// The move holds writes until the target has everything, so
+			// start it only when little is left: a node back from a long
+			// outage catches up first, with writes flowing.
+			lead, ok1 := m.progress(st, shard, leader)
+			next, ok2 := m.progress(st, shard, target)
+			if !ok1 || !ok2 || !within(next, lead, moveLag) {
+				return nil
+			}
+			// One shard at a time: each hold waits on its own fence, and
+			// holds started together would wait on each other's turn.
+			for other, to := range st.Moving {
+				if other != shard && to != "" {
+					return nil
+				}
+			}
 			return m.node.SetMoving(shard, target)
 		}
-		lead, ok1 := m.progressString(st, shard, leader)
-		next, ok2 := m.progressString(st, shard, target)
-		if !ok1 || !ok2 || lead != next {
-			delete(m.moveSamples, shard)
-			return nil
+		// The old leader fences the shard: no write lands there after
+		// lead. Then wait for the target to hold exactly that.
+		lead, err := m.fence(ctx, st, shard, leader)
+		if err != nil {
+			return nil // tried again next tick
 		}
-		// Two equal readings a tick apart: the old leader has applied the
-		// hold and no write slipped in between.
-		if m.moveSamples[shard] != lead {
-			m.moveSamples[shard] = lead
-			return nil
+		deadline := time.Now().Add(m.interval)
+		for {
+			next, ok := m.progress(st, shard, target)
+			if ok && maps.Equal(next, lead) {
+				break
+			}
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				// Don't hold writes while it catches up; start over
+				// once it's close again.
+				log.Printf("member: shard %d: %s didn't catch up within %s of the hold; letting writes through and trying later", shard, target, m.interval)
+				return m.node.SetMoving(shard, "")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		delete(m.moveSamples, shard)
 		// The old leader becomes a replica before it stops leading: a node
 		// that is briefly neither deletes its copy, leaving one full copy
 		// until it has streamed everything back.
@@ -289,16 +331,30 @@ func (m *Member) convergeShard(ctx context.Context, st raft.State, shard int, de
 // Known limit: a write the old copy confirms between that reading and the
 // drop is on the new copy only once it streams there; a leader lost in
 // that gap (milliseconds) can lose it.
-func caughtUp(got, lead map[string]uint64) bool {
+// moveLag is how many writes per tenant a handover target may be behind
+// when the move starts holding writes. A replica applies writes at index
+// insert speed, a millisecond or more each on a busy node, so this keeps
+// the hold well under a second.
+const moveLag = 64
+
+// within reports whether got is at most lag writes behind lead in every
+// tenant.
+func within(got, lead map[string]uint64, lag uint64) bool {
 	for t, seq := range lead {
-		if got[t] < seq {
+		if got[t]+lag < seq {
 			return false
 		}
 	}
 	return true
 }
 
-// progress asks nodeID how far each tenant's copy of shard has got.
+func caughtUp(got, lead map[string]uint64) bool { return within(got, lead, 0) }
+
+// progress asks nodeID how far each tenant's copy of shard has got. It
+// fails for a copy that isn't in step with the shard's leader (see
+// replication.Client.CurrentProgress): a restarted old leader can hold
+// writes that never replicated, and its sequence can match the leader's
+// with different records behind it.
 func (m *Member) progress(st raft.State, shard int, nodeID string) (map[string]uint64, bool) {
 	addr := st.Peers[nodeID].Repl
 	if addr == "" {
@@ -307,7 +363,7 @@ func (m *Member) progress(st raft.State, shard int, nodeID string) (map[string]u
 	out := map[string]uint64{}
 	for id := range st.Tenants {
 		ctx, cancel := context.WithTimeout(context.Background(), m.interval)
-		seq, err := m.client.Progress(ctx, addr, router.ShardTenant(id, shard))
+		seq, err := m.client.CurrentProgress(ctx, addr, router.ShardTenant(id, shard))
 		cancel()
 		if err != nil {
 			return nil, false
@@ -317,22 +373,25 @@ func (m *Member) progress(st raft.State, shard int, nodeID string) (map[string]u
 	return out, true
 }
 
-// progressString is progress in a form two readings compare with ==.
-func (m *Member) progressString(st raft.State, shard int, nodeID string) (string, bool) {
-	p, ok := m.progress(st, shard, nodeID)
-	if !ok {
-		return "", false
+// fence asks shard's leader to stop taking writes to it and say where
+// each tenant's copy ended (see Member.fenceLocal).
+func (m *Member) fence(ctx context.Context, st raft.State, shard int, leader string) (map[string]uint64, error) {
+	addr := st.Peers[leader].Repl
+	if addr == "" {
+		return nil, fmt.Errorf("member: no address for %s", leader)
 	}
-	ids := make([]string, 0, len(p))
-	for id := range p {
-		ids = append(ids, id)
+	payload, err := json.Marshal(shard)
+	if err != nil {
+		return nil, err
 	}
-	slices.Sort(ids)
-	var b strings.Builder
-	for _, id := range ids {
-		b.WriteString(id + "=" + strconv.FormatUint(p[id], 10) + ";")
+	ctx, cancel := context.WithTimeout(ctx, 2*m.interval)
+	defer cancel()
+	reply, err := m.client.Request(ctx, addr, opFence, payload)
+	if err != nil {
+		return nil, err
 	}
-	return b.String(), true
+	var lead map[string]uint64
+	return lead, json.Unmarshal(reply, &lead)
 }
 
 // removeDrained takes nodes that are leaving and hold no shard out of the

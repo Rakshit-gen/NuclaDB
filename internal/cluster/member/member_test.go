@@ -45,6 +45,10 @@ type testNode struct {
 	stop func()
 }
 
+// testDownAfter is how long a node is unreachable before its shards are
+// moved off it. Short, so tests see rebalancing; a test may raise it.
+var testDownAfter = time.Second
+
 const adminKey = "admin-key-for-member-tests-0123"
 
 func startNode(t *testing.T, self Peer, peers []Peer, join []string, tlsCfg *tls.Config) *testNode {
@@ -69,7 +73,7 @@ func startNodeIn(t *testing.T, dir string, self Peer, peers []Peer, join []strin
 		Default:    engine.IndexSpec{Dim: 2, Metric: "l2", Index: "hnsw"},
 		Keys:       keys,
 		TLS:        tlsCfg,
-		DownAfter:  time.Second,
+		DownAfter:  testDownAfter,
 		AckTimeout: 2 * time.Second,
 		// Slower than the package defaults: a 50ms lease lapses on a busy CI
 		// runner and calls fail with "no cluster leader" mid-test.
@@ -494,5 +498,57 @@ func TestFullRestartKeepsData(t *testing.T) {
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// With a long DownAfter, a shard whose only replica dies must still take
+// writes: they wait for a replica's confirmation, so the cluster copies
+// the shard to a healthy node instead of waiting out DownAfter.
+func TestWritesContinueWhenOnlyReplicaDies(t *testing.T) {
+	testDownAfter = time.Hour
+	t.Cleanup(func() { testDownAfter = time.Second })
+	ctx := context.Background()
+	peers := []Peer{newPeer(t, "n0"), newPeer(t, "n1"), newPeer(t, "n2")}
+	nodes := map[string]*testNode{}
+	for _, p := range peers {
+		nodes[p.ID] = startNode(t, p, peers, nil, nil)
+	}
+	eventually(t, "shards assigned", func() error { return assigned(nodes["n0"].m, 4) })
+
+	// The victim is the only replica of some shard it doesn't lead.
+	st := nodes["n0"].m.State()
+	victim := ""
+	for shard := range 4 {
+		if r := st.ShardReplicas[shard]; len(r) == 1 {
+			victim = r[0]
+			break
+		}
+	}
+	if victim == "" {
+		t.Fatalf("no shard with one replica: %+v", st)
+	}
+	var c pb.NuclaDBClient
+	for _, p := range peers {
+		if p.ID != victim {
+			c = client(t, p.API, adminKey)
+		}
+	}
+	nodes[victim].stop()
+
+	// Every shard takes a write again well before DownAfter.
+	deadline := time.Now().Add(20 * time.Second)
+	for i := range 40 {
+		for {
+			wctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			_, err := c.Insert(wctx, &pb.InsertRequest{Vector: &pb.Vector{Id: strconv.Itoa(i), Values: []float32{float32(i), 1}}})
+			cancel()
+			if err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("write %d still failing with %s down: %v", i, victim, err)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 }
