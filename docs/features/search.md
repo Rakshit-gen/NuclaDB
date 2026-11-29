@@ -122,7 +122,10 @@ both match a stored 5. The range operators read strings that hold numbers
 as numbers too, as before.
 
 Operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte` and
-`exists`. When a filter matches only a few items (4,096 or fewer by
+`exists`. Every operator but `ne` and `not_in` is indexed: NuclaDB keeps
+each key's values, the ids that have the key, and its distinct numbers in
+sorted order, so it can count a filter's matches without looking at
+every item. When a filter matches only a few items (4,096 or fewer by
 default, set with `-exact-filter-limit`), NuclaDB skips the graph and checks
 each match directly, so a narrow filter still returns a full, exact top 10.
 A broader filter is checked during the graph search: only matching items
@@ -254,10 +257,10 @@ curl -s localhost:8080/v1/vectors:delete -d '{"tenant_id": "docs", "filters": {"
 {"deleted":1}
 ```
 
-An `eq` or `in` filter goes straight to the matching ids. Any other
-filter checks every vector in the tenant, so on large tenants each page
-of a filtered list costs a full pass; start the filter with an `eq` or
-`in` where you can. In a cluster the delete runs on every shard; if one
+An `eq`, `in`, `exists` or range filter goes straight to the matching
+ids. A filter of only `ne` and `not_in` checks every vector in the
+tenant. Each page of a filtered list repeats the match, so on large
+tenants a page costs as much as the whole filter. In a cluster the delete runs on every shard; if one
 shard fails the others may already have deleted their part, and running
 it again is safe.
 

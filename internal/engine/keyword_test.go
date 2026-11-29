@@ -108,7 +108,7 @@ func TestTextAndSparseSearch(t *testing.T) {
 		t.Fatalf("ExternalID kept reserved keys: %v", md)
 	}
 	e.metaMu.RLock()
-	for k := range e.postings {
+	for k := range e.filters.postings {
 		if len(k) > 0 && k[0] == typedMark[0] && (k[:len(TextKey)] == TextKey || k[:len(SparseKey)] == SparseKey) {
 			t.Errorf("posting for reserved key %q", k)
 		}

@@ -83,9 +83,9 @@ type Engine struct {
 
 	metaMu   sync.RWMutex
 	metadata map[uint64]map[string]string
-	// postings maps "key\x00value" to the ids whose metadata has that pair,
-	// so a filtered search can see how selective its filter is.
-	postings map[string]map[uint64]struct{}
+	// filters indexes metadata for eq, in, exists and range filters, so a
+	// filtered search can see how selective its filter is.
+	filters *filterIndex
 	// keyword indexes texts for BM25 and sparse vectors (see keyword.go).
 	keyword *keywordIndex
 
@@ -199,7 +199,7 @@ func Open(dir string, cfg hnsw.Config) (*Engine, error) {
 		seq:         lastSeq,
 		snapshotSeq: snapshotSeq,
 		metadata:    metadata,
-		postings:    buildPostings(metadata),
+		filters:     newFilterIndex(metadata),
 		keyword:     newKeywordIndex(metadata),
 	}
 	e.exactFilterLimit.Store(DefaultExactFilterLimit)
@@ -760,7 +760,7 @@ func (e *Engine) LoadSnapshot(snapshotR, metadataR io.Reader, seq uint64) error 
 	e.snapshotSeq = gotSeq
 	e.metaMu.Lock()
 	e.metadata = metadata
-	e.postings = buildPostings(metadata)
+	e.filters = newFilterIndex(metadata)
 	e.keyword = newKeywordIndex(metadata)
 	e.metaMu.Unlock()
 	e.notifyWAL()
@@ -920,10 +920,9 @@ const DefaultEf = 64
 // Search returns up to topK nearest neighbors of query, optionally
 // restricted to vectors whose metadata matches every filter.
 //
-// With a filter, Search first uses the postings index to count the vectors
-// an Eq or In filter allows. A selective filter (up to the exact filter
-// limit) is
-// answered exactly by scoring just those vectors, so it can't come back
+// With a filter, Search first uses the filter index to count the vectors
+// an eq, in, exists or range filter allows. A selective filter (up to the
+// exact filter limit) is answered exactly by scoring just those vectors, so it can't come back
 // short. A broad filter post-filters an overfetched graph search, widening
 // ef and retrying a bounded number of times; if that still finds fewer
 // than topK matches, it scores every match exactly.
@@ -1042,34 +1041,39 @@ func (e *Engine) exactSearch(ctx context.Context, g *hnsw.Graph, query []float32
 }
 
 // filterCandidates returns the ids matching every filter, if the most
-// selective Eq or In filter allows at most limit ids. ok is false when
-// the filter is too broad for an exact scan. With no Eq or In filter, only
-// an unlimited call scans, and it checks every stored id. pool is how many
-// ids an exact scan would check: the most selective Eq or In filter's
-// size, or every stored id.
+// selective indexed filter allows at most limit ids. ok is false when the
+// filters are too broad for an exact scan. With no usable index, only an
+// unlimited call scans, and it checks every stored id. pool is how many
+// ids an exact scan would check: the smallest indexed filter's size, or
+// every stored id.
+//
+// eq, in and exists are sized in full. A range filter is sized only up to
+// the smaller of limit and the best so far, and gives up at once when it
+// spans more distinct values than that, so a broad range costs a binary
+// search rather than a walk over its values.
 func (e *Engine) filterCandidates(g *hnsw.Graph, filters []Filter, limit int) (ids []uint64, pool int, ok bool) {
 	e.metaMu.RLock()
 	defer e.metaMu.RUnlock()
 
 	var best []map[uint64]struct{}
 	bestSize := -1
-	for _, f := range filters {
-		if f.Op != OpEq && f.Op != OpIn {
-			continue
-		}
-		var sets []map[uint64]struct{}
-		seenValues := make(map[string]struct{}, len(f.Values))
-		size := 0
-		for _, v := range f.Values {
-			if _, duplicate := seenValues[v]; duplicate {
-				continue
-			}
-			seenValues[v] = struct{}{}
-			p := e.postings[postingKey(f.Key, v)]
-			sets, size = append(sets, p), size+len(p)
-		}
-		if bestSize < 0 || size < bestSize {
+	consider := func(f Filter, cap int) {
+		if sets, size, ok := e.filters.sets(f, cap); ok && (bestSize < 0 || size < bestSize) {
 			best, bestSize = sets, size
+		}
+	}
+	for _, f := range filters {
+		if f.Op == OpEq || f.Op == OpIn || f.Op == OpExists {
+			consider(f, math.MaxInt)
+		}
+	}
+	for _, f := range filters {
+		if f.Op >= OpGt && f.Op <= OpLte {
+			cap := g.Len()
+			if bestSize >= 0 {
+				cap = bestSize
+			}
+			consider(f, min(cap, limit))
 		}
 	}
 
@@ -1081,8 +1085,18 @@ func (e *Engine) filterCandidates(g *hnsw.Graph, filters []Filter, limit int) (i
 	switch {
 	case bestSize >= 0 && bestSize <= limit:
 		check = make([]uint64, 0, bestSize)
+		var seen map[uint64]struct{}
+		if len(best) > 1 { // a list value can sit in several sets
+			seen = make(map[uint64]struct{}, bestSize)
+		}
 		for _, set := range best {
 			for id := range set {
+				if seen != nil {
+					if _, dup := seen[id]; dup {
+						continue
+					}
+					seen[id] = struct{}{}
+				}
 				check = append(check, id)
 			}
 		}
@@ -1128,64 +1142,20 @@ func (e *Engine) filterMatches(candidates []hnsw.SearchResult, filters []Filter,
 	return out
 }
 
-func postingKey(k, v string) string { return k + "\x00" + v }
-
-func buildPostings(metadata map[uint64]map[string]string) map[string]map[uint64]struct{} {
-	p := make(map[string]map[uint64]struct{})
-	for id, md := range metadata {
-		for k, v := range md {
-			if separatelyIndexed(k) {
-				continue
-			}
-			for _, s := range scalars(v) {
-				addPosting(p, postingKey(k, s), id)
-			}
-		}
-	}
-	return p
-}
-
-func addPosting(p map[string]map[uint64]struct{}, key string, id uint64) {
-	ids := p[key]
-	if ids == nil {
-		ids = make(map[uint64]struct{})
-		p[key] = ids
-	}
-	ids[id] = struct{}{}
-}
-
 // setMeta replaces id's metadata (nil or empty clears it) and keeps the
-// postings index in step.
+// filter and keyword indexes in step.
 func (e *Engine) setMeta(id uint64, md map[string]string) {
 	e.metaMu.Lock()
 	defer e.metaMu.Unlock()
 	e.keyword.remove(id, e.metadata[id])
-	for k, v := range e.metadata[id] {
-		if separatelyIndexed(k) {
-			continue
-		}
-		for _, s := range scalars(v) {
-			key := postingKey(k, s)
-			delete(e.postings[key], id)
-			if len(e.postings[key]) == 0 {
-				delete(e.postings, key)
-			}
-		}
-	}
+	e.filters.remove(id, e.metadata[id])
 	if len(md) == 0 {
 		delete(e.metadata, id)
 		return
 	}
 	e.metadata[id] = cloneMetadata(md)
 	e.keyword.add(id, md)
-	for k, v := range md {
-		if separatelyIndexed(k) {
-			continue
-		}
-		for _, s := range scalars(v) {
-			addPosting(e.postings, postingKey(k, s), id)
-		}
-	}
+	e.filters.add(id, md)
 }
 
 // Snapshot writes the current graph and metadata to disk and rotates the
@@ -1440,8 +1410,8 @@ func validFilters(filters []Filter) error {
 }
 
 // Matching returns the ids whose metadata matches every filter, in
-// ascending order. An Eq or In filter narrows the check to its postings;
-// otherwise every stored id is checked.
+// ascending order. An indexed filter narrows the check to its ids;
+// otherwise (only ne and not_in) every stored id is checked.
 func (e *Engine) Matching(filters []Filter) ([]uint64, error) {
 	if err := validFilters(filters); err != nil {
 		return nil, err
@@ -1452,9 +1422,8 @@ func (e *Engine) Matching(filters []Filter) ([]uint64, error) {
 }
 
 // ListMatching is List restricted to ids matching filters.
-// Known limit: each page re-matches the whole tenant, O(n) per page;
-// fine for scrolling thousands of pages of a million vectors, keep a
-// cursor over the postings if it isn't.
+// Known limit: each page re-runs the filter, O(matches) per page (O(n)
+// for only ne and not_in); keep a cursor over the index if that matters.
 func (e *Engine) ListMatching(start uint64, limit int, filters []Filter) (ids []uint64, more bool, err error) {
 	if len(filters) == 0 {
 		ids, more = e.List(start, limit)

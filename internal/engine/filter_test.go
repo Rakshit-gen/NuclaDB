@@ -299,7 +299,7 @@ func TestDeleteAndListMatching(t *testing.T) {
 		}
 	}
 
-	// Range filter, no postings: scans. Two pages of 3, then the rest.
+	// Range filter, through the numeric index. Two pages of 3, then the rest.
 	gt := []Filter{{Key: "n", Op: OpGt, Values: []string{"12"}}}
 	var got []uint64
 	start := uint64(0)
