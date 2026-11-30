@@ -4,7 +4,7 @@ How to run `nucladbd` on one machine or as a cluster, and how to look
 after it. Every flag is listed by `nucladbd -h`.
 
 Install the binaries for a release (Linux and macOS, amd64 and arm64)
-with `curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/v0.5.3/install.sh | NUCLADB_VERSION=v0.5.3 sh`
+with `curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/v0.5.4/install.sh | NUCLADB_VERSION=v0.5.4 sh`
 (swap in the tag you want), or download them from the GitHub releases page. `nucladbd version`
 prints the version.
 
@@ -245,8 +245,7 @@ persistent volume.
 
 Issued-key changes are applied in Raft log order. Members update their
 local authentication view as they apply the log. Upgrade every member
-together with the cluster stopped when moving from v0.5.3 to a version
-with replicated key mutations. Older voters cannot apply the new key
+together with the cluster stopped when moving from v0.5.3 to v0.5.4. Older voters cannot apply the new key
 mutation command. Roll back using a checkpoint taken before the upgrade.
 
 ## Limits

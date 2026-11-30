@@ -6,6 +6,14 @@ release is on its GitHub release page.
 
 ## Unreleased
 
+## 0.5.4 (2026-11-30)
+
+- Apply concurrent cluster API-key changes atomically through Raft.
+- Retry cluster writes only after a confirmed pre-storage rejection. Report partial batch outcomes through gRPC and REST.
+- Stage checkpoint restores before exposing destinations and verify recovered data with an issued key.
+- Bound search and WAL allocations, constrain storage paths, and update affected dependencies.
+- Upgrade clusters from v0.5.3 with every member stopped. Roll back by restoring a pre-upgrade checkpoint under v0.5.3.
+
 ## 0.5.3 (2026-11-30)
 
 ### Added
