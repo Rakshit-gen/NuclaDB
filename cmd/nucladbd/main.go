@@ -221,7 +221,7 @@ func main() {
 			configuredKeys, err = auth.New([]auth.Key{{Key: envAPIKey, Tenants: []string{"*"}, Admin: true}})
 		}
 		if err != nil {
-			log.Fatalf("nucladbd: %v", err)
+			log.Fatal("nucladbd: invalid API-key configuration; verify the configured keys and file permissions")
 		}
 		// Keys issued through the API are kept as hashes next to the tenants,
 		// or in a bucket for hosts whose disk doesn't outlast a deploy.

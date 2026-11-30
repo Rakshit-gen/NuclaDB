@@ -346,7 +346,22 @@ func (path FileStore) Save(b []byte) error {
 	return d.Sync()
 }
 
+func isIssuedToken(key string) bool {
+	const prefix = "nk_"
+	if len(key) != len(prefix)+32 || !strings.HasPrefix(key, prefix) {
+		return false
+	}
+	for _, c := range key[len(prefix):] {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func hashKey(key string) string {
+	// Only cryptographically random 192-bit bearer tokens are stored in this
+	// index. Passwords and administrator-supplied credentials are not stored here.
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
 }

@@ -388,9 +388,9 @@ func (h *Handler) updateMetadata(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	size, err := strconv.Atoi(cmp.Or(q.Get("page_size"), "0"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "page_size must be an integer")
+	size, err := strconv.ParseInt(cmp.Or(q.Get("page_size"), "0"), 10, 32)
+	if err != nil || size < 0 {
+		writeError(w, http.StatusBadRequest, "page_size must be a non-negative 32-bit integer")
 		return
 	}
 	resp, err := h.svc.List(r.Context(), &pb.ListRequest{

@@ -729,3 +729,14 @@ func TestBatchWriteOutcomeIsExposedInREST(t *testing.T) {
 		t.Fatalf("unexpected REST error: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestListRejectsOutOfRangePageSize(t *testing.T) {
+	h := newTestHandler(t)
+	for _, size := range []string{"-1", "2147483648", "4294967297"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/vectors?page_size="+size, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("page_size %s: got %d, want %d", size, w.Code, http.StatusBadRequest)
+		}
+	}
+}

@@ -343,7 +343,11 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	// follower in large writes it applies with one fsync per batch, where a
 	// flush per record would cost it one fsync per record.
 	return wal.FollowOpened(ctx, e.WALPath(), walFile, fromSeq, pollInterval, e.WALChanged, w.Flush, func(rec wal.Record) error {
-		_, err := w.Write(wal.EncodeRecord(rec))
+		frame := wal.EncodeRecord(rec)
+		if frame == nil {
+			return wal.ErrRecordTooLarge
+		}
+		_, err := w.Write(frame)
 		return err
 	})
 }

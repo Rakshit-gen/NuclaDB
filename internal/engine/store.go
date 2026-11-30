@@ -289,7 +289,7 @@ func validTenantID(id string) bool {
 	// A leading dot would collide with temp and .deleted- directories, "*"
 	// is the all-tenants wildcard in API keys, and api_keys.json is the
 	// issued key list kept in the same data directory.
-	if id == "" || len(id) > 128 || strings.HasPrefix(id, ".") || id == "*" || id == "api_keys.json" || filepath.Base(id) != id {
+	if !filepath.IsLocal(id) || strings.ContainsAny(id, "/\\") || len(id) > 128 || strings.HasPrefix(id, ".") || id == "*" || id == "api_keys.json" || filepath.Base(id) != id {
 		return false
 	}
 	for _, r := range id {
@@ -396,18 +396,34 @@ func (s *Store) CreateTenantWithIndex(tenantID string, quota Quota, spec IndexSp
 // provisioning many tenants up front doesn't hold many open WAL file
 // handles for ones that see no traffic.
 func (s *Store) createTenantLocked(tenantID string, quota Quota, cfg hnsw.Config, fsync string) error {
-	dir := filepath.Join(s.rootDir, tenantID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	root, err := os.OpenRoot(s.rootDir)
+	if err != nil {
 		return err
 	}
-	if err := saveIndex(dir, cfg, fsync); err != nil {
+	defer root.Close()
+	if err := root.Mkdir(tenantID, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	if err := syncDir(s.rootDir); err != nil {
+	info, err := root.Lstat(tenantID)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return ErrInvalidTenantID
+	}
+	dir, err := root.OpenRoot(tenantID)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := saveIndexRoot(dir, cfg, fsync); err != nil {
+		return err
+	}
+	if err := syncRoot(root); err != nil {
 		return err
 	}
 	// quota.json last: it marks the directory as a finished tenant.
-	if err := saveQuota(dir, quota); err != nil {
+	if err := saveQuotaRoot(dir, quota); err != nil {
 		return err
 	}
 	s.tenants[tenantID] = newTenant(quota, cfg)
@@ -464,6 +480,15 @@ func loadIndex(dir string, def hnsw.Config) (hnsw.Config, string, error) {
 }
 
 func saveIndex(dir string, cfg hnsw.Config, fsync string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return saveIndexRoot(root, cfg, fsync)
+}
+
+func saveIndexRoot(root *os.Root, cfg hnsw.Config, fsync string) error {
 	name := "cosine"
 	if cfg.Metric != nil {
 		name = cfg.Metric.Name()
@@ -475,7 +500,7 @@ func saveIndex(dir string, cfg hnsw.Config, fsync string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, indexFile), b)
+	return writeRootFileAtomic(root, indexFile, b)
 }
 
 // IndexOf returns tenantID's dimension and metric name without opening it.
@@ -578,11 +603,20 @@ func loadQuota(dir string) (Quota, error) {
 }
 
 func saveQuota(dir string, q Quota) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return saveQuotaRoot(root, q)
+}
+
+func saveQuotaRoot(root *os.Root, q Quota) error {
 	b, err := json.Marshal(q)
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, quotaFile), b)
+	return writeRootFileAtomic(root, quotaFile, b)
 }
 
 func burstFor(qps float64) int {

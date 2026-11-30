@@ -128,7 +128,7 @@ func (k *Keys) lookup(ctx context.Context) (*Key, error) {
 			found = &k.keys[i]
 		}
 	}
-	if found == nil {
+	if found == nil && isIssuedToken(given) {
 		// Issued keys are looked up by hash, which leaks nothing useful
 		// about the key through timing.
 		k.mu.RLock()

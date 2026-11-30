@@ -51,7 +51,7 @@ jobs:
           python-version: "3.12"
       # the mcp test uses a stand-in embedder, so skip the [mcp] extra's torch
       - name: install
-        run: pip install ./clients/python 'mcp>=2.3,<3'
+        run: python -m pip install --require-hashes -r .github/requirements/requirements-ci.txt
       - name: client smoke test
         run: python clients/python/tests/smoke_test.py
       - name: mcp server test

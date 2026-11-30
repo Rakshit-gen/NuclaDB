@@ -6,6 +6,7 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -909,7 +910,16 @@ func recoverSnapshotInstall(dir string) error {
 // rename itself is durable.
 // writeFileFrom copies r into a new file at path and fsyncs it.
 func writeFileFrom(path string, r io.Reader) error {
-	f, err := os.Create(path)
+	dir, name := filepath.Split(path)
+	root, err := os.OpenRoot(filepath.Clean(dir))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return err
 	}
@@ -925,11 +935,22 @@ func writeFileFrom(path string, r io.Reader) error {
 }
 
 func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
+	dir, name := filepath.Split(path)
+	root, err := os.OpenRoot(filepath.Clean(dir))
 	if err != nil {
 		return err
 	}
+	defer root.Close()
+	return writeRootFileAtomic(root, name, data)
+}
+
+func writeRootFileAtomic(root *os.Root, name string, data []byte) error {
+	tmp := name + ".tmp-" + rand.Text()
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
@@ -941,14 +962,23 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := root.Rename(tmp, name); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(path))
+	return syncRoot(root)
 }
 
 func syncDir(dir string) error {
-	d, err := os.Open(dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return syncRoot(root)
+}
+
+func syncRoot(root *os.Root) error {
+	d, err := root.Open(".")
 	if err != nil {
 		return err
 	}
@@ -1191,7 +1221,10 @@ func (e *Engine) filterMatches(candidates []hnsw.SearchResult, filters []Filter,
 	e.metaMu.RLock()
 	defer e.metaMu.RUnlock()
 
-	out := make([]Result, 0, topK)
+	if topK <= 0 {
+		return nil
+	}
+	out := make([]Result, 0, min(topK, len(candidates)))
 	for _, c := range candidates {
 		md := e.metadata[c.ID]
 		if !matchesFilters(md, filters) {

@@ -205,7 +205,9 @@ export class Client {
   private readonly fetch: typeof fetch;
 
   constructor(url: string, opts: ClientOptions = {}) {
-    this.url = url.replace(/\/+$/, "");
+    let end = url.length;
+    while (end > 0 && url[end - 1] === "/") end--;
+    this.url = url.slice(0, end);
     this.tenantId = opts.tenantId ?? "";
     this.timeoutMs = opts.timeoutMs ?? 60_000;
     this.batchSize = Math.max(1, opts.batchSize ?? 100);

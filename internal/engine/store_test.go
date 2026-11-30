@@ -916,3 +916,22 @@ func TestZeroVectorRefusedOnlyWhenStoredInCosine(t *testing.T) {
 		t.Fatalf("l2 insert: %v", err)
 	}
 }
+
+func TestCreateTenantRejectsSymlinkDirectory(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	s, err := OpenStore(root, testStoreConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := os.Symlink(outside, filepath.Join(root, "redirect")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateTenant("redirect", Quota{}); !errors.Is(err, ErrInvalidTenantID) {
+		t.Fatalf("create through symlink: %v", err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("outside directory was touched: %v, %v", entries, err)
+	}
+}
