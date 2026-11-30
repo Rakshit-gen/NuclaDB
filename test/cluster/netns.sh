@@ -98,7 +98,7 @@ healthy() {
 workload() { ./workload "$1" -addrs "$addrs" -ca certs/ca.pem -n "$n" "${@:2}"; }
 writer() { workload write -concurrency 4 -duration "${write_secs}s" -prefix "$1-" -out "acked-$1.txt" >"write-$1.log" 2>&1; }
 finish() {
-  wait "$1" || true
+  wait "$1"
   grep -v "^t=" "write-$2.log" | tee -a "$results"
 }
 fault() { sudo ip netns exec "ns$1" "$repo/test/cluster/fault.sh" "${@:2}"; }
@@ -145,7 +145,7 @@ say "4. 20ms added delay on server 1, then search and write"
 fault 1 delay "$(ip_of 0)" 20
 sudo ip netns exec ns0 ping -c 3 -q "$(ip_of 1)" | tail -1 | tee -a "$results"
 run workload search -concurrency 4 -queries 300
-workload write -concurrency 4 -duration 20s -prefix delay- -out acked-delay.txt >write-delay.log 2>&1 || true
+workload write -concurrency 4 -duration 20s -prefix delay- -out acked-delay.txt >write-delay.log 2>&1
 grep -v "^t=" write-delay.log | tee -a "$results"
 fault 1 heal
 sleep 10
@@ -163,14 +163,21 @@ run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.tx
 run workload search -concurrency 4 -queries 200
 
 say "6. restore the stopped cluster into fresh data directories and verify"
+issued_key=$(curl --fail --silent --show-error --cacert certs/ca.pem \
+  -H "Authorization: Bearer $NUCLADB_API_KEY" -H "Content-Type: application/json" \
+  --data '{"name":"restore-check","tenants":["*"]}' "https://$(ip_of 0):18080/v1/keys" \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["key"])')
 for i in 0 1 2; do stop "$i"; done
 sudo python3 "$repo/test/cluster/checkpoint.py" backup checkpoint n0=d0 n1=d1 n2=d2
-sudo python3 "$repo/test/cluster/checkpoint.py" restore checkpoint n0=restore0 n1=restore1 n2=restore2
+# Include retrieval of the staged archives, extraction, startup and readback
+# in the elapsed time. This job uses a local copy for the retrieval step.
 SECONDS=0
+sudo cp -R checkpoint retrieved-checkpoint
+sudo python3 "$repo/test/cluster/checkpoint.py" restore retrieved-checkpoint n0=restore0 n1=restore1 n2=restore2
 for i in 0 1 2; do start "$i" "restore$i"; done
 for i in 0 1 2; do healthy "$i"; done
-run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.txt)))
-echo "clean-room restore and readback: ${SECONDS}s" | tee -a "$results"
+NUCLADB_API_KEY="$issued_key" run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.txt)))
+echo "clean-room retrieval, restore and issued-key readback: ${SECONDS}s" | tee -a "$results"
 
 say "done"
 echo "results in $results"

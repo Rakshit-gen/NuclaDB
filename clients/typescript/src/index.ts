@@ -125,6 +125,8 @@ export class NucladbError extends Error {
     readonly code: string,
     /** HTTP status; 503 when the server couldn't be reached. */
     readonly status: number,
+    /** Per-request batch outcome when supplied by the server. */
+    readonly batchOutcome?: Readonly<Record<string, string>>,
   ) {
     super(message);
     this.name = new.target.name;
@@ -164,10 +166,15 @@ const byCode: Record<string, typeof NucladbError> = {
 };
 
 /** The NucladbError subclass for a server error code. */
-export function errorFor(code: string, message: string, status: number): NucladbError {
+export function errorFor(
+  code: string,
+  message: string,
+  status: number,
+  batchOutcome?: Readonly<Record<string, string>>,
+): NucladbError {
   let cls = byCode[code] ?? NucladbError;
   if (cls === FailedPreconditionError && message.includes("quota")) cls = QuotaExceededError;
-  return new cls(message, code, status);
+  return new cls(message, code, status, batchOutcome);
 }
 
 const httpCodes: Record<number, string> = {
@@ -445,14 +452,20 @@ export class Client {
       }
       let message = text;
       let code = "";
+      let outcome: Record<string, string> | undefined;
       try {
         const parsed = JSON.parse(text) as Body;
         message = String(parsed.error ?? text);
         code = String(parsed.code ?? "");
+        if (parsed.batch_outcome && typeof parsed.batch_outcome === "object" && !Array.isArray(parsed.batch_outcome)) {
+          outcome = Object.fromEntries(
+            Object.entries(parsed.batch_outcome).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+          );
+        }
       } catch {
         // not JSON: keep the raw text
       }
-      throw errorFor(code || httpCodes[resp.status] || "UNKNOWN", message, resp.status);
+      throw errorFor(code || httpCodes[resp.status] || "UNKNOWN", message, resp.status, outcome);
     }
   }
 }

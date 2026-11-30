@@ -271,6 +271,16 @@ func TestCommittedPrefixesFencePromotionAndStaleAcknowledgement(t *testing.T) {
 	if err := apply(commit); err != nil {
 		t.Fatal(err)
 	}
+	invalid := commit
+	invalid.Prefixes = map[string]uint64{"a": 11, "missing": 1}
+	for range 16 {
+		if err := apply(invalid); err == nil {
+			t.Fatal("accepted a commit for a missing tenant")
+		}
+		if got := f.State().Committed[0]["a"]; got != 10 {
+			t.Fatalf("rejected commit advanced tenant a to %d", got)
+		}
+	}
 	promotion := Command{Op: OpPromoteShard, NodeID: "replica", Epoch: epoch, Prefixes: map[string]uint64{"a": 9, "b": 100}}
 	if err := apply(promotion); err == nil {
 		t.Fatal("promoted a candidate with a missing committed prefix")

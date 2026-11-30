@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      - name: Checkpoint recovery tests
+        run: python3 test/cluster/checkpoint_test.py
       - name: fault test
         run: test/cluster/netns.sh
         env:

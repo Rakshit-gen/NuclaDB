@@ -223,13 +223,15 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 			f.state.Moving[shard] != "" || !slices.Contains(f.state.ShardReplicas[shard], cmd.Replica) {
 			return fmt.Errorf("shard %d changed assignment before commit", shard)
 		}
+		for tenant := range cmd.Prefixes {
+			if _, exists := f.state.Tenants[tenant]; !exists {
+				return fmt.Errorf("tenant %q no longer exists", tenant)
+			}
+		}
 		if f.state.Committed[shard] == nil {
 			f.state.Committed[shard] = make(map[string]uint64)
 		}
 		for tenant, seq := range cmd.Prefixes {
-			if _, exists := f.state.Tenants[tenant]; !exists {
-				return fmt.Errorf("tenant %q no longer exists", tenant)
-			}
 			f.state.Committed[shard][tenant] = max(f.state.Committed[shard][tenant], seq)
 		}
 	case OpPromoteShard:

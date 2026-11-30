@@ -25,6 +25,13 @@ The fence still verifies the quorum and requires a committed entry from the curr
 
 A disposable prototype packing several certified prefixes into one new Raft log entry reached 89.2 writes/s versus 82.3 writes/s in its own comparison. The mean Raft commit stage was 55.6 ms versus 54.8 ms. The recorded mean fence time also varied between the two builds. This sample did not establish a commit-stage improvement sufficient to adopt a new persisted command. The optimized implementation still trails the earlier pre-PR #3 result of approximately 194 writes/s. [Earlier benchmark](results-audit-followup.md)
 
+A later trial grouped concurrent prefixes only when shard, leader, epoch,
+and replica matched, using the existing Raft command. On the same local
+12-client workload, matched runs averaged 78.8 writes/s and 292 ms p99
+before grouping, and 79.8 writes/s and 309 ms p99 after grouping. The
+individual trials disagreed on the latency direction. All writes
+succeeded. The candidate was dropped.
+
 ## Tenant isolation
 
 Two repeat runs used the same 23,000-vector, three-tenant workload as the earlier audit. The light tenant had one worker scheduled at 50 queries/sec. Each eight-second contention phase started 40 expensive hybrid-search workers and two ingestion or deletion workers. The new limit leaves CPU scheduling capacity available to light requests by bounding concurrent expensive searches.

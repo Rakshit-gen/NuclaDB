@@ -25,7 +25,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test test/",
+    "test": "npm run build && node --test test/client.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "devDependencies": {
