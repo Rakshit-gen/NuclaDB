@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/Rakshit-gen/nucladb/internal/api/writeoutcome"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
@@ -89,7 +90,7 @@ func (s *Server) localWrite(ctx context.Context, tenantID string, write func() e
 	}
 	done, err := s.cluster.BeforeWrite(ctx, tenantID)
 	if err != nil {
-		return err
+		return writeoutcome.NotStarted(err)
 	}
 	defer done()
 	if err := write(); err != nil {
@@ -389,6 +390,10 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 		})
 	}
 
+	if len(routed) > 0 && len(byTenant) == 0 {
+		return s.cluster.BatchUpsert(forward(ctx), &pb.BatchUpsertRequest{Vectors: routed})
+	}
+
 	batches := make([]engine.TenantBatch, len(tenantOrder))
 	var n int64
 	for i, tenantID := range tenantOrder {
@@ -409,13 +414,20 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 			done, err := s.cluster.BeforeWrite(ctx, b.TenantID)
 			if err != nil {
 				release()
-				return nil, err
+				return nil, writeoutcome.NotStarted(err)
 			}
 			dones = append(dones, done)
 		}
 		if err := s.store.InsertBatches(batches); err != nil {
 			release()
-			return nil, toStatus(err)
+			st := toStatus(err)
+			// These errors come from InsertBatches' admission pass,
+			// before it attempts any tenant's writes.
+			if errors.Is(err, engine.ErrRateLimited) || errors.Is(err, engine.ErrQuotaExceeded) ||
+				errors.Is(err, engine.ErrBatchTooLarge) {
+				st = writeoutcome.NotStarted(st)
+			}
+			return nil, st
 		}
 		for _, b := range batches {
 			if err := s.cluster.AfterWrite(ctx, b.TenantID); err != nil {
@@ -429,7 +441,7 @@ func (s *Server) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*
 	}
 	if len(routed) > 0 {
 		if _, err := s.cluster.BatchUpsert(forward(ctx), &pb.BatchUpsertRequest{Vectors: routed}); err != nil {
-			return nil, err
+			return nil, writeoutcome.AfterLocalBatch(err, int(n), len(routed))
 		}
 		n += int64(len(routed))
 	}

@@ -119,7 +119,7 @@ server's `Message`. Match it with `errors.Is`:
 | `ErrFailedPrecondition` | the tenant can't take this now; retrying won't help |
 | `ErrQuotaExceeded` | the tenant is at its max vectors (also matches `ErrFailedPrecondition`) |
 | `ErrRateLimited` | over the tenant's max QPS; retry after a moment |
-| `ErrUnavailable` | server unreachable; a write may or may not have landed, and retrying is safe |
+| `ErrUnavailable` | server unreachable; a write may or may not have landed |
 
 ```go
 if errors.Is(err, client.ErrQuotaExceeded) {

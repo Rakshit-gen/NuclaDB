@@ -116,7 +116,7 @@ as `"NOT_FOUND"`), `.message`, and `.status` (the HTTP status, for
 | `PermissionDenied` | the key doesn't cover the tenant or call | no |
 | `QuotaExceeded` | the tenant is at `max_vectors` | no; delete or raise the quota |
 | `RateLimited` | the tenant is over `max_qps` | yes, after a second |
-| `Unavailable` | server or shard unreachable; a write may or may not have landed | yes, upserts are idempotent |
+| `Unavailable` | server or shard unreachable; a write may or may not have landed | only after checking the outcome |
 
 ```python
 from nucladb import QuotaExceeded

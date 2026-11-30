@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	site "github.com/Rakshit-gen/nucladb/docs/site"
+	"github.com/Rakshit-gen/nucladb/internal/api/writeoutcome"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
@@ -475,6 +476,14 @@ func writeResult(w http.ResponseWriter, resp proto.Message, err error) {
 		st := status.Convert(err)
 		if st.Code() == codes.ResourceExhausted {
 			w.Header().Set("Retry-After", "1") // rate limits refill every second
+		}
+		if info := writeoutcome.Info(err, writeoutcome.BatchIncomplete); info != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(statusCodeFor(err))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": st.Message(), "code": grpcCodeName(st.Code().String()), "batch_outcome": info.Metadata,
+			})
+			return
 		}
 		writeErrorCode(w, statusCodeFor(err), st.Code().String(), st.Message())
 		return

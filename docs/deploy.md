@@ -159,12 +159,22 @@ down its shards are copied to the remaining servers so
 there are two copies again. If it comes back, it catches up and takes
 its share back.
 
-While a shard changes leader, writes to it can fail for a few seconds
-with `Unavailable` and a message such as `shard 2 has no reachable leader
-(...); a write may or may not have been applied, and retrying it is safe`.
-Such a write may have landed. Every write is an idempotent upsert, delete
-or metadata replace, so retry it until it succeeds; the Python client's
-`Unavailable` exception means the same.
+While a shard changes leader, writes can return `Unavailable`. The
+router can retry a request that was rejected before storage. If a shard
+may have applied a write, the router returns the error without replaying
+it. Read back the affected IDs and use conditional upserts to reconcile
+them without overwriting a more recent update.
+
+A failed cluster batch keeps its error status and reports counts for
+`confirmed` (acknowledged by the shard), `not_started` (rejected before
+storage), and `unknown`. Read the gRPC `google.rpc.ErrorInfo` detail with
+reason `BATCH_UPSERT_INCOMPLETE` and domain `nucladb`, or the REST error
+body's `batch_outcome` object. When the index lists fit in the error,
+`confirmed_indices` and `not_started_indices` are comma-separated
+zero-based indices and inclusive ranges into the original batch, such as
+`0,2-4`. The remaining items have unknown outcomes. If those fields are
+absent, only the counts are available. A batch that may already have
+changed data returns a conflict instead of a retryable rate-limit error.
 
 If it isn't coming back, remove it with `cluster-leave` as above. Until
 then it still counts toward the majority the cluster needs, so with 3

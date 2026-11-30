@@ -63,7 +63,7 @@ class Unavailable(NucladbError):
     """The server, or the part of a cluster holding the data, can't be reached.
 
     For a write, the outcome is unknown: it may or may not have been
-    applied. Upserts are idempotent, so retrying is safe.
+    applied. Check the outcome before retrying.
     """
 
 

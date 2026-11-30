@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -12,7 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	grpcapi "github.com/Rakshit-gen/nucladb/internal/api/grpc"
+	"github.com/Rakshit-gen/nucladb/internal/api/writeoutcome"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
@@ -704,5 +709,23 @@ func TestConditionalRESTUpsertRejectsStaleSequence(t *testing.T) {
 	_, resp = doJSON(t, h, "GET", "/v1/vectors/conditional", nil)
 	if resp["sequence"] != float64(2) {
 		t.Fatalf("stale insert changed the sequence: %v", resp)
+	}
+}
+
+func TestBatchWriteOutcomeIsExposedInREST(t *testing.T) {
+	w := httptest.NewRecorder()
+	err := writeoutcome.WithInfo(status.Error(codes.Aborted, "batch incomplete"),
+		writeoutcome.BatchIncomplete, map[string]string{"confirmed": "1", "unknown": "1", "confirmed_indices": "0"})
+	writeResult(w, nil, err)
+	var resp struct {
+		Code    string            `json:"code"`
+		Outcome map[string]string `json:"batch_outcome"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusConflict || resp.Code != "ABORTED" ||
+		resp.Outcome["confirmed"] != "1" || resp.Outcome["unknown"] != "1" || resp.Outcome["confirmed_indices"] != "0" {
+		t.Fatalf("unexpected REST error: %d %s", w.Code, w.Body.String())
 	}
 }

@@ -148,7 +148,7 @@ export class QuotaExceededError extends FailedPreconditionError {}
 export class RateLimitedError extends NucladbError {}
 /**
  * The server, or the part of a cluster holding the data, can't be reached.
- * A write's outcome is unknown; upserts are idempotent, so retrying is safe.
+ * A write's outcome is unknown; check the outcome before retrying.
  */
 export class UnavailableError extends NucladbError {}
 

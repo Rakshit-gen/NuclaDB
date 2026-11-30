@@ -5,13 +5,16 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	grpcimpl "github.com/Rakshit-gen/nucladb/internal/api/grpc"
+	"github.com/Rakshit-gen/nucladb/internal/api/writeoutcome"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	"github.com/Rakshit-gen/nucladb/internal/index/hnsw"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
@@ -165,5 +168,74 @@ func TestIsShardTenant(t *testing.T) {
 		if IsShardTenant(id) != want {
 			t.Errorf("IsShardTenant(%q) = %v", id, !want)
 		}
+	}
+}
+
+type shardBatchRPC struct {
+	pb.UnimplementedNuclaDBServer
+	upsert func() error
+}
+
+func (s *shardBatchRPC) BatchUpsert(_ context.Context, req *pb.BatchUpsertRequest) (*pb.BatchUpsertResponse, error) {
+	if err := s.upsert(); err != nil {
+		return nil, err
+	}
+	return &pb.BatchUpsertResponse{Upserted: int64(len(req.GetVectors()))}, nil
+}
+
+func startBatchShard(t *testing.T, upsert func() error) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer()
+	pb.RegisterNuclaDBServer(srv, &shardBatchRPC{upsert: upsert})
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(srv.Stop)
+	return ln.Addr().String()
+}
+
+func TestBatchUpsertDoesNotReplayAmbiguousWrite(t *testing.T) {
+	var unknownCalls, confirmedCalls, rejectedCalls atomic.Int32
+	addrs := []string{
+		startBatchShard(t, func() error {
+			rejectedCalls.Add(1)
+			return writeoutcome.NotStarted(status.Error(codes.ResourceExhausted, "tenant rate limited"))
+		}),
+		startBatchShard(t, func() error {
+			if unknownCalls.Add(1) == 1 {
+				return status.Error(codes.Unavailable, "reply lost after storage")
+			}
+			return nil
+		}),
+		startBatchShard(t, func() error {
+			if confirmedCalls.Add(1) == 1 {
+				return writeoutcome.NotStarted(status.Error(codes.Unavailable, "shard moving"))
+			}
+			return nil
+		}),
+	}
+	svc := NewService(&fakeResolver{addrs: addrs})
+	t.Cleanup(func() { _ = svc.Close() })
+	svc.retryFor = time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	vectors := make([]*pb.Vector, len(addrs))
+	for id := uint64(0); slices.Contains(vectors, nil); id++ {
+		shard := ShardFor(id, len(addrs))
+		vectors[shard] = &pb.Vector{Id: strconv.FormatUint(id, 10)}
+	}
+	_, err := svc.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: vectors})
+	if status.Code(err) != codes.Aborted {
+		t.Fatalf("status: got %v, want Aborted to prevent a rate-limit retry", err)
+	}
+	info := writeoutcome.Info(err, writeoutcome.BatchIncomplete)
+	if info == nil || info.Metadata["confirmed"] != "1" || info.Metadata["confirmed_indices"] != "2" ||
+		info.Metadata["not_started"] != "1" || info.Metadata["not_started_indices"] != "0" || info.Metadata["unknown"] != "1" {
+		t.Fatalf("batch outcome: %v", info)
+	}
+	if unknownCalls.Load() != 1 || confirmedCalls.Load() != 2 || rejectedCalls.Load() != 1 {
+		t.Fatalf("attempts: ambiguous=%d, confirmed=%d, rate-limited=%d", unknownCalls.Load(), confirmedCalls.Load(), rejectedCalls.Load())
 	}
 }

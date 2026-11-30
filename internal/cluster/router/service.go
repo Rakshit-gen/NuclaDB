@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/Rakshit-gen/nucladb/internal/api/writeoutcome"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
 )
@@ -108,45 +109,43 @@ func retryable(err error) bool {
 		(st.Code() == codes.FailedPrecondition && strings.Contains(st.Message(), "doesn't lead shard"))
 }
 
-// onShard runs call against shard's current leader, resolving the leader
-// again and retrying while the failure is retryable, for up to retryFor.
-// Every write is an idempotent upsert, delete or metadata replace, so a
-// retry after an unknown outcome is safe.
-func (s *Service) onShard(ctx context.Context, shard int, call func(pb.NuclaDBClient) error) error {
+// onShard retries reads and writes explicitly rejected before storage.
+func (s *Service) onShard(ctx context.Context, shard int, write bool, call func(pb.NuclaDBClient) error) error {
 	deadline := time.Now().Add(s.retryFor)
 	wait := 50 * time.Millisecond
 	for {
+		if err := ctx.Err(); err != nil {
+			stopped := status.FromContextError(err).Err()
+			if write {
+				return writeoutcome.NotStarted(stopped)
+			}
+			return stopped
+		}
 		c, err := s.r.ownerClient(shard)
 		if err != nil {
-			err = status.Error(codes.Unavailable, err.Error())
+			err = writeoutcome.NotStarted(status.Error(codes.Unavailable, err.Error()))
 		} else {
 			err = call(c)
 		}
 		if err == nil || !retryable(err) {
 			return err
 		}
+		if write && !writeoutcome.IsNotStarted(err) {
+			return status.Errorf(codes.Unavailable, "shard %d write outcome is unknown: %s", shard, status.Convert(err).Message())
+		}
+		stopped := status.Errorf(codes.Unavailable, "shard %d has no reachable leader (%s)", shard, status.Convert(err).Message())
 		if time.Now().After(deadline) {
-			return gaveUp(shard, err)
+			if write {
+				return writeoutcome.NotStarted(stopped)
+			}
+			return stopped
 		}
 		select {
 		case <-ctx.Done():
-			return gaveUp(shard, err)
 		case <-time.After(wait):
 		}
 		wait = min(2*wait, 500*time.Millisecond)
 	}
-}
-
-// gaveUp is the error for a shard whose leader couldn't be reached in
-// time. It says what the caller needs to decide: a write sent there may
-// or may not have been applied, and since every write is an idempotent
-// upsert, delete or metadata replace, retrying is safe.
-func gaveUp(shard int, err error) error {
-	msg := status.Convert(err).Message()
-	if strings.Contains(msg, "retrying it is safe") {
-		return status.Error(codes.Unavailable, msg)
-	}
-	return status.Errorf(codes.Unavailable, "shard %d has no reachable leader (%s); a write may or may not have been applied", shard, msg)
 }
 
 func (s *Service) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.InsertResponse, error) {
@@ -160,7 +159,7 @@ func (s *Service) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.Insert
 		return nil, err
 	}
 	shard := ShardFor(id, n)
-	err = s.onShard(ctx, shard, func(c pb.NuclaDBClient) error {
+	err = s.onShard(ctx, shard, true, func(c pb.NuclaDBClient) error {
 		_, err := c.Insert(ctx, &pb.InsertRequest{Vector: forShard(v, ShardTenant(v.GetTenantId(), shard)), IfSequence: req.IfSequence})
 		return err
 	})
@@ -170,53 +169,110 @@ func (s *Service) Insert(ctx context.Context, req *pb.InsertRequest) (*pb.Insert
 	return &pb.InsertResponse{Id: v.GetId()}, nil
 }
 
-// BatchUpsert sends each shard its part in one call, all shards at once.
-// If a shard fails, other shards' parts may still have been written; the
-// caller can retry the whole batch.
+// BatchUpsert sends each shard its part in parallel. On failure it reports
+// which parts were acknowledged and which were rejected before storage.
 func (s *Service) BatchUpsert(ctx context.Context, req *pb.BatchUpsertRequest) (*pb.BatchUpsertResponse, error) {
-	if t := req.GetTenantId(); t != "" {
-		for _, v := range req.GetVectors() {
-			if v.GetTenantId() == "" {
-				v.TenantId = t
-			}
-		}
-	}
 	n, err := s.numShards()
 	if err != nil {
-		return nil, err
+		return nil, writeoutcome.NotStarted(err)
 	}
-	byShard := map[int][]*pb.Vector{}
-	for _, v := range req.GetVectors() {
+	type shardBatch struct {
+		vectors []*pb.Vector
+		indices []int
+		err     error
+	}
+	byShard := make(map[int]*shardBatch)
+	for i, v := range req.GetVectors() {
 		id, err := parseID(v.GetId())
 		if err != nil {
 			return nil, err
 		}
 		shard := ShardFor(id, n)
-		byShard[shard] = append(byShard[shard], forShard(v, ShardTenant(v.GetTenantId(), shard)))
+		batch := byShard[shard]
+		if batch == nil {
+			batch = &shardBatch{}
+			byShard[shard] = batch
+		}
+		tenant := v.GetTenantId()
+		if tenant == "" {
+			tenant = req.GetTenantId()
+		}
+		batch.vectors = append(batch.vectors, forShard(v, ShardTenant(tenant, shard)))
+		batch.indices = append(batch.indices, i)
 	}
-	errs := make(chan error, len(byShard))
-	for shard, vecs := range byShard {
-		go func() {
-			errs <- s.onShard(ctx, shard, func(c pb.NuclaDBClient) error {
-				_, err := c.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: vecs})
+	var wg sync.WaitGroup
+	for shard, batch := range byShard {
+		wg.Go(func() {
+			batch.err = s.onShard(ctx, shard, true, func(c pb.NuclaDBClient) error {
+				_, err := c.BatchUpsert(ctx, &pb.BatchUpsertRequest{Vectors: batch.vectors})
 				return err
 			})
-		}()
+		})
 	}
+	wg.Wait()
 	var first error
-	for range byShard {
-		if err := <-errs; err != nil && first == nil {
-			first = err
+	var firstShard int
+	for shard, batch := range byShard {
+		if batch.err != nil && (first == nil || shard < firstShard) {
+			first, firstShard = batch.err, shard
 		}
 	}
-	if first != nil {
-		return nil, first
+	if first == nil {
+		return &pb.BatchUpsertResponse{Upserted: int64(len(req.GetVectors()))}, nil
 	}
-	return &pb.BatchUpsertResponse{Upserted: int64(len(req.GetVectors()))}, nil
+	var confirmed, notStarted []int
+	for _, batch := range byShard {
+		switch {
+		case batch.err == nil:
+			confirmed = append(confirmed, batch.indices...)
+		case writeoutcome.IsNotStarted(batch.err):
+			notStarted = append(notStarted, batch.indices...)
+		}
+	}
+	unknown := len(req.GetVectors()) - len(confirmed) - len(notStarted)
+	metadata := map[string]string{
+		"confirmed":   strconv.Itoa(len(confirmed)),
+		"not_started": strconv.Itoa(len(notStarted)),
+		"unknown":     strconv.Itoa(unknown),
+	}
+	confirmedIndices, notStartedIndices := indexRanges(confirmed), indexRanges(notStarted)
+	// Keep status trailers small even when a large batch alternates shards.
+	if len(confirmedIndices)+len(notStartedIndices) <= 2048 {
+		metadata["confirmed_indices"] = confirmedIndices
+		metadata["not_started_indices"] = notStartedIndices
+	}
+	code := status.Code(first)
+	// REST SDKs automatically replay a rate-limited batch.
+	if code == codes.ResourceExhausted && len(notStarted) != len(req.GetVectors()) {
+		code = codes.Aborted
+	}
+	err = status.Errorf(code, "batch incomplete (%d confirmed, %d not started, %d unknown); shard %d: %s",
+		len(confirmed), len(notStarted), unknown, firstShard, status.Convert(first).Message())
+	return nil, writeoutcome.WithInfo(err, writeoutcome.BatchIncomplete, metadata)
+}
+
+func indexRanges(indices []int) string {
+	slices.Sort(indices)
+	var out strings.Builder
+	for i := 0; i < len(indices) && out.Len() <= 2048; i++ {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		out.WriteString(strconv.Itoa(indices[i]))
+		start := i
+		for i+1 < len(indices) && indices[i+1] == indices[i]+1 {
+			i++
+		}
+		if i > start {
+			out.WriteByte('-')
+			out.WriteString(strconv.Itoa(indices[i]))
+		}
+	}
+	return out.String()
 }
 
 // byID runs call on the shard id hashes to, with that shard's tenant name.
-func (s *Service) byID(ctx context.Context, idStr, tenant string, call func(c pb.NuclaDBClient, shardTenant string) error) error {
+func (s *Service) byID(ctx context.Context, idStr, tenant string, write bool, call func(c pb.NuclaDBClient, shardTenant string) error) error {
 	id, err := parseID(idStr)
 	if err != nil {
 		return err
@@ -226,12 +282,12 @@ func (s *Service) byID(ctx context.Context, idStr, tenant string, call func(c pb
 		return err
 	}
 	shard := ShardFor(id, n)
-	return s.onShard(ctx, shard, func(c pb.NuclaDBClient) error { return call(c, ShardTenant(tenant, shard)) })
+	return s.onShard(ctx, shard, write, func(c pb.NuclaDBClient) error { return call(c, ShardTenant(tenant, shard)) })
 }
 
 func (s *Service) Delete(ctx context.Context, req *pb.DeleteRequest) (*pb.DeleteResponse, error) {
 	var resp *pb.DeleteResponse
-	err := s.byID(ctx, req.GetId(), req.GetTenantId(), func(c pb.NuclaDBClient, t string) (err error) {
+	err := s.byID(ctx, req.GetId(), req.GetTenantId(), true, func(c pb.NuclaDBClient, t string) (err error) {
 		resp, err = c.Delete(ctx, &pb.DeleteRequest{Id: req.GetId(), TenantId: t})
 		return err
 	})
@@ -240,7 +296,7 @@ func (s *Service) Delete(ctx context.Context, req *pb.DeleteRequest) (*pb.Delete
 
 func (s *Service) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse, error) {
 	var resp *pb.GetResponse
-	err := s.byID(ctx, req.GetId(), req.GetTenantId(), func(c pb.NuclaDBClient, t string) (err error) {
+	err := s.byID(ctx, req.GetId(), req.GetTenantId(), false, func(c pb.NuclaDBClient, t string) (err error) {
 		resp, err = c.Get(ctx, &pb.GetRequest{Id: req.GetId(), TenantId: t})
 		return err
 	})
@@ -255,7 +311,7 @@ func (s *Service) Get(ctx context.Context, req *pb.GetRequest) (*pb.GetResponse,
 
 func (s *Service) UpdateMetadata(ctx context.Context, req *pb.UpdateMetadataRequest) (*pb.UpdateMetadataResponse, error) {
 	var resp *pb.UpdateMetadataResponse
-	err := s.byID(ctx, req.GetId(), req.GetTenantId(), func(c pb.NuclaDBClient, t string) (err error) {
+	err := s.byID(ctx, req.GetId(), req.GetTenantId(), true, func(c pb.NuclaDBClient, t string) (err error) {
 		resp, err = c.UpdateMetadata(ctx, &pb.UpdateMetadataRequest{Id: req.GetId(), Metadata: req.GetMetadata(), TenantId: t})
 		return err
 	})
@@ -289,7 +345,7 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (*pb.Search
 }
 
 // eachShard runs call on every shard at once and returns the first error.
-func (s *Service) eachShard(ctx context.Context, call func(shard int, c pb.NuclaDBClient) error) error {
+func (s *Service) eachShard(ctx context.Context, write bool, call func(shard int, c pb.NuclaDBClient) error) error {
 	n, err := s.numShards()
 	if err != nil {
 		return err
@@ -300,7 +356,7 @@ func (s *Service) eachShard(ctx context.Context, call func(shard int, c pb.Nucla
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs[shard] = s.onShard(ctx, shard, func(c pb.NuclaDBClient) error { return call(shard, c) })
+			errs[shard] = s.onShard(ctx, shard, write, func(c pb.NuclaDBClient) error { return call(shard, c) })
 		}()
 	}
 	wg.Wait()
@@ -308,11 +364,10 @@ func (s *Service) eachShard(ctx context.Context, call func(shard int, c pb.Nucla
 }
 
 // DeleteByFilter runs on every shard's leader and sums what they deleted.
-// If a shard fails the others may still have deleted theirs; the delete
-// is idempotent, so retrying it is safe.
+// A failed call can leave some shards with completed deletions.
 func (s *Service) DeleteByFilter(ctx context.Context, req *pb.DeleteByFilterRequest) (*pb.DeleteByFilterResponse, error) {
 	var total atomic.Int64
-	err := s.eachShard(ctx, func(shard int, c pb.NuclaDBClient) error {
+	err := s.eachShard(ctx, true, func(shard int, c pb.NuclaDBClient) error {
 		resp, err := c.DeleteByFilter(ctx, &pb.DeleteByFilterRequest{TenantId: ShardTenant(req.GetTenantId(), shard), Filters: req.GetFilters()})
 		if err == nil {
 			total.Add(resp.GetDeleted())
@@ -329,7 +384,7 @@ func (s *Service) DeleteByFilter(ctx context.Context, req *pb.DeleteByFilterRequ
 func (s *Service) Count(ctx context.Context, req *pb.CountRequest) (*pb.CountResponse, error) {
 	var mu sync.Mutex
 	var total int64
-	err := s.eachShard(ctx, func(shard int, c pb.NuclaDBClient) error {
+	err := s.eachShard(ctx, false, func(shard int, c pb.NuclaDBClient) error {
 		resp, err := c.Count(ctx, &pb.CountRequest{TenantId: ShardTenant(req.GetTenantId(), shard)})
 		if err == nil {
 			mu.Lock()
@@ -368,7 +423,7 @@ func (s *Service) List(ctx context.Context, req *pb.ListRequest) (*pb.ListRespon
 	var ids []uint64
 	keys := map[uint64]string{}
 	more := false
-	err := s.eachShard(ctx, func(shard int, c pb.NuclaDBClient) error {
+	err := s.eachShard(ctx, false, func(shard int, c pb.NuclaDBClient) error {
 		resp, err := c.List(ctx, &pb.ListRequest{TenantId: ShardTenant(req.GetTenantId(), shard), PageToken: req.GetPageToken(), PageSize: req.GetPageSize(), Filters: req.GetFilters()})
 		if err != nil {
 			return err
