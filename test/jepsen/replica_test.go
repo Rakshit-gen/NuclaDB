@@ -54,16 +54,24 @@ type replicaNode struct {
 	stop func()
 }
 
-func startReplicaNode(t *testing.T, self cm.Peer, peers []cm.Peer) *replicaNode {
+func startReplicaNode(t *testing.T, self cm.Peer, peers []cm.Peer, api, raftPort, replPort net.Listener) *replicaNode {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := engine.OpenStore(dir, hnsw.Config{Dim: numKeys, Metric: hnsw.L2(), Seed: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	keys, err := auth.New([]auth.Key{{Key: replicaTestKey, Tenants: []string{"*"}, Admin: true}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The member binds its own internal listeners. Release their reservations
+	// immediately before starting it, while the API listener stays bound.
+	for _, listener := range []net.Listener{raftPort, replPort} {
+		if err := listener.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	m, err := cm.Start(cm.Config{
 		Self: self, Peers: peers,
@@ -80,26 +88,16 @@ func startReplicaNode(t *testing.T, self cm.Peer, peers []cm.Peer) *replicaNode 
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", self.API)
-	if err != nil {
-		t.Fatal(err)
-	}
 	svc := grpcapi.New(store)
 	svc.RequireKeys(keys)
 	svc.ServeCluster(m)
 	srv := grpc.NewServer(grpc.UnaryInterceptor(auth.UnaryServerInterceptor()))
 	pb.RegisterNuclaDBServer(srv, svc)
 	healthpb.RegisterHealthServer(srv, health.NewServer())
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(api) }()
 
-	conn, err := grpc.NewClient(self.API,
-		grpc.WithPerRPCCredentials(auth.Bearer(replicaTestKey)),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatal(err)
-	}
 	stopped := false
-	n := &replicaNode{m: m, api: pb.NewNuclaDBClient(conn)}
+	n := &replicaNode{m: m}
 	n.stop = func() {
 		if stopped {
 			return
@@ -109,7 +107,15 @@ func startReplicaNode(t *testing.T, self cm.Peer, peers []cm.Peer) *replicaNode 
 		_ = m.Close()
 		_ = store.Close()
 	}
-	t.Cleanup(func() { n.stop(); conn.Close() })
+	t.Cleanup(n.stop)
+	conn, err := grpc.NewClient(self.API,
+		grpc.WithPerRPCCredentials(auth.Bearer(replicaTestKey)),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	n.api = pb.NewNuclaDBClient(conn)
 	return n
 }
 
@@ -121,13 +127,27 @@ func startReplicaNode(t *testing.T, self cm.Peer, peers []cm.Peer) *replicaNode 
 // Unlike leader mode, this mode promises no confirmed write is lost, so
 // the history must be linearizable.
 func TestReplicaAckFailoverLinearizability(t *testing.T) {
+	listen := func() net.Listener {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln
+	}
 	peers := make([]cm.Peer, 3)
+	type listeners struct{ api, raft, repl net.Listener }
+	ports := make([]listeners, len(peers))
 	for i := range peers {
-		peers[i] = cm.Peer{ID: fmt.Sprintf("n%d", i), Raft: freeTCPAddr(t), API: freeTCPAddr(t), Repl: freeTCPAddr(t)}
+		api, raftPort, replPort := listen(), listen(), listen()
+		ports[i] = listeners{api, raftPort, replPort}
+		peers[i] = cm.Peer{ID: fmt.Sprintf("n%d", i), Raft: raftPort.Addr().String(), API: api.Addr().String(), Repl: replPort.Addr().String()}
 	}
 	nodes := map[string]*replicaNode{}
-	for _, p := range peers {
-		nodes[p.ID] = startReplicaNode(t, p, peers)
+	for i, p := range peers {
+		l := ports[i]
+		nodes[p.ID] = startReplicaNode(t, p, peers, l.api, l.raft, l.repl)
 	}
 	ready := func() error {
 		st := nodes["n0"].m.State()
