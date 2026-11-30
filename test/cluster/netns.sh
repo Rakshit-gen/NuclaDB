@@ -88,7 +88,7 @@ stop() {
 }
 healthy() {
   for _ in $(seq 60); do
-    curl -sfk "https://$(ip_of "$1"):18080/readyz" >/dev/null && return 0
+    curl -sf --cacert certs/ca.pem "https://$(ip_of "$1"):18080/readyz" >/dev/null && return 0
     sleep 1
   done
   echo "server $1 didn't become healthy:" >&2
@@ -163,10 +163,7 @@ run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.tx
 run workload search -concurrency 4 -queries 200
 
 say "6. restore the stopped cluster into fresh data directories and verify"
-issued_key=$(curl --fail --silent --show-error --cacert certs/ca.pem \
-  -H "Authorization: Bearer $NUCLADB_API_KEY" -H "Content-Type: application/json" \
-  --data '{"name":"restore-check","tenants":["*"]}' "https://$(ip_of 0):18080/v1/keys" \
-  | python3 -c 'import json, sys; print(json.load(sys.stdin)["key"])')
+issued_key=$(workload issue-restore-key)
 for i in 0 1 2; do stop "$i"; done
 sudo python3 "$repo/test/cluster/checkpoint.py" backup checkpoint n0=d0 n1=d1 n2=d2
 # Include retrieval of the staged archives, extraction, startup and readback
