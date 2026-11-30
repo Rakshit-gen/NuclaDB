@@ -95,11 +95,24 @@ def restore(checkpoint, nodes):
                         sync(path)
                 sync(directory)
             ready.append((data, root))
-        for data, root in ready:
-            if root.exists():
-                raise ValueError(f"restore destination already exists: {root}")
-            data.rename(root)
-            sync(root.parent)
+        published = []
+        try:
+            for data, root in ready:
+                if root.exists():
+                    raise ValueError(f"restore destination already exists: {root}")
+                data.rename(root)
+                published.append((data, root))
+                sync(root.parent)
+        except (OSError, ValueError) as error:
+            # A rename or parent fsync can fail after an earlier node was
+            # published. Move our directories back under staging for cleanup.
+            for data, root in reversed(published):
+                try:
+                    root.rename(data)
+                    sync(root.parent)
+                except OSError as cleanup_error:
+                    error.add_note(f"rollback of {root} failed: {cleanup_error}")
+            raise
 
 
 if __name__ == "__main__":
@@ -112,4 +125,5 @@ if __name__ == "__main__":
     try:
         operation(args.checkpoint, sources(args.nodes))
     except (OSError, ValueError, tarfile.TarError) as error:
-        parser.exit(1, f"checkpoint: {error}\n")
+        notes = "".join(f"checkpoint: {note}\n" for note in getattr(error, "__notes__", ()))
+        parser.exit(1, f"checkpoint: {error}\n{notes}")

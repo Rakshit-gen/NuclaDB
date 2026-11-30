@@ -5,7 +5,9 @@
 #
 #   test/cluster/local.sh
 #
-# Optional: N (vectors to load, default 5000), WRITE_SECS (default 40).
+# Optional: N (vectors to load, default 5000), WRITE_SECS (default 40),
+# RESTORE=1 to rehearse checkpoint retrieval and recovery on this host.
+# PROFILE_SECS to measure 12 durable writers and capture before/after metrics.
 # Network delay and cut links need separate machines (run.sh); here a
 # frozen process (SIGSTOP) stands in for a node the others can't reach.
 set -euo pipefail
@@ -47,8 +49,8 @@ peers=${peers%;}
 addrs=127.0.0.1:19090,127.0.0.1:19091,127.0.0.1:19092
 
 start() {
-  local i=$1
-  GOMAXPROCS=2 ./nucladbd -data-dir "d$i" -http-addr "127.0.0.1:1808$i" \
+  local i=$1 data_dir=${2:-d$1}
+  GOMAXPROCS=2 ./nucladbd -data-dir "$data_dir" -http-addr "127.0.0.1:1808$i" \
     -cluster-node-id "n$i" -cluster-peers "$peers" \
     -cluster-cert "certs/n$i.pem" -cluster-key "certs/n$i-key.pem" -cluster-ca certs/ca.pem \
     -dim 128 -metric cosine >>"log$i" 2>&1 </dev/null &
@@ -56,7 +58,7 @@ start() {
 }
 healthy() {
   for _ in $(seq 60); do
-    curl -sfk "https://127.0.0.1:1808$1/healthz" >/dev/null && return 0
+    curl -sf --cacert certs/ca.pem "https://127.0.0.1:1808$1/readyz" >/dev/null && return 0
     sleep 1
   done
   echo "server $1 didn't become healthy:" >&2
@@ -65,10 +67,12 @@ healthy() {
 }
 workload() { ./workload "$1" -addrs "$addrs" -ca certs/ca.pem -n "$n" "${@:2}"; }
 # writer runs a write workload in the background into write-$1.log.
-writer() { workload write -concurrency 4 -duration "${write_secs}s" -prefix "$1-" -out "acked-$1.txt" >"write-$1.log" 2>&1; }
+writer() { workload write -read-probes -concurrency 4 -duration "${write_secs}s" -prefix "$1-" -out "acked-$1.txt" >"write-$1.log" 2>&1; }
 finish() {
-  wait "$1"
+  local status=0
+  wait "$1" || status=$?
   grep -v "^t=" "write-$2.log" | tee -a "$results"
+  return "$status"
 }
 
 say "start"
@@ -80,6 +84,21 @@ say "1. load and search"
 run workload load
 run workload search -concurrency 1 -queries 200
 run workload search -concurrency 4 -queries 500
+
+if [ -n "${PROFILE_SECS:-}" ]; then
+  say "profile: 12 durable writers for ${PROFILE_SECS}s"
+  metrics() {
+    local phase=$1
+    for i in 0 1 2; do
+      curl -fsS --cacert certs/ca.pem -H "Authorization: Bearer $NUCLADB_API_KEY" \
+        "https://127.0.0.1:1808$i/metrics" >"metrics-$phase-$i.prom"
+    done
+  }
+  metrics before
+  run workload write -concurrency 12 -duration "${PROFILE_SECS}s" -prefix profile- -out acked-profile.txt
+  metrics after
+  run workload verify -acked acked-profile.txt
+fi
 
 say "2. kill -9 server 2 while writing, restart it 15s later"
 writer kill &
@@ -129,10 +148,25 @@ for i in 0 1 2; do start "$i"; done
 for i in 0 1 2; do healthy "$i"; done
 sleep 10
 cat acked-kill.txt acked-freeze.txt acked-rolling.txt >acked-all.txt
+if [ -n "${PROFILE_SECS:-}" ]; then cat acked-profile.txt >>acked-all.txt; fi
 # Every loaded vector and every confirmed write. A write that gave up may
 # still have landed, so the count can be higher.
-run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.txt)))
+run workload verify -acked acked-all.txt -include-seed -min-count $((n + $(wc -l <acked-all.txt)))
 run workload search -concurrency 4 -queries 200
+
+if [ "${RESTORE:-0}" = 1 ]; then
+  say "6. restore a stopped checkpoint into fresh directories"
+  issued_key=$(workload issue-restore-key)
+  stop_all
+  python3 "$repo/test/cluster/checkpoint.py" backup checkpoint n0=d0 n1=d1 n2=d2
+  SECONDS=0
+  cp -R checkpoint retrieved-checkpoint
+  python3 "$repo/test/cluster/checkpoint.py" restore retrieved-checkpoint n0=restore0 n1=restore1 n2=restore2
+  for i in 0 1 2; do start "$i" "restore$i"; done
+  for i in 0 1 2; do healthy "$i"; done
+  NUCLADB_API_KEY="$issued_key" run workload verify -acked acked-all.txt -include-seed
+  say "retrieval through readiness and verified readback: ${SECONDS}s"
+fi
 
 say "done"
 echo "results in $results"

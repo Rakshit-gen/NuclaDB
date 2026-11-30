@@ -52,7 +52,9 @@ func main() {
 	out := fs.String("out", "acked.txt", "write: file of confirmed ids")
 	prefix := fs.String("prefix", "w", "write: id prefix; give each run its own so runs don't overwrite each other")
 	acked := fs.String("acked", "acked.txt", "verify: file of confirmed ids")
+	readProbes := fs.Bool("read-probes", false, "write: check confirmed IDs concurrently through every endpoint")
 	queries := fs.Int("queries", 500, "search: queries to run")
+	includeSeed := fs.Bool("include-seed", false, "verify: read every seeded ID as well as acknowledged writes")
 	minCount := fs.Int64("min-count", 0, "verify: fail if a server counts fewer vectors")
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		log.Fatal(err)
@@ -65,7 +67,7 @@ func main() {
 	case "search":
 		search(ctx, clients, *queries, *conc)
 	case "write":
-		write(ctx, clients, *duration, *conc, *out, *prefix)
+		write(ctx, clients, *duration, *conc, *out, *prefix, *readProbes)
 	case "issue-restore-key":
 		keyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -75,7 +77,7 @@ func main() {
 		}
 		fmt.Println(key)
 	case "verify":
-		if !verify(ctx, clients, *acked, *minCount) {
+		if !verify(ctx, clients, *acked, *minCount, *includeSeed) {
 			os.Exit(1)
 		}
 	default:
@@ -232,7 +234,7 @@ func pct(sorted []time.Duration, p int) time.Duration {
 // write inserts unique ids from conc clients until duration passes. A
 // failed write is retried, moving to the next server, for up to 30s; only
 // a confirmed write's id goes to out.
-func write(ctx context.Context, clients []*client.Client, duration time.Duration, conc int, out, prefix string) {
+func write(ctx context.Context, clients []*client.Client, duration time.Duration, conc int, out, prefix string, readProbes bool) {
 	f, err := os.Create(out)
 	if err != nil {
 		log.Fatal(err)
@@ -243,20 +245,17 @@ func write(ctx context.Context, clients []*client.Client, duration time.Duration
 		ackedN   atomic.Int64
 		retries  atomic.Int64
 		failed   atomic.Int64
-		lastAck  atomic.Int64
-		maxGap   atomic.Int64
+		lastAck  time.Time
+		maxGap   time.Duration
+		latestID atomic.Pointer[string]
 		perSec   atomic.Int64
 		start    = time.Now()
 		deadline = start.Add(duration)
 	)
-	lastAck.Store(start.UnixNano())
-	noteGap := func(gap int64) {
-		for {
-			old := maxGap.Load()
-			if gap <= old || maxGap.CompareAndSwap(old, gap) {
-				return
-			}
-		}
+	lastAck = start
+	var probes <-chan bool
+	if readProbes {
+		probes = probeReads(ctx, clients, deadline, &latestID)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -303,10 +302,16 @@ func write(ctx context.Context, clients []*client.Client, duration time.Duration
 					continue
 				}
 				now := time.Now()
-				noteGap(now.UnixNano() - lastAck.Swap(now.UnixNano()))
 				ackedN.Add(1)
 				perSec.Add(1)
 				mu.Lock()
+				observed := time.Now()
+				maxGap = max(maxGap, observed.Sub(lastAck))
+				lastAck = observed
+				if readProbes {
+					confirmedID := id
+					latestID.Store(&confirmedID)
+				}
 				lat = append(lat, now.Sub(t))
 				if _, err := fmt.Fprintln(f, id); err != nil {
 					log.Fatalf("record acknowledged write %s: %v", id, err)
@@ -321,15 +326,19 @@ func write(ctx context.Context, clients []*client.Client, duration time.Duration
 		log.Fatalf("close acknowledgement file: %v", err)
 	}
 	// A stall that lasts to the end has no confirmation after it.
-	noteGap(start.Add(duration).UnixNano() - lastAck.Load())
+	maxGap = max(maxGap, deadline.Sub(lastAck))
 	slices.Sort(lat)
-	fmt.Printf("confirmed %d writes in %s (%.0f/s), %d retried attempts, %d gave up; longest pause between confirmations %s; latency p50 %s, p99 %s, max %s\n",
+	probesOK := probes == nil || <-probes
+	fmt.Printf("confirmed %d writes in %s (%.0f/s), %d retried attempts, %d gave up; longest pause between confirmations %s; latency p50 %s, p95 %s, p99 %s, max %s\n",
 		ackedN.Load(), duration, float64(ackedN.Load())/duration.Seconds(), retries.Load(), failed.Load(),
-		time.Duration(maxGap.Load()).Round(time.Millisecond), pct(lat, 50), pct(lat, 99), pct(lat, 100))
+		maxGap.Round(time.Millisecond), pct(lat, 50), pct(lat, 95), pct(lat, 99), pct(lat, 100))
+	if !probesOK {
+		os.Exit(1)
+	}
 }
 
 // verify reads every confirmed id back through each server in turn.
-func verify(ctx context.Context, clients []*client.Client, acked string, minCount int64) bool {
+func verify(ctx context.Context, clients []*client.Client, acked string, minCount int64, includeSeed bool) bool {
 	f, err := os.Open(acked)
 	if err != nil {
 		log.Fatal(err)
@@ -345,6 +354,11 @@ func verify(ctx context.Context, clients []*client.Client, acked string, minCoun
 	}
 	if len(ids) == 0 {
 		log.Fatal("no acknowledged writes to verify")
+	}
+	if includeSeed {
+		for i := range *n {
+			ids = append(ids, fmt.Sprintf("v%d", i))
+		}
 	}
 	ok := true
 	for i, c := range clients {
@@ -370,7 +384,7 @@ func verify(ctx context.Context, clients []*client.Client, acked string, minCoun
 						byShard[router.ShardFor(n, *shards)]++
 					}
 					if missing <= 5 {
-						fmt.Printf("server %d: confirmed write %s is missing\n", i, id)
+						fmt.Printf("server %d: expected record %s is missing\n", i, id)
 					}
 				}
 			}
@@ -379,7 +393,7 @@ func verify(ctx context.Context, clients []*client.Client, acked string, minCoun
 		if err != nil {
 			log.Fatalf("server %d: %v", i, err)
 		}
-		fmt.Printf("server %d: %d of %d confirmed writes read back, %d missing; count %d\n", i, len(ids)-missing, len(ids), missing, count)
+		fmt.Printf("server %d: %d of %d expected records read back, %d missing; count %d\n", i, len(ids)-missing, len(ids), missing, count)
 		if missing > 0 {
 			fmt.Printf("server %d: missing by shard %v\n", i, byShard)
 		}

@@ -182,9 +182,11 @@ servers a second failure would stop changes to the cluster.
 
 ### Restarting and upgrading
 
-Restart one server at a time and wait for it to catch up (its `/healthz`
-answers and the cluster's counts match) before the next. A restarted
-server keeps its data and its place.
+For same-version restarts, restart one server at a time. Wait for its
+`/readyz` to succeed and verify the expected data before restarting the
+next one. For version changes, follow the release's upgrade instructions.
+Upgrades that introduce persisted Raft commands require a stopped cluster
+and a pre-upgrade checkpoint for rollback.
 
 ## Backups
 
@@ -225,7 +227,11 @@ python3 test/cluster/checkpoint.py restore /backup/run1 n0=/restore/n0 n1=/resto
 The checkpoint includes Raft state, issued keys, and shard data. Restore
 every node with its original identity and peer addresses, and supply its
 original certificate configuration and startup flags. Verify client-visible
-data and measure the restore time before accepting traffic. An online
+data and measure the restore time from backup retrieval before accepting
+traffic. If the restore process itself is interrupted while publishing
+its directories, inspect the destinations and retry with fresh paths.
+Keep every member stopped until all directories have been restored.
+An online
 `/backup` archive on a cluster member is a set of tenant snapshots for that
 member. Use the stopped checkpoint for cluster recovery.
 

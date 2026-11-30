@@ -91,7 +91,7 @@ def measure(port, pid, seconds):
              "ef_search": 64, "filters": {"bucket": "4"}}
     heavy_vector = vector(rng)
     ready = threading.Event()
-    end = 0
+    start = end = 0
 
     def worker(i):
         times, errors, completed_in_window = [], {}, 0
@@ -103,7 +103,7 @@ def measure(port, pid, seconds):
         n = 0
         with contextlib.closing(connect(port)) as conn:
             ready.wait()
-            target = time.monotonic()
+            target = start
             while time.monotonic() < end:
                 started = time.monotonic()
                 try:
@@ -117,7 +117,8 @@ def measure(port, pid, seconds):
                     else:
                         call(conn, "/v1/search", probe if i == 0 else heavy)
                     finished = time.monotonic()
-                    times.append(finished - started)
+                    # Include time the scheduled probe spent behind earlier requests.
+                    times.append(finished - (target if i == 0 else started))
                     if finished <= end:
                         completed_in_window += 1
                 except (OSError, RuntimeError) as error:
