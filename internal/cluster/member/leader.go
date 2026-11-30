@@ -70,8 +70,7 @@ func (m *Member) handleLeader(op string, payload []byte) ([]byte, error) {
 		if err := m.node.ConfirmLeadership(); err != nil {
 			return nil, err
 		}
-		st := m.node.State()
-		if st.ShardLeader[check.Shard] != check.Node || st.Epochs[check.Shard] != check.Epoch || st.Moving[check.Shard] != "" {
+		if !m.node.ShardServing(check.Shard, check.Node, check.Epoch) {
 			return nil, fmt.Errorf("member: shard %d is no longer serving on %s", check.Shard, check.Node)
 		}
 		return nil, nil

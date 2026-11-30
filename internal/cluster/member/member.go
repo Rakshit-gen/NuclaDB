@@ -395,20 +395,31 @@ func (m *Member) replicaPrefixes(payload []byte) ([]byte, error) {
 		return nil, errors.New("replica assignment changed")
 	}
 	prefixes := make(map[string]uint64)
-	for tenant := range st.Tenants {
-		if req.Tenant != "" && req.Tenant != tenant {
-			continue
-		}
+	addPrefix := func(tenant string) error {
 		name := router.ShardTenant(tenant, req.Shard)
 		term, ok := m.aligned.Load(name)
 		if !ok || term != req.Term {
-			continue
+			return nil
 		}
 		e, err := m.lookup(name)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		prefixes[tenant] = e.LastSeq()
+		return nil
+	}
+	if req.Tenant != "" {
+		if _, exists := st.Tenants[req.Tenant]; exists {
+			if err := addPrefix(req.Tenant); err != nil {
+				return nil, err
+			}
+		}
+		return json.Marshal(prefixes)
+	}
+	for tenant := range st.Tenants {
+		if err := addPrefix(tenant); err != nil {
+			return nil, err
+		}
 	}
 	return json.Marshal(prefixes)
 }
@@ -449,7 +460,7 @@ func (m *Member) toLeader(ctx context.Context, op string, payload any) ([]byte, 
 		return m.handleLeader(op, b)
 	}
 	leader := m.node.Leader()
-	addr := m.node.State().Peers[leader].Repl
+	addr := m.node.Peer(leader).Repl
 	if addr == "" {
 		return nil, errNoLeader
 	}
@@ -471,7 +482,7 @@ func (m *Member) handle(ctx context.Context, op string, payload []byte) ([]byte,
 		return m.handleLeader(op, payload)
 	}
 	leader := m.node.Leader()
-	addr := m.node.State().Peers[leader].Repl
+	addr := m.node.Peer(leader).Repl
 	if addr == "" || leader == m.cfg.Self.ID {
 		return nil, errNoLeader
 	}

@@ -83,3 +83,38 @@ with the order reversed in the second pair.
 
 Every measured write succeeded. The candidate regressed in both pairs
 and was discarded.
+
+## Routing-state lookups
+
+Shard leadership checks and commit RPC routing now read only the needed
+fields from Raft state. A single-tenant follower-prefix request also
+looks up the requested tenant directly. These paths use the same
+leadership, epoch, assignment and durable-prefix checks.
+
+```sh
+go test ./internal/cluster/raft -run '^$' -bench '^BenchmarkShardServing$' -benchmem
+```
+
+The Apple M4 microbenchmark used eight shards and populated the committed
+prefix for each tenant on each shard. It measures the local serving
+check after the quorum fence has completed.
+
+| Tenants | Snapshot per check | Point lookup per check | Snapshot bytes/op | Point lookup bytes/op |
+|---:|---:|---:|---:|---:|
+| 1 | 2.62 µs | 12.85 ns | 4,336 | 0 |
+| 128 | 27.85 µs | 12.92 ns | 108,248 | 0 |
+| 1,024 | 288.59 µs | 13.30 ns | 894,123 | 0 |
+
+Two 15-second pairs used 12 REST clients, four shards, two copies per
+shard, 2,048 seed records and durable replica acknowledgements on a
+single host. The candidate ran second in pair 1 and first in pair 2.
+
+| Pair | Baseline writes/s | Candidate writes/s | Baseline p99 | Candidate p99 |
+|---|---:|---:|---:|---:|
+| 1 | 71.60 | 73.60 | 401.97 ms | 610.44 ms |
+| 2 | 100.49 | 118.16 | 266.93 ms | 239.08 ms |
+
+All measured writes succeeded. Throughput rose in both pairs, but
+run-to-run variation was large and p99 moved in opposite directions.
+The local lookup benchmark establishes the allocation reduction. A
+stable end-to-end latency benefit remains unverified.
