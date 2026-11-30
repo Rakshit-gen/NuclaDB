@@ -231,12 +231,18 @@ restore a checkpoint taken before the upgrade using the previous binaries.
 The single-node container test verifies both version transitions using a
 persistent volume.
 
+### Cluster API keys
+
+Issued-key changes are applied in Raft log order. Members update their
+local authentication view as they apply the log. Upgrade every member
+together with the cluster stopped when moving from v0.5.3 to a version
+with replicated key mutations. Older voters cannot apply the new key
+mutation command. Roll back using a checkpoint taken before the upgrade.
+
 ## Limits
 
 - The shard count can't change after the cluster starts.
 - A search needs every shard to answer; if a shard has no reachable copy
   the search fails rather than returning partial results.
-- Keys issued at the same moment on two servers: the later one wins and
-  the other is lost. Issue keys from one place.
 - Each server's API is served with its cluster certificate; there's no
   separate public certificate in cluster mode.

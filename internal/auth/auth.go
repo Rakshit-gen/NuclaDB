@@ -43,10 +43,12 @@ type Keys struct {
 
 	// Writers (Issue, Revoke, DropTenant) hold wmu while they save, and mu
 	// only to swap in the new map, so checks never wait on a slow save.
-	wmu    sync.Mutex
-	mu     sync.RWMutex
-	store  Store             // where issued keys are saved
-	issued map[string]Issued // by Issued.Hash; nil until IssuedIn
+	wmu         sync.Mutex
+	mu          sync.RWMutex
+	replica     KeyReplica
+	keyRevision uint64
+	store       Store             // where issued keys are saved
+	issued      map[string]Issued // by Issued.Hash; nil until IssuedIn
 }
 
 // Load reads a JSON array of Key from path.

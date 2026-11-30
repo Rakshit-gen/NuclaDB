@@ -17,6 +17,8 @@ import (
 	"sync"
 
 	"github.com/hashicorp/raft"
+
+	"github.com/Rakshit-gen/nucladb/internal/auth"
 )
 
 // Op identifies a cluster topology command.
@@ -39,6 +41,7 @@ const (
 	OpDeleteTenant Op = "delete_tenant"
 	// OpSetKeys replaces the issued API keys.
 	OpSetKeys      Op = "set_keys"
+	OpMutateKeys   Op = "mutate_keys"
 	OpCommitShard  Op = "commit_shard"
 	OpPromoteShard Op = "promote_shard"
 )
@@ -63,16 +66,17 @@ type Peer struct {
 // Command is one topology change, serialized as the payload of a Raft
 // log entry.
 type Command struct {
-	Op       Op                `json:"op"`
-	NodeID   string            `json:"node_id,omitempty"`
-	Addr     string            `json:"addr,omitempty"`
-	ShardID  int               `json:"shard_id,omitempty"`
-	Peer     Peer              `json:"peer,omitempty"`
-	Tenant   *TenantSpec       `json:"tenant,omitempty"`
-	Keys     []byte            `json:"keys,omitempty"`
-	Epoch    uint64            `json:"epoch,omitempty"`
-	Replica  string            `json:"replica,omitempty"`
-	Prefixes map[string]uint64 `json:"prefixes,omitempty"`
+	Op          Op                `json:"op"`
+	NodeID      string            `json:"node_id,omitempty"`
+	Addr        string            `json:"addr,omitempty"`
+	ShardID     int               `json:"shard_id,omitempty"`
+	Peer        Peer              `json:"peer,omitempty"`
+	Tenant      *TenantSpec       `json:"tenant,omitempty"`
+	KeyMutation *auth.KeyMutation `json:"key_mutation,omitempty"`
+	Keys        []byte            `json:"keys,omitempty"`
+	Epoch       uint64            `json:"epoch,omitempty"`
+	Replica     string            `json:"replica,omitempty"`
+	Prefixes    map[string]uint64 `json:"prefixes,omitempty"`
 }
 
 // State is the fully replicated cluster topology: every known node's
@@ -86,11 +90,12 @@ type State struct {
 	Epochs    map[int]uint64            `json:"epochs,omitempty"`
 	Committed map[int]map[string]uint64 `json:"committed,omitempty"`
 
-	Peers    map[string]Peer       `json:"peers,omitempty"`    // node id -> internal addresses
-	Draining map[string]bool       `json:"draining,omitempty"` // nodes being removed
-	Moving   map[int]string        `json:"moving,omitempty"`   // shard -> node it's being handed to
-	Tenants  map[string]TenantSpec `json:"tenants,omitempty"`
-	Keys     []byte                `json:"keys,omitempty"` // issued API keys, as auth stores them
+	Peers        map[string]Peer       `json:"peers,omitempty"`    // node id -> internal addresses
+	Draining     map[string]bool       `json:"draining,omitempty"` // nodes being removed
+	Moving       map[int]string        `json:"moving,omitempty"`   // shard -> node it's being handed to
+	Tenants      map[string]TenantSpec `json:"tenants,omitempty"`
+	Keys         []byte                `json:"keys,omitempty"` // issued API keys, as auth stores them
+	KeysRevision uint64                `json:"keys_revision,omitempty"`
 }
 
 func newState() State {
@@ -129,6 +134,7 @@ func (s State) clone() State {
 	maps.Copy(out.Moving, s.Moving)
 	maps.Copy(out.Tenants, s.Tenants)
 	out.Keys = s.Keys
+	out.KeysRevision = s.KeysRevision
 	return out
 }
 
@@ -290,6 +296,18 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 		}
 	case OpSetKeys:
 		f.state.Keys = cmd.Keys
+		f.state.KeysRevision = log.Index
+	case OpMutateKeys:
+		if cmd.KeyMutation == nil {
+			return fmt.Errorf("missing key mutation")
+		}
+		keys, err := auth.ApplyKeyMutation(f.state.Keys, *cmd.KeyMutation)
+		if err != nil {
+			return err
+		}
+		f.state.Keys = keys
+		f.state.KeysRevision = log.Index
+		return auth.KeySnapshot{Data: keys, Revision: log.Index}
 	}
 	return nil
 }

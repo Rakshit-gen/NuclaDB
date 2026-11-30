@@ -162,8 +162,9 @@ type Member struct {
 	// gates holds a *sync.RWMutex per shard tenant: local writes hold it
 	// for reading from BeforeWrite until applied, and a handover fence
 	// takes it for writing to wait them out.
-	gates    sync.Map
-	keysSeen []byte
+	gates      sync.Map
+	keysSeen   uint64
+	keysSynced bool
 }
 
 // Start runs the node. A node with Raft state picks up where it left

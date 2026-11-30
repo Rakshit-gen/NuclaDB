@@ -316,6 +316,49 @@ func TestClusterLifecycle(t *testing.T) {
 		t.Fatal("acme's key read the default tenant")
 	}
 
+	// A revoke and two issues on different members must all survive.
+	issued := nodes["n0"].keys.List()
+	if len(issued) != 1 {
+		t.Fatalf("issued keys before concurrent mutations: got %d, want 1", len(issued))
+	}
+	startMutations := make(chan struct{})
+	mutationErrors := make(chan error, len(peers))
+	for i, peer := range peers {
+		go func() {
+			<-startMutations
+			if i == 0 {
+				_, err := api[peer.ID].RevokeAPIKey(ctx, &pb.RevokeAPIKeyRequest{Id: issued[0].ID})
+				mutationErrors <- err
+				return
+			}
+			_, _, err := nodes[peer.ID].keys.Issue(peer.ID, []string{"acme"}, false, 0)
+			mutationErrors <- err
+		}()
+	}
+	close(startMutations)
+	for range peers {
+		if err := <-mutationErrors; err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, "all members see both new keys and the revoke", func() error {
+		for _, peer := range peers {
+			keys := nodes[peer.ID].keys.List()
+			names := make([]string, 0, len(keys))
+			for _, key := range keys {
+				names = append(names, key.Name)
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, []string{"n1", "n2"}) {
+				return fmt.Errorf("%s has keys %v, want [n1 n2]", peer.ID, names)
+			}
+		}
+		return nil
+	})
+	if _, err := api["n2"].RevokeAPIKey(ctx, &pb.RevokeAPIKeyRequest{Id: issued[0].ID}); status.Code(err) != codes.NotFound {
+		t.Fatalf("revoke missing key through n2: got %v, want NotFound", err)
+	}
+
 	// Kill the node leading shard 0. Everything stays readable, and once
 	// its shards have new copies, writes are confirmed again.
 	victim := nodes["n0"].m.State().ShardLeader[0]

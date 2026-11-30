@@ -154,3 +154,40 @@ func TestRefusalsSayWhy(t *testing.T) {
 		t.Fatalf("short key: %v", err)
 	}
 }
+
+type keyReplicaFunc func(KeyMutation) (KeySnapshot, error)
+
+func (f keyReplicaFunc) MutateKeys(change KeyMutation) (KeySnapshot, error) {
+	return f(change)
+}
+
+func TestReplicatedKeysIgnoreOlderSnapshot(t *testing.T) {
+	keys, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := KeySnapshot{Revision: 10}
+	replica := keyReplicaFunc(func(change KeyMutation) (KeySnapshot, error) {
+		data, err := ApplyKeyMutation(before.Data, change)
+		return KeySnapshot{Data: data, Revision: 12}, err
+	})
+	if err := keys.SyncReplicatedKeys(replica, before); err != nil {
+		t.Fatal(err)
+	}
+	_, issued, err := keys.Issue("test", []string{"acme"}, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.SyncReplicatedKeys(replica, KeySnapshot{Revision: 11}); err != nil {
+		t.Fatal(err)
+	}
+	if got := keys.List(); len(got) != 1 || got[0].ID != issued.ID {
+		t.Fatal("an older snapshot replaced an acknowledged mutation")
+	}
+	if err := keys.SyncReplicatedKeys(replica, KeySnapshot{Revision: 13}); err != nil {
+		t.Fatal(err)
+	}
+	if got := keys.List(); len(got) != 0 {
+		t.Fatal("a newer snapshot did not refresh the key list")
+	}
+}
