@@ -1224,7 +1224,8 @@ func (e *Engine) filterMatches(candidates []hnsw.SearchResult, filters []Filter,
 	if topK <= 0 {
 		return nil
 	}
-	out := make([]Result, 0, min(topK, len(candidates)))
+	// Filters can discard most candidates. Grow only as matches are found.
+	out := []Result{}
 	for _, c := range candidates {
 		md := e.metadata[c.ID]
 		if !matchesFilters(md, filters) {
