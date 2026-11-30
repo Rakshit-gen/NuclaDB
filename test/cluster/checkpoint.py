@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import tarfile
+import tempfile
 
 
 def digest(path):
@@ -32,8 +33,9 @@ def sources(arguments):
         if not separator or not re.fullmatch(r"[A-Za-z0-9_-]+", node) or node in nodes:
             raise ValueError(f"invalid or duplicate node mapping: {argument}")
         nodes[node] = Path(path).resolve()
-    if len(set(nodes.values())) != len(nodes):
-        raise ValueError("each node needs a separate data directory")
+    roots = list(nodes.values())
+    if any(root.is_relative_to(other) for i, root in enumerate(roots) for other in roots[:i] + roots[i+1:]):
+        raise ValueError("node data directories must be separate and cannot be nested")
     return nodes
 
 
@@ -75,10 +77,29 @@ def restore(checkpoint, nodes):
             raise ValueError(f"restore destination already exists: {root}")
         if digest(checkpoint / f"{node}.tar") != manifest["nodes"][node]:
             raise ValueError(f"checksum mismatch for {node}")
-    for node, root in nodes.items():
-        root.mkdir(mode=0o700)
-        with tarfile.open(checkpoint / f"{node}.tar", "r:") as stream:
-            stream.extractall(root, filter="data")
+    # Stage all archives before exposing any destination. A bad archive
+    # or an extraction failure leaves the destination paths available for
+    # a retry. Each staging directory is on its destination's filesystem.
+    with contextlib.ExitStack() as stages:
+        ready = []
+        for node, root in nodes.items():
+            stage = Path(stages.enter_context(tempfile.TemporaryDirectory(prefix=".nucladb-restore-", dir=root.parent)))
+            data = stage / "data"
+            data.mkdir(mode=0o700)
+            with tarfile.open(checkpoint / f"{node}.tar", "r") as stream:
+                stream.extractall(data, filter="data")
+            for directory, _, files in os.walk(data, topdown=False):
+                for name in files:
+                    path = Path(directory) / name
+                    if path.is_file() and not path.is_symlink():
+                        sync(path)
+                sync(directory)
+            ready.append((data, root))
+        for data, root in ready:
+            if root.exists():
+                raise ValueError(f"restore destination already exists: {root}")
+            data.rename(root)
+            sync(root.parent)
 
 
 if __name__ == "__main__":

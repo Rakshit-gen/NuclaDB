@@ -56,6 +56,10 @@ bridge. Then, while writing:
 4. Stop all three, start them again, and read back every write
    confirmed in steps 1 to 3.
 
+5. Restore the stopped cluster into fresh directories. The timer starts
+   before copying the checkpoint locally and stops after readiness and
+   readback through every endpoint with an issued API key.
+
 First CI run (GitHub's ubuntu-latest, 4 cores, 2026-11-29), with 0
 missing in every step:
 

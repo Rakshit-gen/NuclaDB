@@ -79,6 +79,8 @@ var ErrInvalidSequence = errors.New("wal: non-contiguous sequence numbers")
 // to 4 GiB before the CRC check could reject the record.
 const maxRecordLen = 256 << 20
 
+var ErrRecordTooLarge = errors.New("wal: record exceeds maximum encoded size")
+
 // Writer appends records to a log file, fsyncing after every write so a
 // successful Append call is a durability guarantee, not just a buffering
 // promise. SyncEvery trades that for speed.
@@ -289,12 +291,10 @@ func (w *Writer) AppendWithExtra(op Op, id uint64, vector []float32, extra []byt
 	}
 
 	seq := w.nextSeq
-	payload := encodePayload(seq, op, id, vector, extra)
-
-	buf := make([]byte, 8+len(payload))
-	binary.LittleEndian.PutUint32(buf[0:4], uint32(4+len(payload)))
-	binary.LittleEndian.PutUint32(buf[4:8], crc32.ChecksumIEEE(payload))
-	copy(buf[8:], payload)
+	buf := EncodeRecord(Record{Seq: seq, Op: op, ID: id, Vector: vector, Extra: extra})
+	if buf == nil {
+		return 0, ErrRecordTooLarge
+	}
 
 	if _, err := w.f.Write(buf); err != nil {
 		return 0, w.failLocked(err)
@@ -332,7 +332,11 @@ func (w *Writer) AppendRecords(recs []Record) error {
 		if rec.Seq != next {
 			return fmt.Errorf("wal: out-of-order append: got seq %d, want %d", rec.Seq, next)
 		}
-		buf = append(buf, EncodeRecord(rec)...)
+		frame := EncodeRecord(rec)
+		if frame == nil {
+			return ErrRecordTooLarge
+		}
+		buf = append(buf, frame...)
 		next++
 	}
 	if _, err := w.f.Write(buf); err != nil {
@@ -373,7 +377,11 @@ func (w *Writer) AppendBatch(items []Record) ([]uint64, error) {
 	for i, rec := range items {
 		rec.Seq = nextSeq
 		seqs[i] = rec.Seq
-		buf = append(buf, EncodeRecord(rec)...)
+		frame := EncodeRecord(rec)
+		if frame == nil {
+			return nil, ErrRecordTooLarge
+		}
+		buf = append(buf, frame...)
 		nextSeq++
 	}
 
@@ -429,8 +437,12 @@ func (w *Writer) Close() error {
 // uses, for callers that need the raw bytes directly — e.g. streaming a
 // record to a replication follower over the network instead of writing it
 // to a local file.
+// EncodeRecord returns a frame, or nil if it exceeds the WAL size limit.
 func EncodeRecord(rec Record) []byte {
 	payload := encodePayload(rec.Seq, rec.Op, rec.ID, rec.Vector, rec.Extra)
+	if payload == nil {
+		return nil
+	}
 	buf := make([]byte, 8+len(payload))
 	binary.LittleEndian.PutUint32(buf[0:4], uint32(4+len(payload)))
 	binary.LittleEndian.PutUint32(buf[4:8], crc32.ChecksumIEEE(payload))
@@ -447,7 +459,13 @@ func DecodeRecord(r *bufio.Reader) (Record, error) {
 }
 
 func encodePayload(seq uint64, op Op, id uint64, vector []float32, extra []byte) []byte {
-	buf := make([]byte, 8+1+8+4+len(vector)*4+4+len(extra))
+	const fixedPayload = 8 + 1 + 8 + 4 + 4
+	const limit = maxRecordLen - 4 - fixedPayload // length includes the checksum
+	if len(extra) > limit || len(vector) > (limit-len(extra))/4 {
+		return nil
+	}
+	size := fixedPayload + len(vector)*4 + len(extra)
+	buf := make([]byte, size)
 	binary.LittleEndian.PutUint64(buf[0:8], seq)
 	buf[8] = byte(op)
 	binary.LittleEndian.PutUint64(buf[9:17], id)

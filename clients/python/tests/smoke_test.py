@@ -5,17 +5,21 @@ Client — the same pattern test/chaos/kill_test.go uses on the Go side
 (a real subprocess, not a mock server)."""
 
 import contextlib
+import io
+import json
 import os
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from nucladb import (  # noqa: E402
     Client, DistanceMetric, InvalidArgument, NotFound, PermissionDenied, QuotaExceeded, RestClient,
-    Unauthenticated,
+    NucladbError, Unauthenticated,
 )
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -82,7 +86,23 @@ def check_api_keys(bin_path: str, tmp: str) -> None:
         proc.wait(timeout=5)
 
 
+def check_rest_batch_outcome() -> None:
+    outcome = {"confirmed": "1", "not_started": "1", "unknown": "0", "confirmed_indices": "0"}
+    body = {"code": "ABORTED", "error": "batch incomplete", "batch_outcome": outcome}
+    url = "http://127.0.0.1:8080"
+    failed = urllib.error.HTTPError(url, 409, "Conflict", {}, io.BytesIO(json.dumps(body).encode()))
+    with patch("urllib.request.urlopen", side_effect=failed) as request:
+        try:
+            RestClient(url).batch_upsert([("1", [1.0], None)])
+            raise AssertionError("expected a partial-batch error")
+        except NucladbError as error:
+            assert error.code == "ABORTED"
+            assert error.batch_outcome == outcome
+        assert request.call_count == 1
+
+
 def main() -> None:
+    check_rest_batch_outcome()
     with tempfile.TemporaryDirectory() as tmp:
         bin_path = os.path.join(tmp, "nucladbd")
         subprocess.run(

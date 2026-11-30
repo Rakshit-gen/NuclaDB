@@ -67,7 +67,7 @@ workload() { ./workload "$1" -addrs "$addrs" -ca certs/ca.pem -n "$n" "${@:2}"; 
 # writer runs a write workload in the background into write-$1.log.
 writer() { workload write -concurrency 4 -duration "${write_secs}s" -prefix "$1-" -out "acked-$1.txt" >"write-$1.log" 2>&1; }
 finish() {
-  wait "$1" || true
+  wait "$1"
   grep -v "^t=" "write-$2.log" | tee -a "$results"
 }
 

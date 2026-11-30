@@ -154,3 +154,22 @@ test("API keys", async () => {
   await db.revokeKey(info.id);
   await assert.rejects(scoped.count(), UnauthenticatedError);
 });
+
+test("partial batch error exposes outcomes without replaying the request", async () => {
+  let calls = 0;
+  const batchOutcome = { confirmed: "1", not_started: "1", unknown: "0", confirmed_indices: "0" };
+  const client = new Client(url, {
+    fetch: async () => {
+      calls++;
+      return new Response(JSON.stringify({ code: "ABORTED", error: "batch incomplete", batch_outcome: batchOutcome }), {
+        status: 409,
+      });
+    },
+  });
+  await assert.rejects(client.upsert([{ id: "1", values: [1] }]), (err) => {
+    assert.equal(err.code, "ABORTED");
+    assert.deepEqual(err.batchOutcome, batchOutcome);
+    return true;
+  });
+  assert.equal(calls, 1);
+});

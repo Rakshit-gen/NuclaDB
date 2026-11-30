@@ -716,6 +716,7 @@ type Error struct {
 	Code    codes.Code
 	Message string
 	quota   bool
+	status  *status.Status
 }
 
 func (e *Error) Error() string { return "nucladb: " + e.Message }
@@ -731,7 +732,12 @@ func (e *Error) Is(target error) bool {
 }
 
 // GRPCStatus lets status.FromError and status.Code read it.
-func (e *Error) GRPCStatus() *status.Status { return status.New(e.Code, e.Message) }
+func (e *Error) GRPCStatus() *status.Status {
+	if e.status != nil {
+		return e.status
+	}
+	return status.New(e.Code, e.Message)
+}
 
 var (
 	// ErrInvalidArgument: a malformed request, such as a wrong vector
@@ -755,7 +761,7 @@ var (
 	// moment works.
 	ErrRateLimited = &Error{Code: codes.ResourceExhausted, Message: "rate limited"}
 	// ErrUnavailable: the server can't be reached. A write may or may not
-	// have been applied; upserts are idempotent, so retrying is safe.
+	// have been applied. Check the outcome before replaying a write.
 	ErrUnavailable = &Error{Code: codes.Unavailable, Message: "unavailable"}
 )
 
@@ -767,5 +773,5 @@ func wrap(err error) error {
 	if !ok {
 		return err
 	}
-	return &Error{Code: st.Code(), Message: st.Message()}
+	return &Error{Code: st.Code(), Message: st.Message(), status: st}
 }

@@ -289,13 +289,15 @@ func measureRecall(be *bench.NuclaDBBackend, queries [][]float32, groundtruth []
 		if len(want) > topK {
 			want = want[:topK]
 		}
-		set := make(map[int32]bool, len(want))
+		set := make(map[uint64]bool, len(want))
 		for _, id := range want {
-			set[id] = true
+			if id >= 0 {
+				set[uint64(id)] = true
+			}
 		}
 		hit := 0
 		for _, id := range got {
-			if set[int32(id)] {
+			if set[id] {
 				hit++
 			}
 		}

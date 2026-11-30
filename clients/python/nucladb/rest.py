@@ -112,9 +112,13 @@ class RestClient:
                 try:
                     body = json.loads(text)
                     message, code = body.get("error", text), body.get("code", "")
+                    batch_outcome = body.get("batch_outcome")
                 except (ValueError, AttributeError):
-                    message, code = text, ""
-                raise error_for(code or _HTTP_CODES.get(e.code, "UNKNOWN"), message, e.code) from None
+                    message, code, batch_outcome = text, "", None
+                error = error_for(code or _HTTP_CODES.get(e.code, "UNKNOWN"), message, e.code)
+                if isinstance(batch_outcome, dict):
+                    error.batch_outcome = batch_outcome
+                raise error from None
             except urllib.error.URLError as e:
                 raise error_for("UNAVAILABLE", f"can't reach {self.url}: {e.reason}", 503) from None
         raise AssertionError("unreachable")

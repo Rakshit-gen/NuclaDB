@@ -141,13 +141,15 @@ func recallAt(got []uint64, want []int32, topK int) float64 {
 	if len(want) > topK {
 		want = want[:topK]
 	}
-	wantSet := make(map[int32]bool, len(want))
+	wantSet := make(map[uint64]bool, len(want))
 	for _, id := range want {
-		wantSet[id] = true
+		if id >= 0 {
+			wantSet[uint64(id)] = true
+		}
 	}
 	hit := 0
 	for _, id := range got {
-		if wantSet[int32(id)] {
+		if wantSet[id] {
 			hit++
 		}
 	}

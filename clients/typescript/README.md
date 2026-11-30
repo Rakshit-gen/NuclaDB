@@ -90,7 +90,7 @@ Failures throw a subclass of `NucladbError`, which carries the server's
 | `FailedPreconditionError` | `FAILED_PRECONDITION` | the tenant can't take this now; retrying won't help |
 | `QuotaExceededError` | `FAILED_PRECONDITION` | the tenant is at `maxVectors` (a `FailedPreconditionError`) |
 | `RateLimitedError` | `RESOURCE_EXHAUSTED` | over `maxQps` after every retry |
-| `UnavailableError` | `UNAVAILABLE` | server unreachable (status 503); a write may or may not have landed, and retrying is safe |
+| `UnavailableError` | `UNAVAILABLE` | server unreachable (status 503); a write may or may not have landed |
 
 ```ts
 try {

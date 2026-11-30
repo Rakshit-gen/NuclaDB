@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	site "github.com/Rakshit-gen/nucladb/docs/site"
+	"github.com/Rakshit-gen/nucladb/internal/api/writeoutcome"
 	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
 	pb "github.com/Rakshit-gen/nucladb/proto/nucladbv1"
@@ -387,9 +388,9 @@ func (h *Handler) updateMetadata(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	size, err := strconv.Atoi(cmp.Or(q.Get("page_size"), "0"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "page_size must be an integer")
+	size, err := strconv.ParseInt(cmp.Or(q.Get("page_size"), "0"), 10, 32)
+	if err != nil || size < 0 {
+		writeError(w, http.StatusBadRequest, "page_size must be a non-negative 32-bit integer")
 		return
 	}
 	resp, err := h.svc.List(r.Context(), &pb.ListRequest{
@@ -475,6 +476,14 @@ func writeResult(w http.ResponseWriter, resp proto.Message, err error) {
 		st := status.Convert(err)
 		if st.Code() == codes.ResourceExhausted {
 			w.Header().Set("Retry-After", "1") // rate limits refill every second
+		}
+		if info := writeoutcome.Info(err, writeoutcome.BatchIncomplete); info != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(statusCodeFor(err))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": st.Message(), "code": grpcCodeName(st.Code().String()), "batch_outcome": info.Metadata,
+			})
+			return
 		}
 		writeErrorCode(w, statusCodeFor(err), st.Code().String(), st.Message())
 		return

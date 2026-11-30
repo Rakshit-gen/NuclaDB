@@ -115,7 +115,7 @@ echo "killed server 2 at t=15s" | tee -a "$results"
 sleep 20
 start 2
 echo "restarted server 2 at t=35s" | tee -a "$results"
-wait "$writer" || true
+wait "$writer"
 cat "$work/write-kill.log" >>"$results"
 tail -1 "$work/write-kill.log"
 healthy 2
@@ -131,7 +131,7 @@ echo "partitioned server 1 at t=15s" | tee -a "$results"
 sleep 25
 heal
 echo "healed at t=40s" | tee -a "$results"
-wait "$writer" || true
+wait "$writer"
 cat "$work/write-partition.log" >>"$results"
 tail -1 "$work/write-partition.log"
 sleep 10
@@ -141,7 +141,7 @@ say "4. 20ms added delay on server 1"
 on 1 "./fault.sh delay ${priv[0]} 20"
 run on 0 "ping -c 3 -q ${priv[1]} | tail -1"
 run workload search -concurrency 8 -queries 500
-workload write -duration 20s -prefix delay- -out acked-delay.txt >"$work/write-delay.log" 2>&1 || true
+workload write -duration 20s -prefix delay- -out acked-delay.txt >"$work/write-delay.log" 2>&1
 tail -1 "$work/write-delay.log" | tee -a "$results"
 heal
 run workload verify -acked acked-delay.txt

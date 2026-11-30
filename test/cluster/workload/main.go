@@ -229,7 +229,6 @@ func write(ctx context.Context, clients []*client.Client, duration time.Duration
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer f.Close()
 	var (
 		mu       sync.Mutex
 		lat      []time.Duration
@@ -301,13 +300,18 @@ func write(ctx context.Context, clients []*client.Client, duration time.Duration
 				perSec.Add(1)
 				mu.Lock()
 				lat = append(lat, now.Sub(t))
-				fmt.Fprintln(f, id)
+				if _, err := fmt.Fprintln(f, id); err != nil {
+					log.Fatalf("record acknowledged write %s: %v", id, err)
+				}
 				mu.Unlock()
 			}
 		}()
 	}
 	wg.Wait()
 	close(done)
+	if err := f.Close(); err != nil {
+		log.Fatalf("close acknowledgement file: %v", err)
+	}
 	// A stall that lasts to the end has no confirmation after it.
 	noteGap(start.Add(duration).UnixNano() - lastAck.Load())
 	slices.Sort(lat)
@@ -328,6 +332,12 @@ func verify(ctx context.Context, clients []*client.Client, acked string, minCoun
 		ids = append(ids, sc.Text())
 	}
 	f.Close()
+	if err := sc.Err(); err != nil {
+		log.Fatalf("read acknowledgement file: %v", err)
+	}
+	if len(ids) == 0 {
+		log.Fatal("no acknowledged writes to verify")
+	}
 	ok := true
 	for i, c := range clients {
 		missing := 0

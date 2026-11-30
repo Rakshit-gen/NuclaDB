@@ -76,7 +76,10 @@ jobs:
           want="${GITHUB_REF_NAME#v}"
           have=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
           [ "$have" = "$want" ] || { echo "pyproject.toml says $have, tag says $want"; exit 1; }
-      - run: python -m pip install build && python -m build clients/python
+      - name: Build Python distributions
+        run: |
+          python -m pip install --require-hashes -r .github/requirements/requirements-release.txt
+          python -m build --no-isolation clients/python
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: clients/python/dist
@@ -103,9 +106,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "24"
+          node-version: "24.22.3" # Includes npm 11.19.1 with trusted publishing
           registry-url: https://registry.npmjs.org
-      - run: npm install -g npm@11.21.3 # trusted publishing needs 11.5.1 or later
       - run: npm ci
       - name: Publish unless this version is already on npm
         run: |

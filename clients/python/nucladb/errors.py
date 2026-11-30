@@ -17,7 +17,8 @@ class NucladbError(Exception):
 
     code is the gRPC status name, such as "NOT_FOUND"; message is the
     server's explanation; status is the HTTP status for RestClient calls
-    and None for Client calls.
+    and None for Client calls. batch_outcome contains any batch outcome
+    returned by the REST API.
     """
 
     def __init__(self, code: str, message: str, status: int | None = None):
@@ -25,6 +26,7 @@ class NucladbError(Exception):
         self.code = code
         self.message = message
         self.status = status
+        self.batch_outcome: dict[str, str] | None = None
 
 
 class InvalidArgument(NucladbError):
@@ -63,7 +65,7 @@ class Unavailable(NucladbError):
     """The server, or the part of a cluster holding the data, can't be reached.
 
     For a write, the outcome is unknown: it may or may not have been
-    applied. Upserts are idempotent, so retrying is safe.
+    applied. Check the outcome before retrying.
     """
 
 

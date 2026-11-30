@@ -27,6 +27,12 @@ All four confirmation runs completed 400 light requests each and returned zero r
 
 Use `GOMAXPROCS=4` with `-expensive-search-limit=2` for this workload. It met both targets in both confirmation runs. Three CPU slots with limit two exceeded the light p99 target in the sweep. Neither tested two-CPU setting met both targets. Set the flag to 0 to use half of configured Go CPU parallelism, with a minimum of one.
 
+A later pair of 45-second runs at 4:2 completed 2,250 light queries each
+without errors. Heavy queries completed at 236.7/s and 189.3/s. Light
+p99 was 6.5 ms and 17.8 ms. The second run overlapped local Go verification,
+so the pair does not establish repeatable isolation at the 15 ms target
+under host contention.
+
 ## Reproduction
 
 ```sh
