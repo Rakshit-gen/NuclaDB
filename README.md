@@ -43,7 +43,7 @@ second as Qdrant at equal recall ([results](docs/benchmarks.md)).
 ### 1. Install
 
 ```sh
-v=v0.5.4   # or any release from the releases page
+v=v1.0.0   # or any release from the releases page
 curl -fsSL "https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/$v/install.sh" | NUCLADB_VERSION=$v sh
 ```
 

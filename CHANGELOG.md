@@ -6,6 +6,13 @@ release is on its GitHub release page.
 
 ## Unreleased
 
+## 1.0.0 (2026-11-30)
+
+- Roll back published checkpoint directories if a later directory publication or sync fails.
+- Verify every seeded and acknowledged record after local cluster recovery. Probe acknowledged records during fault tests and verify restored keys during readback.
+- Avoid copying Raft state on the cluster write path and look up the requested tenant directly when verifying a durable follower prefix.
+- Extend the durable-write, query isolation, recovery, and filtered retrieval benchmarks. Cluster fault and recovery evidence remains limited to single-host tests.
+
 ## 0.5.4 (2026-11-30)
 
 - Apply concurrent cluster API-key changes atomically through Raft.
