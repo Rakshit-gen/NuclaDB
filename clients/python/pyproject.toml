@@ -1,6 +1,6 @@
 [project]
 name = "nucladb"
-version = "0.5.3"
+version = "0.5.4"
 description = "Python client for NuclaDB, a vector search engine"
 readme = "README.md"
 requires-python = ">=3.9"
