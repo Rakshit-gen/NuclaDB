@@ -60,3 +60,29 @@ Rebuilding from the independently saved source JSONL, including offline re-embed
 The evidence supports further single-node testing with independently rebuildable data. Keep high-availability and mission-critical adoption gated on multi-host fault histories and recovery evidence at deployment size.
 
 Follow-up work measured the effect of faster quorum fences and buffered proposals, then tuned heavy-query capacity against the 15 ms light-query target. [Write profile and isolation results](results-write-isolation.md) · [Expensive-search capacity sweep](results-search-capacity.md)
+
+## v0.5.4 broader filtered retrieval
+
+A local follow-up embedded 6,556 chunks from the `internal/`, `cmd/` and
+`docs/` trees at `0c5e2f6` with the same pinned MiniLM model. Chunks used
+48 words with a 23-word stride and skipped tails of 20 words or fewer.
+The filter kept seven out of every eight records, giving 5,736 candidates
+per query. That is above the default 4,096 threshold for starting with an
+exact scan. The engine can still fall back to scanning when appropriate.
+
+Each setting repeated the same 12 questions for 240 searches. The harness
+compared the top ten against brute-force cosine scores for the filtered
+set. In parallel, a writer ran 96 delete/reinsert pairs in the excluded
+set, leaving the query ground truth stable. Both settings returned all
+responses without request errors.
+
+| ef | Recall@10 | p95 | p99 |
+|---:|---:|---:|---:|
+| 64 | 100% | 2.34 ms | 9.31 ms |
+| 128 | 100% | 9.91 ms | 32.31 ms |
+
+Embedding took 38.63 seconds. Initial ingest took 1.88 seconds and
+reindexing from the cached embeddings took 1.88 seconds. The server
+measured 44.5 MiB RSS after the probes. The pilot uses one small corpus,
+12 distinct queries, and a shared test host. It does not estimate
+production retrieval quality or latency.

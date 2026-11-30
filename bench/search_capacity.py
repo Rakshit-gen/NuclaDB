@@ -20,6 +20,7 @@ KEY = secrets.token_hex(24)
 DIM = 128
 HEAVY_WORKERS = 40
 CHURN_WORKERS = 2
+PROBE_QPS = 50
 SETTINGS = ["2:1", "2:2", "3:1", "3:2", "3:3", "4:2", "4:3"]
 
 
@@ -91,7 +92,7 @@ def measure(port, pid, seconds):
              "ef_search": 64, "filters": {"bucket": "4"}}
     heavy_vector = vector(rng)
     ready = threading.Event()
-    end = 0
+    start = end = 0
 
     def worker(i):
         times, errors, completed_in_window = [], {}, 0
@@ -103,7 +104,7 @@ def measure(port, pid, seconds):
         n = 0
         with contextlib.closing(connect(port)) as conn:
             ready.wait()
-            target = time.monotonic()
+            target = start
             while time.monotonic() < end:
                 started = time.monotonic()
                 try:
@@ -117,7 +118,8 @@ def measure(port, pid, seconds):
                     else:
                         call(conn, "/v1/search", probe if i == 0 else heavy)
                     finished = time.monotonic()
-                    times.append(finished - started)
+                    # Include time the scheduled probe spent behind earlier requests.
+                    times.append(finished - (target if i == 0 else started))
                     if finished <= end:
                         completed_in_window += 1
                 except (OSError, RuntimeError) as error:
@@ -125,7 +127,7 @@ def measure(port, pid, seconds):
                     errors[code] = errors.get(code, 0) + 1
                 n += 1
                 if i == 0:
-                    target += 1 / 50
+                    target += 1 / PROBE_QPS
                     time.sleep(max(0, target - time.monotonic()))
         return times, errors, completed_in_window
 
@@ -144,7 +146,7 @@ def measure(port, pid, seconds):
         results = [future.result() for future in pending]
     return {
         "seconds": seconds,
-        "probe": aggregate(results[:1]),
+        "probe": {**aggregate(results[:1]), "scheduled": math.ceil(seconds * PROBE_QPS)},
         "expensive": aggregate(results[1:1 + HEAVY_WORKERS]),
         "churn": aggregate(results[1 + HEAVY_WORKERS:]),
         "rss_peak_mib": peak_rss,

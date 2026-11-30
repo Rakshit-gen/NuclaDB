@@ -32,6 +32,36 @@ load 5,000 vectors of 128 numbers. Then:
 4. Stop all three, start them again, and read back every write
    confirmed in steps 1 to 3.
 
+During the write phases, the client also looks up already-confirmed,
+immutable IDs through every endpoint. A successful response that omits a
+confirmed ID fails the test. RPC failures are counted per endpoint. This
+probes read-after-write visibility during faults. A final read verifies
+every seeded ID and every confirmed write.
+
+To include a steady-state write profile and a stopped-cluster restore:
+
+```sh
+PROFILE_SECS=60 RESTORE=1 test/cluster/local.sh
+```
+
+The profile runs 12 writers with default durable acknowledgements and
+saves per-node Prometheus snapshots as `metrics-{before,after}-*.prom`.
+For a stage's mean time during the run, divide the change in its histogram
+sum by the change in its count. The restore clock starts before copying
+the checkpoint on the local filesystem. It stops after each endpoint is
+ready and returns all expected IDs using an issued key from the backup.
+Set `N` to increase the seed corpus. Compare the elapsed time and missing
+record count with your recovery targets.
+
+A v0.5.4 rehearsal with the profile enabled verified all 11,319
+expected records through each endpoint after a full restart and again
+after a restore. Retrieval through readiness and issued-key readback
+took about nine seconds using a same-filesystem copy. During the kill,
+freeze and same-version rolling restart phases, the longest gaps between
+write acknowledgements were 3.44 s, 4.89 s and 1.44 s respectively.
+The read probes observed zero missing confirmed IDs on successful
+requests.
+
 Results: [results-local.md](results-local.md).
 
 **Known limit:** one machine can't show real network delay, packet

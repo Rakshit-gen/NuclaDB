@@ -33,6 +33,24 @@ p99 was 6.5 ms and 17.8 ms. The second run overlapped local Go verification,
 so the pair does not establish repeatable isolation at the 15 ms target
 under host contention.
 
+## v0.5.4 sustained run
+
+Two 60-second runs per setting used four Go CPU slots.
+Light latency was measured from the scheduled arrival, including time
+spent waiting for the probe worker. Older rows time from dispatch.
+
+| Expensive slots | Run | Light p99 | Light completions | Heavy completions/s | Heavy errors | Peak server RSS |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 1 | 16.55 ms | 3,000 | 365.4 | 0 | 83.9 MiB |
+| 2 | 2 | 9.48 ms | 3,000 | 396.3 | 0 | 83.8 MiB |
+| 1 | 1 | 19.92 ms | 3,000 | 105.8 | 0 | 80.6 MiB |
+| 1 | 2 | 102.33 ms | 3,000 | 89.3 | 81 HTTP 429 | 78.7 MiB |
+
+Two slots exceeded the provisional 125 heavy completions/s floor in both
+runs, while one run missed the 15 ms light p99 target. One slot missed
+both targets in both runs. Keep two slots as the starting point for this
+workload and measure isolation under the intended host load.
+
 ## Reproduction
 
 ```sh
@@ -40,4 +58,5 @@ go build -o /tmp/nucladbd ./cmd/nucladbd
 python3 bench/search_capacity.py /tmp/nucladbd > search-capacity.jsonl
 ```
 
-For the candidate confirmation, add `--settings 3:2 4:2 --repeats 2`. The results cover one host and this specific workload.
+For the candidate confirmation, add `--settings 3:2 4:2 --repeats 2`. The results cover one host and this specific workload. For the sustained run,
+use `--settings 4:2 --seconds 60 --repeats 2`, then repeat with `4:1`.

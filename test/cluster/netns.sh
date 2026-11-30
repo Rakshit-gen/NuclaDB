@@ -96,10 +96,12 @@ healthy() {
   return 1
 }
 workload() { ./workload "$1" -addrs "$addrs" -ca certs/ca.pem -n "$n" "${@:2}"; }
-writer() { workload write -concurrency 4 -duration "${write_secs}s" -prefix "$1-" -out "acked-$1.txt" >"write-$1.log" 2>&1; }
+writer() { workload write -read-probes -concurrency 4 -duration "${write_secs}s" -prefix "$1-" -out "acked-$1.txt" >"write-$1.log" 2>&1; }
 finish() {
-  wait "$1"
+  local status=0
+  wait "$1" || status=$?
   grep -v "^t=" "write-$2.log" | tee -a "$results"
+  return "$status"
 }
 fault() { sudo ip netns exec "ns$1" "$repo/test/cluster/fault.sh" "${@:2}"; }
 
@@ -145,7 +147,7 @@ say "4. 20ms added delay on server 1, then search and write"
 fault 1 delay "$(ip_of 0)" 20
 sudo ip netns exec ns0 ping -c 3 -q "$(ip_of 1)" | tail -1 | tee -a "$results"
 run workload search -concurrency 4 -queries 300
-workload write -concurrency 4 -duration 20s -prefix delay- -out acked-delay.txt >write-delay.log 2>&1
+workload write -read-probes -concurrency 4 -duration 20s -prefix delay- -out acked-delay.txt >write-delay.log 2>&1
 grep -v "^t=" write-delay.log | tee -a "$results"
 fault 1 heal
 sleep 10
@@ -159,7 +161,7 @@ sleep 10
 cat acked-kill.txt acked-partition.txt acked-delay.txt >acked-all.txt
 # Every loaded vector and every confirmed write. A write that gave up may
 # still have landed, so the count can be higher.
-run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.txt)))
+run workload verify -acked acked-all.txt -include-seed -min-count $((n + $(wc -l <acked-all.txt)))
 run workload search -concurrency 4 -queries 200
 
 say "6. restore the stopped cluster into fresh data directories and verify"
@@ -173,7 +175,7 @@ sudo cp -R checkpoint retrieved-checkpoint
 sudo python3 "$repo/test/cluster/checkpoint.py" restore retrieved-checkpoint n0=restore0 n1=restore1 n2=restore2
 for i in 0 1 2; do start "$i" "restore$i"; done
 for i in 0 1 2; do healthy "$i"; done
-NUCLADB_API_KEY="$issued_key" run workload verify -acked acked-all.txt -min-count $((n + $(wc -l <acked-all.txt)))
+NUCLADB_API_KEY="$issued_key" run workload verify -acked acked-all.txt -include-seed -min-count $((n + $(wc -l <acked-all.txt)))
 echo "clean-room retrieval, restore and issued-key readback: ${SECONDS}s" | tee -a "$results"
 
 say "done"

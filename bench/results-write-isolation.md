@@ -47,3 +47,39 @@ Both repeats met the provisional 15 ms local target. There were zero request err
 ## High-availability evidence
 
 Independent-machine partition, reconfiguration, and deployment-scale restore tests remain pending access to dedicated Linux hosts and the actual backup transport.
+
+## v0.5.4 write profile
+
+Run `PROFILE_SECS=25 test/cluster/local.sh` to reproduce this workload.
+Three TLS processes shared one macOS host, each with two Go CPU slots.
+The test used the default eight shards, two copies per shard, 5,000
+seed records and 12 gRPC writers. It observed 1,932 acknowledged writes
+(77 writes/s), zero retries, p95 of 235 ms and p99 of 278 ms. Every
+endpoint returned each acknowledged record. This workload differs from
+the four-shard matched comparison above.
+
+| Stage | Mean |
+|---|---:|
+| Raft watermark commit | 56.86 ms |
+| Quorum leadership fence | 33.31 ms |
+| Replica acknowledgement wait | 20.29 ms |
+| Follower prefix verification | 14.01 ms |
+| Local WAL flush | 10.19 ms |
+| Follower WAL flush | 9.84 ms |
+
+Means use per-stage histogram counter deltas across all three processes.
+WAL flushes can cover multiple writes. Raft commit remained the largest
+measured stage. This run is a baseline for testing optimizations.
+
+A separate paired experiment reduced the member's Raft commit timeout
+from 50 ms to 10 ms. Both builds used four shards, two copies, 2,048
+seed records and 12 REST writers. Each pair ran for 15 seconds per build
+with the order reversed in the second pair.
+
+| Pair | 50 ms writes/s | 10 ms writes/s | 50 ms p99 | 10 ms p99 |
+|---|---:|---:|---:|---:|
+| 1 | 85.17 | 60.86 | 271.95 ms | 466.71 ms |
+| 2 | 71.45 | 69.76 | 319.88 ms | 325.73 ms |
+
+Every measured write succeeded. The candidate regressed in both pairs
+and was discarded.
