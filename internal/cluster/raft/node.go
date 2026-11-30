@@ -172,6 +172,21 @@ func (n *Node) State() State {
 	return n.fsm.State()
 }
 
+// Peer returns the addresses of one member without copying the routing state.
+func (n *Node) Peer(id string) Peer {
+	n.fsm.mu.RLock()
+	defer n.fsm.mu.RUnlock()
+	return n.fsm.state.Peers[id]
+}
+
+// ShardServing reports whether node still serves shard at epoch.
+func (n *Node) ShardServing(shard int, node string, epoch uint64) bool {
+	n.fsm.mu.RLock()
+	defer n.fsm.mu.RUnlock()
+	st := &n.fsm.state
+	return st.ShardLeader[shard] == node && st.Epochs[shard] == epoch && st.Moving[shard] == ""
+}
+
 // Subscribe returns a channel that gets a notification after every
 // committed topology change this node's FSM applies (see FSM.Subscribe).
 func (n *Node) Subscribe() <-chan struct{} {
