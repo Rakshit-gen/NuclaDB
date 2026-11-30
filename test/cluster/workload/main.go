@@ -43,7 +43,7 @@ var (
 
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatal("usage: workload load|search|write|verify [flags]")
+		log.Fatal("usage: workload load|search|write|verify|issue-restore-key [flags]")
 	}
 	cmd := os.Args[1]
 	fs := flag.CommandLine
@@ -66,6 +66,14 @@ func main() {
 		search(ctx, clients, *queries, *conc)
 	case "write":
 		write(ctx, clients, *duration, *conc, *out, *prefix)
+	case "issue-restore-key":
+		keyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		key, _, err := clients[0].CreateKey(keyCtx, "restore-check", []string{"*"}, false, 0)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(key)
 	case "verify":
 		if !verify(ctx, clients, *acked, *minCount) {
 			os.Exit(1)
