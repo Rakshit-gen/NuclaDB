@@ -57,6 +57,76 @@ type Store interface {
 	Save([]byte) error
 }
 
+// KeyMutation expresses one issued-key change without replacing the key list.
+type KeyMutation struct {
+	Issue      *Issued `json:"issue,omitempty"`
+	RevokeID   *string `json:"revoke_id,omitempty"`
+	DropTenant *string `json:"drop_tenant,omitempty"`
+}
+
+// KeySnapshot is a committed issued-key list and its Raft log index.
+type KeySnapshot struct {
+	Data     []byte `json:"data,omitempty"`
+	Revision uint64 `json:"revision"`
+}
+
+type KeyReplica interface {
+	MutateKeys(KeyMutation) (KeySnapshot, error)
+}
+
+// SyncReplicatedKeys refreshes authentication from a local Raft replica.
+// An older snapshot must not overwrite a mutation acknowledged by the leader.
+func (k *Keys) SyncReplicatedKeys(replica KeyReplica, snapshot KeySnapshot) error {
+	k.wmu.Lock()
+	defer k.wmu.Unlock()
+	if k.replica != nil && snapshot.Revision <= k.keyRevision {
+		return nil
+	}
+	if err := k.installSnapshot(snapshot); err != nil {
+		return err
+	}
+	k.replica = replica
+	return nil
+}
+
+func (k *Keys) installSnapshot(snapshot KeySnapshot) error {
+	issued, err := decodeIssued(snapshot.Data)
+	if err != nil {
+		return err
+	}
+	k.mu.Lock()
+	k.issued = issued
+	k.mu.Unlock()
+	k.keyRevision = snapshot.Revision
+	return nil
+}
+
+func decodeIssued(b []byte) (map[string]Issued, error) {
+	var list []Issued
+	if b != nil {
+		if err := json.Unmarshal(b, &list); err != nil {
+			return nil, fmt.Errorf("auth: issued keys: %w", err)
+		}
+	}
+	issued := make(map[string]Issued, len(list))
+	for _, is := range list {
+		issued[is.Hash] = is
+	}
+	return issued, nil
+}
+
+// ApplyKeyMutation applies a change to a committed key list.
+func ApplyKeyMutation(data []byte, change KeyMutation) ([]byte, error) {
+	issued, err := decodeIssued(data)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := change.apply(issued); err != nil {
+		return nil, err
+	}
+	return json.Marshal(sorted(issued))
+}
+
 // IssuedFrom is IssuedIn with the keys kept in a file at path.
 func (k *Keys) IssuedFrom(path string) error {
 	return k.IssuedIn(FileStore(path))
@@ -69,15 +139,9 @@ func (k *Keys) IssuedIn(store Store) error {
 	if err != nil {
 		return err
 	}
-	issued := make(map[string]Issued)
-	if b != nil {
-		var list []Issued
-		if err := json.Unmarshal(b, &list); err != nil {
-			return fmt.Errorf("auth: issued keys: %w", err)
-		}
-		for _, is := range list {
-			issued[is.Hash] = is
-		}
+	issued, err := decodeIssued(b)
+	if err != nil {
+		return err
 	}
 	k.wmu.Lock()
 	defer k.wmu.Unlock()
@@ -128,57 +192,80 @@ func (k *Keys) Issue(name string, tenants []string, admin bool, ttl time.Duratio
 		is.Expires = is.Created.Add(ttl)
 	}
 
-	k.wmu.Lock()
-	defer k.wmu.Unlock()
-	if k.issued == nil {
-		return "", Issued{}, errors.New("auth: issued keys aren't enabled")
-	}
-	next := maps.Clone(k.issued)
-	next[hash] = is
-	if err := k.commit(next); err != nil {
+	if err := k.mutate(KeyMutation{Issue: &is}); err != nil {
 		return "", Issued{}, err
 	}
 	return key, is, nil
 }
 
-// Revoke deletes the issued key named id. It stops working immediately.
+// Revoke deletes the issued key named id.
 func (k *Keys) Revoke(id string) error {
-	k.wmu.Lock()
-	defer k.wmu.Unlock()
-	for hash, is := range k.issued {
-		if is.ID == id {
-			next := maps.Clone(k.issued)
-			delete(next, hash)
-			return k.commit(next)
-		}
-	}
-	return ErrUnknownKeyID
+	return k.mutate(KeyMutation{RevokeID: &id})
 }
 
 // DropTenant removes tenant from every issued key, deleting keys left with
 // none, so a tenant later re-created under the same name doesn't inherit
 // keys meant for the old one.
 func (k *Keys) DropTenant(tenant string) error {
+	return k.mutate(KeyMutation{DropTenant: &tenant})
+}
+
+func (k *Keys) mutate(change KeyMutation) error {
 	k.wmu.Lock()
 	defer k.wmu.Unlock()
-	next := maps.Clone(k.issued)
-	changed := false
-	for hash, is := range next {
-		if !slices.Contains(is.Tenants, tenant) {
-			continue
+	if k.replica != nil {
+		snapshot, err := k.replica.MutateKeys(change)
+		if errors.Is(err, ErrUnknownKeyID) {
+			return err
 		}
-		changed = true
-		is.Tenants = slices.DeleteFunc(slices.Clone(is.Tenants), func(t string) bool { return t == tenant })
-		if len(is.Tenants) == 0 {
-			delete(next, hash)
-		} else {
-			next[hash] = is
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrSave, err)
 		}
+		return k.installSnapshot(snapshot)
 	}
-	if !changed {
-		return nil
+	if k.issued == nil && change.Issue != nil {
+		return errors.New("auth: issued keys aren't enabled")
+	}
+	next := maps.Clone(k.issued)
+	changed, err := change.apply(next)
+	if err != nil || !changed {
+		return err
 	}
 	return k.commit(next)
+}
+
+func (change KeyMutation) apply(issued map[string]Issued) (bool, error) {
+	switch {
+	case change.Issue != nil:
+		issued[change.Issue.Hash] = *change.Issue
+	case change.RevokeID != nil:
+		for hash, is := range issued {
+			if is.ID == *change.RevokeID {
+				delete(issued, hash)
+				return true, nil
+			}
+		}
+		return false, ErrUnknownKeyID
+	case change.DropTenant != nil:
+		tenant := *change.DropTenant
+		changed := false
+		for hash, is := range issued {
+			if !slices.Contains(is.Tenants, tenant) {
+				continue
+			}
+			changed = true
+			is.Tenants = slices.DeleteFunc(slices.Clone(is.Tenants), func(t string) bool { return t == tenant })
+			if len(is.Tenants) == 0 {
+				delete(issued, hash)
+			} else {
+				issued[hash] = is
+			}
+		}
+		return changed, nil
+	default:
+		return false, errors.New("auth: empty key mutation")
+	}
+	return true, nil
 }
 
 // List returns every issued key, oldest first.

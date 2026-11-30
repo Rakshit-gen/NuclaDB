@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/raft"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/ring"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/router"
@@ -22,7 +23,7 @@ const (
 	opLeave        = "leave"
 	opSetTenant    = "set-tenant"
 	opDeleteTenant = "delete-tenant"
-	opSetKeys      = "set-keys"
+	opMutateKeys   = "mutate-keys"
 	// opFence goes to a shard's leader, not the Raft leader (see
 	// Member.fenceLocal).
 	opFence = "fence"
@@ -120,12 +121,19 @@ func (m *Member) handleLeader(op string, payload []byte) ([]byte, error) {
 			return nil, errTenantMissing
 		}
 		return nil, m.node.DeleteTenant(id)
-	case opSetKeys:
-		var b []byte
-		if err := json.Unmarshal(payload, &b); err != nil {
+	case opMutateKeys:
+		var change auth.KeyMutation
+		if err := json.Unmarshal(payload, &change); err != nil {
 			return nil, err
 		}
-		return nil, m.node.SetKeys(b)
+		snapshot, err := m.node.MutateKeys(change)
+		if errors.Is(err, auth.ErrUnknownKeyID) {
+			return nil, nil // an empty successful reply means the key did not exist
+		}
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(snapshot)
 	}
 	return nil, fmt.Errorf("member: unknown request %q", op)
 }

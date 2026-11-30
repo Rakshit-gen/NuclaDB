@@ -3,11 +3,14 @@ package raft
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/raft"
+
+	"github.com/Rakshit-gen/nucladb/internal/auth"
 )
 
 // Node wraps a *raft.Raft instance together with the FSM it drives,
@@ -202,20 +205,24 @@ func closeStore(s raft.LogStore) error {
 // the leader can do this; hashicorp/raft's Apply rejects the call on a
 // follower with raft.ErrNotLeader, which this method surfaces directly.
 func (n *Node) propose(cmd Command) error {
+	_, err := n.apply(cmd)
+	return err
+}
+
+func (n *Node) apply(cmd Command) (any, error) {
 	data, err := json.Marshal(cmd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	future := n.raft.Apply(data, n.proposeTimeout)
 	if err := future.Error(); err != nil {
-		return err
+		return nil, err
 	}
-	if resp := future.Response(); resp != nil {
-		if applyErr, ok := resp.(error); ok {
-			return applyErr
-		}
+	resp := future.Response()
+	if applyErr, ok := resp.(error); ok {
+		return nil, applyErr
 	}
-	return nil
+	return resp, nil
 }
 
 // AddNode proposes adding nodeID (at addr) to the known-nodes set.
@@ -264,9 +271,17 @@ func (n *Node) DeleteTenant(id string) error {
 	return n.propose(Command{Op: OpDeleteTenant, NodeID: id})
 }
 
-// SetKeys replaces the issued API keys.
-func (n *Node) SetKeys(b []byte) error {
-	return n.propose(Command{Op: OpSetKeys, Keys: b})
+// MutateKeys applies one change to the committed issued-key list.
+func (n *Node) MutateKeys(change auth.KeyMutation) (auth.KeySnapshot, error) {
+	resp, err := n.apply(Command{Op: OpMutateKeys, KeyMutation: &change})
+	if err != nil {
+		return auth.KeySnapshot{}, err
+	}
+	snapshot, ok := resp.(auth.KeySnapshot)
+	if !ok {
+		return auth.KeySnapshot{}, fmt.Errorf("raft: missing committed key snapshot")
+	}
+	return snapshot, nil
 }
 
 // TransferLeadership hands Raft leadership to another voter.

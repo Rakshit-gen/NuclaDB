@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/Rakshit-gen/nucladb/internal/auth"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/raft"
 	"github.com/Rakshit-gen/nucladb/internal/cluster/router"
 	"github.com/Rakshit-gen/nucladb/internal/engine"
@@ -456,29 +457,34 @@ func (a *ackTracker) wait(ctx context.Context, name string, seq uint64) bool {
 	}
 }
 
-// keyStore keeps issued API keys in Raft (see auth.Store).
+// keyStore sends issued-key mutations to the Raft leader.
 type keyStore struct{ m *Member }
 
-func (k keyStore) Load() ([]byte, error) { return k.m.node.State().Keys, nil }
-
-func (k keyStore) Save(b []byte) error {
+func (k keyStore) MutateKeys(change auth.KeyMutation) (auth.KeySnapshot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err := k.m.toLeader(ctx, opSetKeys, b)
-	return err
+	reply, err := k.m.toLeader(ctx, opMutateKeys, change)
+	if err != nil {
+		return auth.KeySnapshot{}, err
+	}
+	if len(reply) == 0 {
+		return auth.KeySnapshot{}, auth.ErrUnknownKeyID
+	}
+	var snapshot auth.KeySnapshot
+	err = json.Unmarshal(reply, &snapshot)
+	return snapshot, err
 }
 
 // syncKeys reloads issued keys when another node changed them.
 func (m *Member) syncKeys(st raft.State) {
-	if m.cfg.Keys == nil || (m.keysSeen != nil && string(st.Keys) == string(m.keysSeen)) {
+	if m.cfg.Keys == nil || (m.keysSynced && st.KeysRevision == m.keysSeen) {
 		return
 	}
-	if err := m.cfg.Keys.IssuedIn(keyStore{m}); err != nil {
+	snapshot := auth.KeySnapshot{Data: st.Keys, Revision: st.KeysRevision}
+	if err := m.cfg.Keys.SyncReplicatedKeys(keyStore{m}, snapshot); err != nil {
 		log.Printf("member: loading issued API keys: %v", err)
 		return
 	}
-	m.keysSeen = append([]byte{}, st.Keys...)
-	if m.keysSeen == nil {
-		m.keysSeen = []byte{}
-	}
+	m.keysSeen = st.KeysRevision
+	m.keysSynced = true
 }
