@@ -1,0 +1,2 @@
+# Optional per-node Prometheus scrapes produced by cloud.sh.
+*.prom

@@ -1,6 +1,6 @@
 # Performance targets: experiment branch results
 
-Branch `experiment/perf-targets`, 2026-12-01. Baseline is `main` after PR #26 (fe34033). Raw output, metrics and profiles are in [raw/perf-targets-2026-12-01](raw/perf-targets-2026-12-01).
+Branch `experiment/perf-targets`, 2026-12-01. Baseline is `main` after PR #26 (fe34033). Workload logs, validation output and profiles are in [raw/perf-targets-2026-12-01](raw/perf-targets-2026-12-01). The cloud results tables use the [workload output](raw/perf-targets-2026-12-01/gcp2/matrix.txt). Set `METRICS` to an output prefix when running `cloud.sh` to collect optional per-node Prometheus snapshots locally.
 
 ## Targets
 
@@ -93,4 +93,3 @@ One client gets about 1.4 ms per query on every build, and AVX2 barely changes i
 ## Laptop note
 
 On the M4 laptop all three nodes share one disk and macOS `F_FULLFSYNC` costs 3.6 ms alone and 10-13 ms when several processes sync at once, so the laptop tops out around 75 replicated writes/s whatever the code does. That's why the write numbers come from separate machines.
-
