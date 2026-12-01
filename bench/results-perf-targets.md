@@ -94,6 +94,3 @@ One client gets about 1.4 ms per query on every build, and AVX2 barely changes i
 
 On the M4 laptop all three nodes share one disk and macOS `F_FULLFSYNC` costs 3.6 ms alone and 10-13 ms when several processes sync at once, so the laptop tops out around 75 replicated writes/s whatever the code does. That's why the write numbers come from separate machines.
 
-## Cost
-
-Spot VMs at about ₹10.8/h each, with a hard ₹200 budget. Every VM had a maximum run time so it deleted itself, and the job deleted them when it finished.
