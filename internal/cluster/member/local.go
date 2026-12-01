@@ -291,7 +291,9 @@ type epochTime struct {
 }
 
 // waitHandover holds a write until handoverWait has passed since this node
-// started leading shard at its current epoch.
+// last started leading shard, at any epoch. BeforeWrite calls it so the
+// wait happens before the write gate is taken; AfterWrite calls it again
+// because only the epoch confirmed at acknowledgement counts.
 func (m *Member) waitHandover(ctx context.Context, shard int) error {
 	v, ok := m.ledSince.Load(shard)
 	if !ok {
@@ -366,6 +368,22 @@ func (m *Member) fenceLocal(ctx context.Context, payload []byte) ([]byte, error)
 // earlier round covered it), a leadership check stands in, so the answer
 // never comes from a deposed leader.
 func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
+	if err := m.afterWrite(ctx, tenantID); err != nil {
+		return err
+	}
+	// The handover wait has to hold at acknowledgement, not only at
+	// admission: the commit round or leadership check above may have run
+	// at a later epoch than BeforeWrite saw (leadership moved away and
+	// back). That epoch's start was recorded before it was published, and
+	// recorded starts only grow, so waiting on the latest one covers it.
+	// Usually BeforeWrite already waited and this returns at once.
+	if _, shard, ok := router.ParseShardTenant(tenantID); ok {
+		return m.waitHandover(ctx, shard)
+	}
+	return nil
+}
+
+func (m *Member) afterWrite(ctx context.Context, tenantID string) error {
 	if m.cfg.WriteAck == AckLeader || m.cfg.ReplicationFactor == 1 {
 		return m.confirmShardLeader(ctx, tenantID)
 	}
@@ -441,7 +459,11 @@ func (m *Member) confirmReadLeader(ctx context.Context, tenantID string) error {
 		return err
 	}
 	if v, ok := m.leases.Load(shard); ok {
-		if l := v.(epochTime); l.epoch == st.Epochs[shard] && time.Now().Before(l.at) {
+		// The monotonic clock stops while the machine sleeps (Linux and
+		// macOS both), so a lease could outlive a suspend. The wall clock
+		// keeps going, so the lease has to hold on both.
+		now := time.Now()
+		if l := v.(epochTime); l.epoch == st.Epochs[shard] && now.Before(l.at) && now.Round(0).Before(l.at.Round(0)) {
 			return nil
 		}
 	}
