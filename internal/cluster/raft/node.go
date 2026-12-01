@@ -129,8 +129,26 @@ func (n *Node) ConfirmLeadership() error {
 		return err
 	}
 	commit := n.raft.CommitIndex()
-	if n.commandsApplied(commit, term) && term == n.raft.CurrentTerm() {
-		return nil
+	// Commands up to commit are committed; the FSM applies them in memory
+	// right after. Waiting for that is much cheaper than a barrier, which
+	// is a log entry and a round of fsyncs. A commit index from an earlier
+	// term still needs the barrier.
+	wait := time.NewTimer(applyWait)
+	defer wait.Stop()
+	for {
+		next := n.fsm.applyNotify()
+		if n.commandsApplied(commit, term) && term == n.raft.CurrentTerm() {
+			return nil
+		}
+		if !n.committedInTerm(commit, term) {
+			break
+		}
+		select {
+		case <-next:
+			continue
+		case <-wait.C:
+		}
+		break
 	}
 	if err := n.raft.Barrier(n.proposeTimeout).Error(); err != nil {
 		return err
@@ -139,6 +157,16 @@ func (n *Node) ConfirmLeadership() error {
 	for old := n.barrierApplied.Load(); old < commit && !n.barrierApplied.CompareAndSwap(old, commit); old = n.barrierApplied.Load() {
 	}
 	return nil
+}
+
+// applyWait bounds how long ConfirmLeadership waits for the FSM to apply
+// committed commands before it falls back to a barrier.
+const applyWait = 50 * time.Millisecond
+
+// committedInTerm reports whether the entry at commit is from term.
+func (n *Node) committedInTerm(commit, term uint64) bool {
+	var entry raft.Log
+	return n.logs.GetLog(commit, &entry) == nil && entry.Term == term
 }
 
 // The FSM's index advances on commands only. A committed no-op, barrier,
