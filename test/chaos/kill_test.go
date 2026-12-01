@@ -47,7 +47,8 @@ func binPath(t *testing.T) string {
 }
 
 type nucladbdProcess struct {
-	cmd *exec.Cmd
+	cmd    *exec.Cmd
+	exited chan error // set when another goroutine already waits on cmd
 }
 
 func startNucladbd(t *testing.T, bin, dataDir, grpcAddr string) *nucladbdProcess {
@@ -69,8 +70,19 @@ func startNucladbd(t *testing.T, bin, dataDir, grpcAddr string) *nucladbdProcess
 // of it.
 func (p *nucladbdProcess) kill9(t *testing.T) {
 	t.Helper()
+	if p.exited != nil {
+		select {
+		case err := <-p.exited:
+			t.Fatalf("nucladbd died before SIGKILL: %v", err)
+		default:
+		}
+	}
 	if err := p.cmd.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatalf("sending SIGKILL: %v", err)
+	}
+	if p.exited != nil {
+		<-p.exited
+		return
 	}
 	_ = p.cmd.Wait()
 }
