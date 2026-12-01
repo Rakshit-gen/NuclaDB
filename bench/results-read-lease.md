@@ -38,3 +38,9 @@ Group commits were split so one group's fsync ran while the previous group appli
 
 - `go test -race ./...` passed all 23 packages with all three changes; after removing the WAL change, cluster, hnsw, engine, jepsen and cluster tests passed again under race (validate-race.txt).
 - Chaos recovery suite, 2 runs: 16 pass, 0 fail (validate-chaos-x2.txt).
+
+## Lease verification
+
+- **TLA+** ([spec/tla/ShardLease.tla](../spec/tla/ShardLease.tla)): clocks running at 1x or 2x, late topology application, handovers at any time. With the write wait at twice the lease (the code's 400 ms against 200 ms) TLC finds no stale read in 413,470 states. With the wait equal to the lease, or no wait, it finds one (depth 10 and 8).
+- **Go test** (`TestNoStaleReadAfterHandover`): the old leader takes a lease and stops applying topology, the shard is handed to another node, which takes a write, then the old leader is asked to read. It refuses. With the wait removed, the test fails: the old leader served the value from before the acknowledged write.
+- **Porcupine across moves not added:** a planned move fences the old leader and marks the shard as moving, and `servesShard` refuses reads from then on, so no read under a lease happens during a planned move. The lease only matters when a leader is replaced without that fence (failover), which is what the Go test drives.
