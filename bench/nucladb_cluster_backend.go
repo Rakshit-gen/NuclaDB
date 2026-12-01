@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -24,7 +25,7 @@ type NuclaDBClusterBackend struct {
 	cmds    []*exec.Cmd
 	conns   []*grpc.ClientConn
 	clients []pb.NuclaDBClient
-	next    int
+	next    atomic.Uint64
 	label   string
 }
 
@@ -107,8 +108,7 @@ func (b *NuclaDBClusterBackend) Upsert(vectors [][]float32) error {
 
 // Search sends each query to the next node in turn.
 func (b *NuclaDBClusterBackend) Search(query []float32, topK, ef int) ([]uint64, error) {
-	c := b.clients[b.next%len(b.clients)]
-	b.next++
+	c := b.clients[(b.next.Add(1)-1)%uint64(len(b.clients))]
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	resp, err := c.Search(ctx, &pb.SearchRequest{Query: query, TopK: int32(topK), EfSearch: int32(ef)})

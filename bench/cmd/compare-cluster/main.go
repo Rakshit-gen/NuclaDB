@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Rakshit-gen/nucladb/bench"
@@ -31,6 +33,9 @@ func main() {
 		writeAck    = flag.String("write-ack", "replica", "replica or leader")
 		basePort    = flag.Int("base-port", 19300, "first port; node i uses base+i (raft), base+100+i (gRPC), base+200+i (replication)")
 		out         = flag.String("out", "results-cluster.md", "markdown report path")
+		clientsCSV  = flag.String("clients", "", "after the sequential passes, run closed-loop cluster searches at these client counts (e.g. 1,8,32)")
+		clientsEf   = flag.Int("clients-ef", 50, "ef for the -clients runs")
+		clientsFor  = flag.Duration("clients-duration", 5*time.Second, "measured time per -clients run")
 	)
 	flag.Parse()
 
@@ -61,10 +66,30 @@ func main() {
 	log.Printf("compare-cluster: starting a %d-node nucladbd cluster...", *numNodes)
 	clusterBackend, err := bench.StartNuclaDBCluster(*nucladbdBin, clusterDataDir, dim, "l2", *numNodes, *numShards, *rf, *basePort, *writeAck)
 	must(err)
+	// log.Fatal skips defers, so stop the nodes before failing.
+	mustCluster := func(err error) {
+		if err != nil {
+			_ = clusterBackend.Close()
+			log.Fatal(err)
+		}
+	}
 
 	log.Println("compare-cluster: benchmarking NuclaDB cluster...")
 	clusterReport, err := bench.Run(clusterBackend, base, queries, groundtruth, efValues, *topK, *iterations)
-	must(err)
+	mustCluster(err)
+	for _, f := range strings.Split(*clientsCSV, ",") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		n, err := strconv.Atoi(f)
+		mustCluster(err)
+		r := bench.RunConcurrent(clusterBackend, queries, *topK, *clientsEf, n, *clientsFor)
+		fmt.Printf("cluster concurrent ef=%d clients=%d: %.0f QPS, p50 %s, p99 %s, errors %d\n",
+			*clientsEf, r.Clients, r.QPS, r.P50.Round(time.Microsecond), r.P99.Round(time.Microsecond), r.Errors)
+		if r.FirstErr != nil {
+			fmt.Printf("  first error: %v\n", r.FirstErr)
+		}
+	}
 	must(clusterBackend.Close())
 
 	printReport(singleReport, *topK)

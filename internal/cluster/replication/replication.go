@@ -55,6 +55,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/Rakshit-gen/nucladb/internal/engine"
@@ -100,9 +101,78 @@ type Server struct {
 	Handle func(ctx context.Context, op string, payload []byte) ([]byte, error)
 }
 
-// Client connects to a Server. Its zero value dials plain TCP.
+// Client connects to a Server. Its zero value dials plain TCP and keeps
+// no connections; NewClient keeps idle ones for Query.
 type Client struct {
-	TLS *tls.Config
+	TLS  *tls.Config
+	idle *idleConns
+}
+
+// NewClient returns a Client that reuses connections for Query.
+func NewClient(tlsConfig *tls.Config) Client {
+	return Client{TLS: tlsConfig, idle: &idleConns{m: make(map[idleKey][]idleConn)}}
+}
+
+// maxIdlePerOp caps the idle connections kept per server and op.
+const maxIdlePerOp = 16
+
+// idleReuse is how long an idle connection may be reused. It is shorter
+// than the server's requestIdle, so the client gives up first.
+const idleReuse = 30 * time.Second
+
+// requestIdle is how long a server waits for the next request on a
+// connection before closing it.
+const requestIdle = 60 * time.Second
+
+type idleKey struct{ addr, op string }
+
+type idleConn struct {
+	conn net.Conn
+	at   time.Time
+}
+
+type idleConns struct {
+	mu sync.Mutex
+	m  map[idleKey][]idleConn
+}
+
+func (p *idleConns) get(k idleKey) net.Conn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for list := p.m[k]; len(list) > 0; list = p.m[k] {
+		c := list[len(list)-1]
+		p.m[k] = list[:len(list)-1]
+		if time.Since(c.at) < idleReuse {
+			return c.conn
+		}
+		_ = c.conn.Close()
+	}
+	return nil
+}
+
+func (p *idleConns) put(k idleKey, conn net.Conn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.m[k]) >= maxIdlePerOp {
+		_ = conn.Close()
+		return
+	}
+	p.m[k] = append(p.m[k], idleConn{conn, time.Now()})
+}
+
+// CloseIdle closes the connections Query kept.
+func (c Client) CloseIdle() {
+	if c.idle == nil {
+		return
+	}
+	c.idle.mu.Lock()
+	defer c.idle.mu.Unlock()
+	for k, list := range c.idle.m {
+		for _, ic := range list {
+			_ = ic.conn.Close()
+		}
+		delete(c.idle.m, k)
+	}
 }
 
 func (c Client) dial(ctx context.Context, addr string, mode byte, name string) (net.Conn, error) {
@@ -127,31 +197,101 @@ func (c Client) dial(ctx context.Context, addr string, mode byte, name string) (
 }
 
 // Request sends op and payload to the server's Handle and returns its
-// answer. An error Handle returns comes back as an error here.
+// answer. An error Handle returns comes back as an error here. It uses a
+// new connection, so a broken one never leaves it unsure whether to resend.
 func (c Client) Request(ctx context.Context, addr, op string, payload []byte) ([]byte, error) {
 	conn, err := c.dial(ctx, addr, modeRequest, op)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
-	if d, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(d)
+	reply, err, _ := exchange(ctx, conn, payload)
+	return reply, err
+}
+
+// Query is Request for an op with no side effects, which can safely run
+// twice. It reuses idle connections: opening one per call ran a busy
+// node out of local ports. If a reused connection turns out to be
+// closed, Query sends the op again on a new one.
+func (c Client) Query(ctx context.Context, addr, op string, payload []byte) ([]byte, error) {
+	if c.idle == nil {
+		return c.Request(ctx, addr, op, payload)
 	}
-	if err := writeFrame(conn, payload); err != nil {
-		return nil, err
+	k := idleKey{addr, op}
+	if conn := c.idle.get(k); conn != nil {
+		reply, err, ok := exchange(ctx, conn, payload)
+		if ok {
+			c.idle.put(k, conn)
+			return reply, err
+		}
+		_ = conn.Close()
+		if ctx.Err() != nil {
+			return nil, err
+		}
 	}
-	var ok [1]byte
-	if _, err := io.ReadFull(conn, ok[:]); err != nil {
-		return nil, fmt.Errorf("replication: read reply: %w", err)
-	}
-	reply, err := readFrame(conn)
+	conn, err := c.dial(ctx, addr, modeRequest, op)
 	if err != nil {
 		return nil, err
 	}
-	if ok[0] != 1 {
-		return nil, errors.New(string(reply))
+	reply, err, ok := exchange(ctx, conn, payload)
+	if ok {
+		c.idle.put(k, conn)
+	} else {
+		_ = conn.Close()
 	}
-	return reply, nil
+	return reply, err
+}
+
+// exchange sends one request on conn and reads its answer. ok reports
+// whether conn read a whole answer and can carry another request.
+func exchange(ctx context.Context, conn net.Conn, payload []byte) (reply []byte, err error, ok bool) {
+	d, _ := ctx.Deadline() // zero clears any earlier deadline
+	_ = conn.SetDeadline(d)
+	if err := writeFrame(conn, payload); err != nil {
+		return nil, fmt.Errorf("replication: send request: %w", err), false
+	}
+	var status [1]byte
+	if _, err := io.ReadFull(conn, status[:]); err != nil {
+		return nil, fmt.Errorf("replication: read reply: %w", err), false
+	}
+	reply, err = readFrame(conn)
+	if err != nil {
+		return nil, err, false
+	}
+	_ = conn.SetDeadline(time.Time{})
+	if status[0] != 1 {
+		return nil, errors.New(string(reply)), true
+	}
+	return reply, nil, true
+}
+
+// serveRequests answers op requests on conn until the client closes it or
+// stays idle for requestIdle. Request sends one; Query may send many.
+func (s *Server) serveRequests(ctx context.Context, conn net.Conn, op string) error {
+	for {
+		payload, err := readFrame(conn)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil // the client is done
+			}
+			return err
+		}
+		_ = conn.SetReadDeadline(time.Time{})
+		var reply []byte
+		status := byte(1)
+		if s.Handle == nil {
+			status, reply = 0, []byte("replication: no request handler")
+		} else if reply, err = s.Handle(ctx, op, payload); err != nil {
+			status, reply = 0, []byte(err.Error())
+		}
+		if _, err := conn.Write([]byte{status}); err != nil {
+			return err
+		}
+		if err := writeFrame(conn, reply); err != nil {
+			return err
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(requestIdle))
+	}
 }
 
 func writeFrame(w io.Writer, b []byte) error {
@@ -273,22 +413,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		return fmt.Errorf("replication: read name: %w", err)
 	}
 	if open[0] == modeRequest {
-		payload, err := readFrame(conn)
-		if err != nil {
-			return err
-		}
-		_ = conn.SetReadDeadline(time.Time{})
-		if s.Handle == nil {
-			_, _ = conn.Write([]byte{0})
-			return writeFrame(conn, []byte("replication: no request handler"))
-		}
-		reply, err := s.Handle(ctx, string(name), payload)
-		if err != nil {
-			_, _ = conn.Write([]byte{0})
-			return writeFrame(conn, []byte(err.Error()))
-		}
-		_, _ = conn.Write([]byte{1})
-		return writeFrame(conn, reply)
+		return s.serveRequests(ctx, conn, string(name))
 	}
 	e, err := s.Lookup(string(name))
 	if err != nil {

@@ -37,6 +37,13 @@ second returns gRPC `RESOURCE_EXHAUSTED` or HTTP 429. Light searches
 can enter independently of that queue. Cluster routing and local
 execution retain their separate concurrency limits.
 
+Each server runs at most 128 local searches at once, and at most 32 for
+one tenant. In a cluster, each shard a server holds takes one of its
+tenant's slots per search. A local search that finds no free slot waits
+up to one second for one, then returns `RESOURCE_EXHAUSTED`. Routed
+searches on the node a client called are refused at once instead of
+waiting, so routers never wait on each other.
+
 ## How hard it looks: `ef_search`
 
 `ef_search` is how many candidates the search keeps in mind while walking.

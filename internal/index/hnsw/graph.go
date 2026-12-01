@@ -376,16 +376,8 @@ func (g *Graph) setLinks(slot uint32, l int, ids []uint32) {
 		b[i] = uint32(copy(b[i+1:i+g.linkStride], ids))
 		return
 	}
-	up := g.upper[slot]
-	if len(up) <= l {
-		// Never for a placed node above layer 0, whose entry already has
-		// every layer, so concurrent setLinks calls don't write the map.
-		grown := make([][]uint32, l+1)
-		copy(grown, up)
-		up = grown
-		g.upper[slot] = up
-	}
-	up[l] = ids
+	g.growUpper(slot, l) // a no-op in InsertBatch's parallel step; see insertChunk
+	g.upper[slot][l] = ids
 }
 
 // Config returns the graph's configuration with defaults filled in.
@@ -514,6 +506,14 @@ func (g *Graph) insertLocked(id uint64, vec []float32) {
 	slot, existed := g.slots[id]
 	if !existed {
 		slot = uint32(len(g.ids))
+	} else if old := len(g.upper[slot]) - 1; old > level {
+		// Other nodes still list slot at its old layers. Landing lower
+		// would leave those edges pointing at layers slot lacks, and a
+		// later back-link would have to grow g.upper for it, which
+		// InsertBatch's parallel link step can't do safely.
+		level = old
+		nd.level = level
+		nd.neighbors = make([][]uint32, level+1)
 	}
 
 	if !g.hasEntry {
@@ -593,8 +593,28 @@ func (g *Graph) insertLocked(id uint64, vec []float32) {
 		// entry point would stay pinned to dead nodes with no live path to
 		// nd, leaving it permanently unreachable from Search despite being
 		// live.
-		g.entryPoint = slot
+		g.setEntry(slot)
 	}
+}
+
+// setEntry makes slot the entry point. A search starts at maxLevel, so
+// the entry point must reach it; slot gets empty lists for any layers it
+// lacks. Caller holds mu.
+func (g *Graph) setEntry(slot uint32) {
+	g.entryPoint = slot
+	g.growUpper(slot, g.maxLevel)
+}
+
+// growUpper gives slot layers up to l, empty where it had none. It writes
+// g.upper, so callers must hold mu and must not run it in parallel.
+func (g *Graph) growUpper(slot uint32, l int) {
+	up := g.upper[slot]
+	if l == 0 || len(up) > l {
+		return
+	}
+	grown := make([][]uint32, l+1)
+	copy(grown, up)
+	g.upper[slot] = grown
 }
 
 // maxLinks is the most links a node keeps at layer l: M above the base
@@ -994,6 +1014,9 @@ func (g *Graph) EndRestore(entryPoint uint64, maxLevel int, hasEntry bool) bool 
 	}
 	g.maxLevel = maxLevel
 	g.hasEntry = hasEntry
+	if hasEntry {
+		g.growUpper(g.entryPoint, maxLevel) // snapshots from before setEntry
+	}
 	if g.cfg.PQ {
 		g.maybeTrainPQ()
 	}

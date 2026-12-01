@@ -102,6 +102,15 @@ on an Apple M4 laptop SSD, 2026-11-29.
 - `test/chaos/kill_test.go` starts the real server, writes 50 vectors,
   kills it with `kill -9` (no clean shutdown), and repeats 4 times. After
   the last restart, all 200 acknowledged vectors must be found.
+- `test/chaos/recovery_test.go` runs 8 concurrent writers. They add
+  batches, upsert vectors, delete, and change metadata while snapshots
+  are taken every 300 ms. The test kills the server mid-write and
+  restarts it. It runs at GOMAXPROCS 1, 4, 8 and 16. After each restart,
+  every acknowledged vector, id and metadata value must match. A write
+  still in flight at the kill may land or not, but whichever state comes
+  back must then stay. Searching for a stored vector must find its own
+  id. Set `NUCLADB_CHAOS_RACE=1` to run the server under the race
+  detector.
 - The WAL tests cut records in half, flip checksum bytes and write
   impossible length values, then check that recovery keeps every good
   record and stops safely at the bad one.

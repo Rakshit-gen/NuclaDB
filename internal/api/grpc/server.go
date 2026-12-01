@@ -47,6 +47,7 @@ type Server struct {
 	heavyActive    chan struct{}
 	heavyPending   chan struct{}
 	searchByTenant map[searchSlot]int
+	searchFreed    chan struct{} // closed when a search slot frees; nil if nobody waits
 }
 
 // Cluster is what a cluster node hands the server (see
@@ -540,9 +541,16 @@ func (s *Server) admitHeavySearch(ctx context.Context) (func(), error) {
 	}
 }
 
+// searchWait is how long a local search waits for a slot. Expensive
+// searches wait as long in their own queue.
+const searchWait = time.Second
+
 // admitSearch bounds local execution and routed fan-out independently.
-// Rejecting immediately also keeps routed calls from waiting on each other.
-func (s *Server) admitSearch(tenant string, routed bool) (func(), error) {
+// A local search waits up to searchWait for a slot: a cluster sends a
+// node one search per shard it holds, so a burst of client searches can
+// briefly fill a tenant's slots. A routed search is refused at once, so
+// routed calls never wait on each other.
+func (s *Server) admitSearch(ctx context.Context, tenant string, routed bool) (func(), error) {
 	if tenant == "" {
 		tenant = engine.DefaultTenant
 	}
@@ -555,10 +563,32 @@ func (s *Server) admitSearch(tenant string, routed bool) (func(), error) {
 		}
 	}
 	slot := searchSlot{tenant, tier}
-	s.searchMu.Lock()
-	if s.searchActive[tier] >= maxConcurrentSearches || s.searchByTenant[slot] >= 32 {
+	var timer *time.Timer
+	for {
+		s.searchMu.Lock()
+		if s.searchActive[tier] < maxConcurrentSearches && s.searchByTenant[slot] < 32 {
+			break // still holding searchMu
+		}
+		if routed {
+			s.searchMu.Unlock()
+			return nil, status.Error(codes.ResourceExhausted, "too many concurrent searches")
+		}
+		if s.searchFreed == nil {
+			s.searchFreed = make(chan struct{})
+		}
+		freed := s.searchFreed
 		s.searchMu.Unlock()
-		return nil, status.Error(codes.ResourceExhausted, "too many concurrent searches")
+		if timer == nil {
+			timer = time.NewTimer(searchWait)
+			defer timer.Stop()
+		}
+		select {
+		case <-freed:
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		case <-timer.C:
+			return nil, status.Error(codes.ResourceExhausted, "too many concurrent searches")
+		}
 	}
 	if s.searchByTenant == nil {
 		s.searchByTenant = make(map[searchSlot]int)
@@ -571,6 +601,10 @@ func (s *Server) admitSearch(tenant string, routed bool) (func(), error) {
 		defer s.searchMu.Unlock()
 		s.searchActive[tier]--
 		s.searchByTenant[slot]--
+		if s.searchFreed != nil {
+			close(s.searchFreed)
+			s.searchFreed = nil
+		}
 		if s.searchByTenant[slot] == 0 {
 			delete(s.searchByTenant, slot)
 		}
@@ -631,7 +665,7 @@ func (s *Server) Search(ctx context.Context, req *pb.SearchRequest) (*pb.SearchR
 		}
 		defer releaseHeavy()
 	}
-	releaseSearch, err := s.admitSearch(req.GetTenantId(), routed)
+	releaseSearch, err := s.admitSearch(ctx, req.GetTenantId(), routed)
 	if err != nil {
 		return nil, err
 	}

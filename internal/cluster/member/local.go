@@ -113,8 +113,8 @@ func (m *Member) localLoop(ctx context.Context) {
 				}
 				if _, ok := following[name]; !ok && addr != "" {
 					gate := m.gate(name)
-					gate.Lock()
-					gate.Unlock()
+					gate.read()
+					gate.readDone()
 					fctx, cancel := context.WithCancel(ctx)
 					done := make(chan struct{})
 					following[name] = follower{addr: addr, term: term, cancel: cancel, done: done}
@@ -233,28 +233,28 @@ func (m *Member) BeforeWrite(ctx context.Context, tenantID string) (func(), erro
 		return func() {}, nil
 	}
 	g := m.gate(tenantID)
-	g.RLock()
+	g.write()
 	st := m.state.Load()
 	if st == nil || st.ShardLeader[shard] != m.cfg.Self.ID {
-		g.RUnlock()
+		g.writeDone()
 		// Unavailable, not FailedPrecondition: it clears once the caller
 		// finds the new leader, and FailedPrecondition means it won't.
 		return nil, status.Errorf(codes.Unavailable, "this node doesn't lead shard %d", shard)
 	}
 	if st.Moving[shard] != "" {
-		g.RUnlock()
+		g.writeDone()
 		return nil, status.Errorf(codes.Unavailable, "shard %d is moving to %s", shard, st.Moving[shard])
 	}
 	if err := m.confirmShardLeader(ctx, tenantID); err != nil {
-		g.RUnlock()
+		g.writeDone()
 		return nil, err
 	}
-	return g.RUnlock, nil
+	return g.writeDone, nil
 }
 
-func (m *Member) gate(name string) *sync.RWMutex {
-	g, _ := m.gates.LoadOrStore(name, new(sync.RWMutex))
-	return g.(*sync.RWMutex)
+func (m *Member) gate(name string) *gate {
+	g, _ := m.gates.LoadOrStore(name, new(gate))
+	return g.(*gate)
 }
 
 // fenceLocal runs on a shard's leader during a handover. Once this node
@@ -287,8 +287,8 @@ func (m *Member) fenceLocal(ctx context.Context, payload []byte) ([]byte, error)
 	for id := range st.Tenants {
 		name := router.ShardTenant(id, shard)
 		g := m.gate(name)
-		g.Lock()
-		g.Unlock() // only waiting out the writes holding it
+		g.read()
+		g.readDone() // only waiting out the writes holding it
 		e, err := m.cfg.Store.Engine(name)
 		if err != nil {
 			return nil, err
@@ -307,19 +307,44 @@ func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
 	return m.confirmed(ctx, tenantID, "no replica confirmed the write on shard %d within %s")
 }
 
+// confirmShardLeader checks with the Raft leader that this node still
+// leads tenantID's shard. Concurrent callers share a check that started
+// after they called (see confirmQueue).
 func (m *Member) confirmShardLeader(ctx context.Context, tenantID string) error {
 	_, shard, ok := router.ParseShardTenant(tenantID)
 	if !ok {
 		return nil
 	}
-	st := m.state.Load()
-	if st == nil || st.ShardLeader[shard] != m.cfg.Self.ID || st.Moving[shard] != "" {
-		return status.Errorf(codes.Unavailable, "shard %d is unavailable on this node", shard)
+	if err := servesShard(m.state.Load(), shard, m.cfg.Self.ID); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
 	defer cancel()
+	q, _ := m.confirms.LoadOrStore(shard, new(confirmQueue))
+	err := q.(*confirmQueue).do(ctx, func() error { return m.checkShardLeader(shard) })
+	if ctx.Err() != nil && err == ctx.Err() {
+		return status.Errorf(codes.Unavailable, "cannot establish leadership of shard %d: %v", shard, err)
+	}
+	return err
+}
+
+func servesShard(st *raft.State, shard int, self string) error {
+	if st == nil || st.ShardLeader[shard] != self || st.Moving[shard] != "" {
+		return status.Errorf(codes.Unavailable, "shard %d is unavailable on this node", shard)
+	}
+	return nil
+}
+
+// checkShardLeader is one leadership check for confirmShardLeader.
+func (m *Member) checkShardLeader(shard int) error {
+	st := m.state.Load()
+	if err := servesShard(st, shard, m.cfg.Self.ID); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.cfg.AckTimeout)
+	defer cancel()
 	start := time.Now()
-	_, err := m.toLeader(ctx, "confirm-shard-leader", struct {
+	_, err := m.askLeader(ctx, "confirm-shard-leader", struct {
 		Shard int
 		Node  string
 		Epoch uint64
@@ -335,16 +360,16 @@ func (m *Member) confirmShardLeader(ctx context.Context, tenantID string) error 
 // confirmed prefix. The topology check fences isolated former leaders.
 func (m *Member) BeforeRead(ctx context.Context, tenantID string) (func(), error) {
 	gate := m.gate(tenantID)
-	gate.Lock()
+	gate.read()
 	if err := m.confirmShardLeader(ctx, tenantID); err != nil {
-		gate.Unlock()
+		gate.readDone()
 		return nil, err
 	}
 	if err := m.confirmed(ctx, tenantID, "shard %d's leader holds writes no replica confirmed within %s; try again"); err != nil {
-		gate.Unlock()
+		gate.readDone()
 		return nil, err
 	}
-	return gate.Unlock, nil
+	return gate.readDone, nil
 }
 
 // confirmed waits until a replica has every write applied to tenantID,

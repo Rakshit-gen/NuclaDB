@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -150,7 +151,7 @@ func TestExpensiveSearchReservationKeepsLightAdmissionAvailable(t *testing.T) {
 		expensiveSearch(&pb.SearchRequest{EfSearch: 64, TopK: 10}) {
 		t.Fatal("unexpected classification of the benchmark queries")
 	}
-	releaseLight, err := s.admitSearch("light", false)
+	releaseLight, err := s.admitSearch(context.Background(), "light", false)
 	if err != nil {
 		t.Fatalf("heavy work blocked light admission: %v", err)
 	}
@@ -174,19 +175,61 @@ func TestMaximumExpensiveSearchLimitReservesOneLocalSlot(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer releaseHeavy()
-		releaseSearch, err := s.admitSearch(fmt.Sprintf("heavy-%d", i), false)
+		releaseSearch, err := s.admitSearch(context.Background(), fmt.Sprintf("heavy-%d", i), false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer releaseSearch()
 	}
-	releaseLight, err := s.admitSearch("light", false)
+	releaseLight, err := s.admitSearch(context.Background(), "light", false)
 	if err != nil {
 		t.Fatalf("no local slot left for light work: %v", err)
 	}
 	defer releaseLight()
 
-	if _, err := s.admitSearch("another-tenant", false); status.Code(err) != codes.ResourceExhausted {
+	if _, err := s.admitSearch(context.Background(), "another-tenant", false); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("admitted a search above the overall limit: %v", err)
+	}
+}
+
+func TestLocalSearchWaitsForSlot(t *testing.T) {
+	s := New(nil)
+	var release []func()
+	for range 32 {
+		r, err := s.admitSearch(context.Background(), "t", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release = append(release, r)
+	}
+	// Routed fan-out has its own slots.
+	r, err := s.admitSearch(context.Background(), "t", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r()
+	start := time.Now()
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		release[0]()
+	}()
+	r, err = s.admitSearch(context.Background(), "t", false)
+	if err != nil {
+		t.Fatalf("local search did not get the freed slot: %v", err)
+	}
+	if time.Since(start) < 40*time.Millisecond {
+		t.Fatal("admitted before a slot was free")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.admitSearch(ctx, "t", false); status.Code(err) != codes.Canceled {
+		t.Fatalf("cancelled wait: got %v", err)
+	}
+	r()
+	for _, r := range release[1:] {
+		r()
+	}
+	if s.searchFreed != nil || len(s.searchByTenant) != 0 {
+		t.Fatal("slots or waiters leaked")
 	}
 }

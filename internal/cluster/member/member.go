@@ -159,10 +159,11 @@ type Member struct {
 	// it is streaming from, once the stream has passed its handshake.
 	current sync.Map
 	aligned sync.Map // shard tenant -> term of the last successful replication handshake
-	// gates holds a *sync.RWMutex per shard tenant: local writes hold it
-	// for reading from BeforeWrite until applied, and a handover fence
-	// takes it for writing to wait them out.
+	// gates holds a *gate per shard tenant: local writes hold its write
+	// side from BeforeWrite until applied; reads, and a handover fence
+	// waiting them out, take its read side.
 	gates      sync.Map
+	confirms   sync.Map // shard -> *confirmQueue
 	keysSeen   uint64
 	keysSynced bool
 }
@@ -220,7 +221,7 @@ func Start(cfg Config) (*Member, error) {
 	if m.interval <= 0 {
 		m.interval = time.Second
 	}
-	m.client = replication.Client{TLS: cfg.TLS}
+	m.client = replication.NewClient(cfg.TLS)
 
 	ln, err := net.Listen("tcp", cfg.Self.Repl)
 	if err != nil {
@@ -323,6 +324,7 @@ func (m *Member) Close() error {
 	m.cancel()
 	_ = m.replLn.Close()
 	m.wg.Wait()
+	m.client.CloseIdle()
 	err := m.node.Shutdown()
 	_ = m.closeT()
 	return errors.Join(err, m.Service.Close())
@@ -429,7 +431,7 @@ func (m *Member) queryPrefixes(ctx context.Context, addr string, req prefixReque
 	if err != nil {
 		return nil, err
 	}
-	reply, err := m.client.Request(ctx, addr, opReplicaPrefix, payload)
+	reply, err := m.client.Query(ctx, addr, opReplicaPrefix, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +454,16 @@ func (m *Member) shardPrefixes(shard int, nodeID string) (map[string]uint64, boo
 // toLeader sends a request to the Raft leader, handling it here if this
 // node is the leader.
 func (m *Member) toLeader(ctx context.Context, op string, payload any) ([]byte, error) {
+	return m.sendLeader(ctx, op, payload, m.client.Request)
+}
+
+// askLeader is toLeader for an op that changes nothing, so it can reuse
+// connections (see replication.Client.Query).
+func (m *Member) askLeader(ctx context.Context, op string, payload any) ([]byte, error) {
+	return m.sendLeader(ctx, op, payload, m.client.Query)
+}
+
+func (m *Member) sendLeader(ctx context.Context, op string, payload any, send func(context.Context, string, string, []byte) ([]byte, error)) ([]byte, error) {
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -464,7 +476,7 @@ func (m *Member) toLeader(ctx context.Context, op string, payload any) ([]byte, 
 	if addr == "" {
 		return nil, errNoLeader
 	}
-	return m.client.Request(ctx, addr, op, b)
+	return send(ctx, addr, op, b)
 }
 
 var errNoLeader = errors.New("member: no cluster leader right now; try again")
