@@ -1,0 +1,432 @@
+=== RUN   TestOpenFailsCleanlyOnUnwritableDataDir
+    disk_failure_test.go:44: Open correctly failed cleanly: mkdir /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestOpenFailsCleanlyOnUnwritableDataDir3290107030/001/readonly/default: permission denied
+--- PASS: TestOpenFailsCleanlyOnUnwritableDataDir (0.03s)
+=== RUN   TestRepeatedKillAndRestart
+2026/12/01 22:36:05 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart1199149639/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:05 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:05 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:05 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:06 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart1199149639/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:06 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:06 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:06 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:07 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart1199149639/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:07 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:07 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:07 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:09 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart1199149639/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:09 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:09 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:09 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:10 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart1199149639/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:10 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:10 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:10 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+--- PASS: TestRepeatedKillAndRestart (9.69s)
+=== RUN   TestMixedWriteKillRecovery
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=1
+2026/12/01 22:36:15 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=12983356454/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:15 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:15 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/01 22:36:15 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:15 nucladbd: snapshot written
+2026/12/01 22:36:16 nucladbd: snapshot written
+2026/12/01 22:36:16 nucladbd: snapshot written
+2026/12/01 22:36:16 nucladbd: snapshot written
+2026/12/01 22:36:17 nucladbd: snapshot written
+2026/12/01 22:36:17 nucladbd: snapshot written
+2026/12/01 22:36:17 nucladbd: snapshot written
+2026/12/01 22:36:18 nucladbd: snapshot written
+2026/12/01 22:36:18 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=12983356454/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:18 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:18 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/01 22:36:18 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 5440 ids (5262 live), self-search missed 0/200
+2026/12/01 22:36:18 nucladbd: snapshot written
+2026/12/01 22:36:18 nucladbd: snapshot written
+2026/12/01 22:36:19 nucladbd: snapshot written
+2026/12/01 22:36:19 nucladbd: snapshot written
+2026/12/01 22:36:19 nucladbd: snapshot written
+2026/12/01 22:36:20 nucladbd: snapshot written
+2026/12/01 22:36:20 nucladbd: snapshot written
+2026/12/01 22:36:20 nucladbd: snapshot written
+2026/12/01 22:36:20 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=12983356454/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:20 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:20 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/01 22:36:20 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:21 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 10496 ids (10188 live), self-search missed 0/200
+2026/12/01 22:36:21 nucladbd: snapshot written
+2026/12/01 22:36:21 nucladbd: snapshot written
+2026/12/01 22:36:22 nucladbd: snapshot written
+2026/12/01 22:36:22 nucladbd: snapshot written
+2026/12/01 22:36:22 nucladbd: snapshot written
+2026/12/01 22:36:23 nucladbd: snapshot written
+2026/12/01 22:36:23 nucladbd: snapshot written
+2026/12/01 22:36:23 nucladbd: snapshot written
+2026/12/01 22:36:23 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=12983356454/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:23 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:23 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/01 22:36:23 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:24 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 14944 ids (14557 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=4
+2026/12/01 22:36:24 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=43187861859/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:24 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:24 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/01 22:36:24 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:24 nucladbd: snapshot written
+2026/12/01 22:36:24 nucladbd: snapshot written
+2026/12/01 22:36:25 nucladbd: snapshot written
+2026/12/01 22:36:25 nucladbd: snapshot written
+2026/12/01 22:36:25 nucladbd: snapshot written
+2026/12/01 22:36:26 nucladbd: snapshot written
+2026/12/01 22:36:26 nucladbd: snapshot written
+2026/12/01 22:36:26 nucladbd: snapshot written
+2026/12/01 22:36:26 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=43187861859/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:26 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:26 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/01 22:36:26 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 9952 ids (9688 live), self-search missed 0/200
+2026/12/01 22:36:27 nucladbd: snapshot written
+2026/12/01 22:36:27 nucladbd: snapshot written
+2026/12/01 22:36:27 nucladbd: snapshot written
+2026/12/01 22:36:28 nucladbd: snapshot written
+2026/12/01 22:36:28 nucladbd: snapshot written
+2026/12/01 22:36:28 nucladbd: snapshot written
+2026/12/01 22:36:28 nucladbd: snapshot written
+2026/12/01 22:36:29 nucladbd: snapshot written
+2026/12/01 22:36:29 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=43187861859/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:29 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:29 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/01 22:36:29 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:29 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 19200 ids (18721 live), self-search missed 0/200
+2026/12/01 22:36:30 nucladbd: snapshot written
+2026/12/01 22:36:30 nucladbd: snapshot written
+2026/12/01 22:36:30 nucladbd: snapshot written
+2026/12/01 22:36:31 nucladbd: snapshot written
+2026/12/01 22:36:31 nucladbd: snapshot written
+2026/12/01 22:36:31 nucladbd: snapshot written
+2026/12/01 22:36:32 nucladbd: snapshot written
+2026/12/01 22:36:32 nucladbd: snapshot written
+2026/12/01 22:36:32 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=43187861859/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:32 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:32 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/01 22:36:32 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:32 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 27808 ids (27215 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=8
+2026/12/01 22:36:33 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=84055019233/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:33 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:33 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/01 22:36:33 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:33 nucladbd: snapshot written
+2026/12/01 22:36:33 nucladbd: snapshot written
+2026/12/01 22:36:34 nucladbd: snapshot written
+2026/12/01 22:36:34 nucladbd: snapshot written
+2026/12/01 22:36:34 nucladbd: snapshot written
+2026/12/01 22:36:34 nucladbd: snapshot written
+2026/12/01 22:36:35 nucladbd: snapshot written
+2026/12/01 22:36:35 nucladbd: snapshot written
+2026/12/01 22:36:35 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=84055019233/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:35 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:35 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/01 22:36:35 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 11008 ids (10757 live), self-search missed 0/200
+2026/12/01 22:36:36 nucladbd: snapshot written
+2026/12/01 22:36:36 nucladbd: snapshot written
+2026/12/01 22:36:36 nucladbd: snapshot written
+2026/12/01 22:36:36 nucladbd: snapshot written
+2026/12/01 22:36:37 nucladbd: snapshot written
+2026/12/01 22:36:37 nucladbd: snapshot written
+2026/12/01 22:36:38 nucladbd: snapshot written
+2026/12/01 22:36:38 nucladbd: snapshot written
+2026/12/01 22:36:38 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=84055019233/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:38 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:38 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/01 22:36:38 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:38 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 19616 ids (19219 live), self-search missed 0/200
+2026/12/01 22:36:39 nucladbd: snapshot written
+2026/12/01 22:36:39 nucladbd: snapshot written
+2026/12/01 22:36:39 nucladbd: snapshot written
+2026/12/01 22:36:40 nucladbd: snapshot written
+2026/12/01 22:36:40 nucladbd: snapshot written
+2026/12/01 22:36:40 nucladbd: snapshot written
+2026/12/01 22:36:40 nucladbd: snapshot written
+2026/12/01 22:36:41 nucladbd: snapshot written
+2026/12/01 22:36:41 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=84055019233/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:41 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:41 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/01 22:36:41 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:41 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 29440 ids (28746 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=16
+2026/12/01 22:36:41 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=163661052362/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:41 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:41 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/01 22:36:41 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:42 nucladbd: snapshot written
+2026/12/01 22:36:42 nucladbd: snapshot written
+2026/12/01 22:36:42 nucladbd: snapshot written
+2026/12/01 22:36:43 nucladbd: snapshot written
+2026/12/01 22:36:43 nucladbd: snapshot written
+2026/12/01 22:36:43 nucladbd: snapshot written
+2026/12/01 22:36:44 nucladbd: snapshot written
+2026/12/01 22:36:44 nucladbd: snapshot written
+2026/12/01 22:36:44 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=163661052362/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:44 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:44 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/01 22:36:44 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 11264 ids (10974 live), self-search missed 0/200
+2026/12/01 22:36:44 nucladbd: snapshot written
+2026/12/01 22:36:45 nucladbd: snapshot written
+2026/12/01 22:36:45 nucladbd: snapshot written
+2026/12/01 22:36:45 nucladbd: snapshot written
+2026/12/01 22:36:45 nucladbd: snapshot written
+2026/12/01 22:36:46 nucladbd: snapshot written
+2026/12/01 22:36:46 nucladbd: snapshot written
+2026/12/01 22:36:46 nucladbd: snapshot written
+2026/12/01 22:36:47 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=163661052362/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:47 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:47 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/01 22:36:47 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:47 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 21440 ids (20859 live), self-search missed 0/200
+2026/12/01 22:36:47 nucladbd: snapshot written
+2026/12/01 22:36:48 nucladbd: snapshot written
+2026/12/01 22:36:48 nucladbd: snapshot written
+2026/12/01 22:36:48 nucladbd: snapshot written
+2026/12/01 22:36:49 nucladbd: snapshot written
+2026/12/01 22:36:49 nucladbd: snapshot written
+2026/12/01 22:36:49 nucladbd: snapshot written
+2026/12/01 22:36:49 nucladbd: snapshot written
+2026/12/01 22:36:50 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=163661052362/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:36:50 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:50 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/01 22:36:50 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:50 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 31104 ids (30230 live), self-search missed 0/200
+--- PASS: TestMixedWriteKillRecovery (39.38s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=1 (9.01s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=4 (8.84s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=8 (8.76s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=16 (8.90s)
+=== RUN   TestOpenFailsCleanlyOnUnwritableDataDir
+    disk_failure_test.go:44: Open correctly failed cleanly: mkdir /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestOpenFailsCleanlyOnUnwritableDataDir1713478914/001/readonly/default: permission denied
+--- PASS: TestOpenFailsCleanlyOnUnwritableDataDir (0.03s)
+=== RUN   TestRepeatedKillAndRestart
+2026/12/01 22:36:55 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart2329108723/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:55 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:55 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:55 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:56 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart2329108723/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:56 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:56 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:56 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:57 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart2329108723/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:57 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:57 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:57 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:36:59 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart2329108723/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:36:59 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:36:59 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:36:59 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:00 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart2329108723/002 (dim=4, metric=l2, index=hnsw)
+2026/12/01 22:37:00 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:00 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/01 22:37:00 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+--- PASS: TestRepeatedKillAndRestart (10.66s)
+=== RUN   TestMixedWriteKillRecovery
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=1
+2026/12/01 22:37:04 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=13067319154/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:04 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:04 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/01 22:37:04 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:05 nucladbd: snapshot written
+2026/12/01 22:37:05 nucladbd: snapshot written
+2026/12/01 22:37:05 nucladbd: snapshot written
+2026/12/01 22:37:06 nucladbd: snapshot written
+2026/12/01 22:37:06 nucladbd: snapshot written
+2026/12/01 22:37:06 nucladbd: snapshot written
+2026/12/01 22:37:07 nucladbd: snapshot written
+2026/12/01 22:37:07 nucladbd: snapshot written
+2026/12/01 22:37:07 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=13067319154/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:07 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:07 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/01 22:37:07 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 5440 ids (5262 live), self-search missed 0/200
+2026/12/01 22:37:07 nucladbd: snapshot written
+2026/12/01 22:37:08 nucladbd: snapshot written
+2026/12/01 22:37:08 nucladbd: snapshot written
+2026/12/01 22:37:08 nucladbd: snapshot written
+2026/12/01 22:37:09 nucladbd: snapshot written
+2026/12/01 22:37:09 nucladbd: snapshot written
+2026/12/01 22:37:09 nucladbd: snapshot written
+2026/12/01 22:37:10 nucladbd: snapshot written
+2026/12/01 22:37:10 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=13067319154/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:10 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:10 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/01 22:37:10 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 2: verified 10336 ids (9995 live), self-search missed 0/200
+2026/12/01 22:37:10 nucladbd: snapshot written
+2026/12/01 22:37:10 nucladbd: snapshot written
+2026/12/01 22:37:11 nucladbd: snapshot written
+2026/12/01 22:37:11 nucladbd: snapshot written
+2026/12/01 22:37:11 nucladbd: snapshot written
+2026/12/01 22:37:12 nucladbd: snapshot written
+2026/12/01 22:37:12 nucladbd: snapshot written
+2026/12/01 22:37:12 nucladbd: snapshot written
+2026/12/01 22:37:13 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=13067319154/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:13 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:13 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/01 22:37:13 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:13 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 14624 ids (14047 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=4
+2026/12/01 22:37:13 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=42918883592/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:13 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:13 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/01 22:37:13 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:13 nucladbd: snapshot written
+2026/12/01 22:37:14 nucladbd: snapshot written
+2026/12/01 22:37:14 nucladbd: snapshot written
+2026/12/01 22:37:14 nucladbd: snapshot written
+2026/12/01 22:37:15 nucladbd: snapshot written
+2026/12/01 22:37:15 nucladbd: snapshot written
+2026/12/01 22:37:15 nucladbd: snapshot written
+2026/12/01 22:37:15 nucladbd: snapshot written
+2026/12/01 22:37:16 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=42918883592/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:16 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:16 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/01 22:37:16 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 10720 ids (10417 live), self-search missed 0/200
+2026/12/01 22:37:16 nucladbd: snapshot written
+2026/12/01 22:37:16 nucladbd: snapshot written
+2026/12/01 22:37:17 nucladbd: snapshot written
+2026/12/01 22:37:17 nucladbd: snapshot written
+2026/12/01 22:37:17 nucladbd: snapshot written
+2026/12/01 22:37:17 nucladbd: snapshot written
+2026/12/01 22:37:18 nucladbd: snapshot written
+2026/12/01 22:37:18 nucladbd: snapshot written
+2026/12/01 22:37:18 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=42918883592/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:18 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:18 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/01 22:37:18 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:19 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 20288 ids (19700 live), self-search missed 0/200
+2026/12/01 22:37:19 nucladbd: snapshot written
+2026/12/01 22:37:19 nucladbd: snapshot written
+2026/12/01 22:37:20 nucladbd: snapshot written
+2026/12/01 22:37:20 nucladbd: snapshot written
+2026/12/01 22:37:20 nucladbd: snapshot written
+2026/12/01 22:37:20 nucladbd: snapshot written
+2026/12/01 22:37:21 nucladbd: snapshot written
+2026/12/01 22:37:21 nucladbd: snapshot written
+2026/12/01 22:37:21 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=42918883592/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:21 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:21 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/01 22:37:21 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:22 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 28896 ids (28065 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=8
+2026/12/01 22:37:22 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=8187290127/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:22 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:22 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/01 22:37:22 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:22 nucladbd: snapshot written
+2026/12/01 22:37:22 nucladbd: snapshot written
+2026/12/01 22:37:23 nucladbd: snapshot written
+2026/12/01 22:37:23 nucladbd: snapshot written
+2026/12/01 22:37:23 nucladbd: snapshot written
+2026/12/01 22:37:24 nucladbd: snapshot written
+2026/12/01 22:37:24 nucladbd: snapshot written
+2026/12/01 22:37:24 nucladbd: snapshot written
+2026/12/01 22:37:24 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=8187290127/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:24 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:24 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/01 22:37:24 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 11168 ids (10816 live), self-search missed 0/200
+2026/12/01 22:37:25 nucladbd: snapshot written
+2026/12/01 22:37:25 nucladbd: snapshot written
+2026/12/01 22:37:25 nucladbd: snapshot written
+2026/12/01 22:37:26 nucladbd: snapshot written
+2026/12/01 22:37:26 nucladbd: snapshot written
+2026/12/01 22:37:26 nucladbd: snapshot written
+2026/12/01 22:37:27 nucladbd: snapshot written
+2026/12/01 22:37:27 nucladbd: snapshot written
+2026/12/01 22:37:27 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=8187290127/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:27 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:27 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/01 22:37:27 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:28 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 21184 ids (20542 live), self-search missed 0/200
+2026/12/01 22:37:28 nucladbd: snapshot written
+2026/12/01 22:37:28 nucladbd: snapshot written
+2026/12/01 22:37:28 nucladbd: snapshot written
+2026/12/01 22:37:29 nucladbd: snapshot written
+2026/12/01 22:37:29 nucladbd: snapshot written
+2026/12/01 22:37:29 nucladbd: snapshot written
+2026/12/01 22:37:30 nucladbd: snapshot written
+2026/12/01 22:37:30 nucladbd: snapshot written
+2026/12/01 22:37:30 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=8187290127/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:30 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:30 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/01 22:37:30 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:31 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 31456 ids (29471 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=16
+2026/12/01 22:37:31 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=163451008867/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:31 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:31 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/01 22:37:31 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:31 nucladbd: snapshot written
+2026/12/01 22:37:31 nucladbd: snapshot written
+2026/12/01 22:37:32 nucladbd: snapshot written
+2026/12/01 22:37:32 nucladbd: snapshot written
+2026/12/01 22:37:32 nucladbd: snapshot written
+2026/12/01 22:37:33 nucladbd: snapshot written
+2026/12/01 22:37:33 nucladbd: snapshot written
+2026/12/01 22:37:33 nucladbd: snapshot written
+2026/12/01 22:37:33 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=163451008867/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:33 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:33 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/01 22:37:33 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 10560 ids (10289 live), self-search missed 0/200
+2026/12/01 22:37:34 nucladbd: snapshot written
+2026/12/01 22:37:34 nucladbd: snapshot written
+2026/12/01 22:37:34 nucladbd: snapshot written
+2026/12/01 22:37:35 nucladbd: snapshot written
+2026/12/01 22:37:35 nucladbd: snapshot written
+2026/12/01 22:37:35 nucladbd: snapshot written
+2026/12/01 22:37:35 nucladbd: snapshot written
+2026/12/01 22:37:36 nucladbd: snapshot written
+2026/12/01 22:37:36 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=163451008867/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:36 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:36 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/01 22:37:36 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:36 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 19904 ids (19445 live), self-search missed 0/200
+2026/12/01 22:37:37 nucladbd: snapshot written
+2026/12/01 22:37:37 nucladbd: snapshot written
+2026/12/01 22:37:37 nucladbd: snapshot written
+2026/12/01 22:37:38 nucladbd: snapshot written
+2026/12/01 22:37:38 nucladbd: snapshot written
+2026/12/01 22:37:38 nucladbd: snapshot written
+2026/12/01 22:37:39 nucladbd: snapshot written
+2026/12/01 22:37:39 nucladbd: snapshot written
+2026/12/01 22:37:39 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=163451008867/001 (dim=16, metric=l2, index=hnsw)
+2026/12/01 22:37:39 nucladbd: no -api-keys file, so every request is allowed
+2026/12/01 22:37:39 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/01 22:37:39 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/01 22:37:39 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 29408 ids (28785 live), self-search missed 0/200
+--- PASS: TestMixedWriteKillRecovery (38.66s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=1 (8.84s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=4 (8.84s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=8 (8.90s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=16 (8.87s)
+PASS
+ok  	github.com/Rakshit-gen/nucladb/test/chaos	99.028s
+exit 0

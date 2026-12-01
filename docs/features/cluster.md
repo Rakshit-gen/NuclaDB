@@ -53,6 +53,25 @@ them, and on one machine the nodes share the same cores. Memory is about
 At this size one server is faster. A cluster is for data that doesn't fit
 on one machine and for staying up when one fails.
 
+### On separate machines
+
+3 nodes and 1 client on Google Cloud (n2-standard-4, 4 vCPU each), TLS,
+8 shards with 2 copies, writes waiting for a replica, 20,000 vectors of
+128 numbers. Two rounds per build, measured 2026-12-01 on the
+`experiment/perf-targets` branch against `main`. Full report:
+[`bench/results-perf-targets.md`](../../bench/results-perf-targets.md).
+
+| | main | branch |
+|---|---|---|
+| Searches/s, 32 clients | 2,113-2,195 | 3,236-3,256 |
+| Search p99, 32 clients | 32-35 ms | 20-21 ms |
+| Confirmed writes/s, 12 writers | 717-755 | 844-846 |
+| Confirmed writes/s, 48 writers | 1,239-1,268 | 1,700-1,707 |
+
+A node killed with `kill -9` during 60 seconds of writes and restarted
+lost nothing: every acknowledged write (29,549 on main, 35,932 on the
+branch) read back from all three nodes.
+
 ## Tested
 
 `internal/cluster/member`'s tests run real nodes over mutual TLS in one

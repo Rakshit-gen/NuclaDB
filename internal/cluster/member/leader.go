@@ -204,13 +204,16 @@ func (m *Member) converge(ctx context.Context) error {
 		return nil
 	}
 	rf := min(m.cfg.ReplicationFactor, live)
+	placement, err := r.Placement(rf)
+	if err != nil {
+		return nil
+	}
 
-	for shard := range m.cfg.Shards {
+	for shard, desired := range placement {
 		if ctx.Err() != nil {
 			return nil
 		}
-		desired, err := r.OwnersOf(shard, rf)
-		if err != nil || len(desired) == 0 {
+		if len(desired) == 0 {
 			continue
 		}
 		if err := m.convergeShard(ctx, st, shard, desired, failures); err != nil {

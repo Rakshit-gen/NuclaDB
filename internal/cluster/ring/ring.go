@@ -195,3 +195,32 @@ func (r *Ring) Assignment() (map[int]string, error) {
 	}
 	return out, nil
 }
+
+// Placement is OwnersOf for every shard, with each shard's leader (the
+// first entry) picked among its owners so leaders spread as evenly as
+// the owner sets allow. Reads go to a shard's leader, so the ring's own
+// pick, which can put half of a few shards on one node, would leave that
+// node doing half the reads. Ties keep the ring's order, and the result
+// depends only on the ring, so every caller computes the same table.
+func (r *Ring) Placement(rf int) ([][]string, error) {
+	out := make([][]string, r.numShards)
+	led := map[string]int{}
+	for shard := range r.numShards {
+		owners, err := r.OwnersOf(shard, rf)
+		if err != nil {
+			return nil, err
+		}
+		best := 0
+		for i, id := range owners {
+			if led[id] < led[owners[best]] {
+				best = i
+			}
+		}
+		if len(owners) > 0 {
+			owners[0], owners[best] = owners[best], owners[0]
+			led[owners[0]]++
+		}
+		out[shard] = owners
+	}
+	return out, nil
+}

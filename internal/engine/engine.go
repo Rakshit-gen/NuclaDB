@@ -1149,24 +1149,24 @@ func (e *Engine) filterCandidates(g *hnsw.Graph, filters []Filter, limit int) (i
 	defer e.metaMu.RUnlock()
 
 	var best []map[uint64]struct{}
-	bestSize := -1
-	consider := func(f Filter, cap int) {
-		if sets, size, ok := e.filters.sets(f, cap); ok && (bestSize < 0 || size < bestSize) {
-			best, bestSize = sets, size
+	bestSize, bestFilter := -1, -1
+	consider := func(i int, cap int) {
+		if sets, size, ok := e.filters.sets(filters[i], cap); ok && (bestSize < 0 || size < bestSize) {
+			best, bestSize, bestFilter = sets, size, i
 		}
 	}
-	for _, f := range filters {
+	for i, f := range filters {
 		if f.Op == OpEq || f.Op == OpIn || f.Op == OpExists {
-			consider(f, math.MaxInt)
+			consider(i, math.MaxInt)
 		}
 	}
-	for _, f := range filters {
+	for i, f := range filters {
 		if f.Op >= OpGt && f.Op <= OpLte {
 			cap := g.Len()
 			if bestSize >= 0 {
 				cap = bestSize
 			}
-			consider(f, min(cap, limit))
+			consider(i, min(cap, limit))
 		}
 	}
 
@@ -1195,12 +1195,22 @@ func (e *Engine) filterCandidates(g *hnsw.Graph, filters []Filter, limit int) (i
 		}
 	case bestSize < 0 && limit == math.MaxInt:
 		check = g.IDs()
+		bestFilter = -1
 	default:
 		return nil, pool, false
 	}
+	// An eq, in or exists set holds exactly the ids its filter matches, so
+	// only the other filters need each id's metadata.
+	rest := filters
+	if bestFilter >= 0 && slices.Contains([]FilterOp{OpEq, OpIn, OpExists}, filters[bestFilter].Op) {
+		rest = slices.Delete(slices.Clone(filters), bestFilter, bestFilter+1)
+	}
+	if len(rest) == 0 {
+		return check, pool, true
+	}
 	ids = check[:0]
 	for _, id := range check {
-		if matchesFilters(e.metadata[id], filters) {
+		if matchesFilters(e.metadata[id], rest) {
 			ids = append(ids, id)
 		}
 	}

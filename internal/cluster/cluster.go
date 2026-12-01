@@ -199,7 +199,7 @@ func (c *Cluster) Nodes() map[string]string {
 }
 
 // Rebalance recomputes every shard's desired leader and replica set from
-// the current ring (ring.OwnersOf, replicationFactor nodes per shard) and
+// the current ring (ring.Placement, replicationFactor nodes per shard) and
 // proposes only the differences against the Raft-replicated FSM state —
 // calling it against an already-balanced cluster proposes nothing at all.
 // Only the Raft leader can propose (the underlying propose calls return
@@ -212,14 +212,14 @@ func (c *Cluster) Rebalance() error {
 	c.mu.RUnlock()
 
 	current := c.node.State()
-	for shard := 0; shard < c.numShards; shard++ {
-		desired, err := r.OwnersOf(shard, c.replicationFactor)
-		if err != nil {
-			if errors.Is(err, ring.ErrNoNodes) {
-				continue // no nodes yet to assign to
-			}
-			return fmt.Errorf("cluster: rebalance shard %d: %w", shard, err)
-		}
+	placement, err := r.Placement(c.replicationFactor)
+	if errors.Is(err, ring.ErrNoNodes) {
+		return nil // no nodes yet to assign to
+	}
+	if err != nil {
+		return fmt.Errorf("cluster: rebalance: %w", err)
+	}
+	for shard, desired := range placement {
 		if len(desired) == 0 {
 			continue
 		}

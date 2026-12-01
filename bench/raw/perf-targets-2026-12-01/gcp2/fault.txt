@@ -1,0 +1,14 @@
+== nucladbd-main round 1
+loaded 20000 vectors of 128 numbers in 4.8s: 4200 vectors/s
+== nucladbd-main fault: kill -9 n2 at 15s, restart at 35s, 60s of 12 writers
+confirmed 29549 writes in 1m0s (492/s), 225 retried attempts, 0 gave up; longest pause between confirmations 4.939s; latency p50 16.3ms, p95 27.41ms, p99 35.67ms, max 7.5005s
+server 0: 29549 of 29549 expected records read back, 0 missing; count 49549
+server 1: 29549 of 29549 expected records read back, 0 missing; count 49549
+server 2: 29549 of 29549 expected records read back, 0 missing; count 49549
+== nucladbd-all round 1
+loaded 20000 vectors of 128 numbers in 2.2s: 9064 vectors/s
+== nucladbd-all fault: kill -9 n2 at 15s, restart at 35s, 60s of 12 writers
+confirmed 35932 writes in 1m0s (599/s), 205 retried attempts, 0 gave up; longest pause between confirmations 4.286s; latency p50 14.48ms, p95 25.85ms, p99 32.05ms, max 5.37629s
+server 0: 35932 of 35932 expected records read back, 0 missing; count 55932
+server 1: 35932 of 35932 expected records read back, 0 missing; count 55932
+server 2: 35932 of 35932 expected records read back, 0 missing; count 55932

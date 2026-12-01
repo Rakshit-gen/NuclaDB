@@ -209,8 +209,8 @@ func (c Client) Request(ctx context.Context, addr, op string, payload []byte) ([
 	return reply, err
 }
 
-// Query is Request for an op with no side effects, which can safely run
-// twice. It reuses idle connections: opening one per call ran a busy
+// Query is Request for an op that can safely run twice: one with no side
+// effects, or one whose effect is the same when repeated. It reuses idle connections: opening one per call ran a busy
 // node out of local ports. If a reused connection turns out to be
 // closed, Query sends the op again on a new one.
 func (c Client) Query(ctx context.Context, addr, op string, payload []byte) ([]byte, error) {

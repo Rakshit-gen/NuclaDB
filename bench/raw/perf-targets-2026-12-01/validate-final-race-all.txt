@@ -1,0 +1,35 @@
+?   	github.com/Rakshit-gen/nucladb/bench	[no test files]
+?   	github.com/Rakshit-gen/nucladb/bench/cmd/compare	[no test files]
+?   	github.com/Rakshit-gen/nucladb/bench/cmd/compare-cluster	[no test files]
+?   	github.com/Rakshit-gen/nucladb/bench/cmd/compare-pq	[no test files]
+?   	github.com/Rakshit-gen/nucladb/bench/cmd/loadtest	[no test files]
+?   	github.com/Rakshit-gen/nucladb/bench/deep	[no test files]
+ok  	github.com/Rakshit-gen/nucladb/client	3.260s
+ok  	github.com/Rakshit-gen/nucladb/cmd/nucladb-cli	2.500s
+?   	github.com/Rakshit-gen/nucladb/cmd/nucladbd	[no test files]
+?   	github.com/Rakshit-gen/nucladb/docs/site	[no test files]
+ok  	github.com/Rakshit-gen/nucladb/internal/api/gateway	12.335s
+ok  	github.com/Rakshit-gen/nucladb/internal/api/grpc	10.957s
+?   	github.com/Rakshit-gen/nucladb/internal/api/writeoutcome	[no test files]
+ok  	github.com/Rakshit-gen/nucladb/internal/auth	2.096s
+ok  	github.com/Rakshit-gen/nucladb/internal/cluster	19.207s
+ok  	github.com/Rakshit-gen/nucladb/internal/cluster/clustertls	4.250s
+ok  	github.com/Rakshit-gen/nucladb/internal/cluster/health	6.879s
+ok  	github.com/Rakshit-gen/nucladb/internal/cluster/member	52.146s
+ok  	github.com/Rakshit-gen/nucladb/internal/cluster/raft	4.402s
+ok  	github.com/Rakshit-gen/nucladb/internal/cluster/replication	19.278s
+ok  	github.com/Rakshit-gen/nucladb/internal/cluster/ring	1.484s
+ok  	github.com/Rakshit-gen/nucladb/internal/cluster/router	17.817s
+ok  	github.com/Rakshit-gen/nucladb/internal/engine	125.076s
+ok  	github.com/Rakshit-gen/nucladb/internal/index/hnsw	97.351s
+ok  	github.com/Rakshit-gen/nucladb/internal/index/pq	26.279s
+ok  	github.com/Rakshit-gen/nucladb/internal/storage/segment	2.248s
+ok  	github.com/Rakshit-gen/nucladb/internal/storage/wal	3.244s
+ok  	github.com/Rakshit-gen/nucladb/internal/telemetry	1.840s
+?   	github.com/Rakshit-gen/nucladb/proto/nucladbv1	[no test files]
+ok  	github.com/Rakshit-gen/nucladb/test/chaos	73.057s
+ok  	github.com/Rakshit-gen/nucladb/test/chaos/network	3.823s
+?   	github.com/Rakshit-gen/nucladb/test/cluster/workload	[no test files]
+ok  	github.com/Rakshit-gen/nucladb/test/install	9.249s
+ok  	github.com/Rakshit-gen/nucladb/test/jepsen	16.097s
+exit 0

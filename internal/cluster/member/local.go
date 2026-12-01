@@ -245,10 +245,9 @@ func (m *Member) BeforeWrite(ctx context.Context, tenantID string) (func(), erro
 		g.writeDone()
 		return nil, status.Errorf(codes.Unavailable, "shard %d is moving to %s", shard, st.Moving[shard])
 	}
-	if err := m.confirmShardLeader(ctx, tenantID); err != nil {
-		g.writeDone()
-		return nil, err
-	}
+	// The leadership check comes after the write (see AfterWrite): a write
+	// is acknowledged only once it is confirmed by a check or Raft commit
+	// that started after it was applied.
 	return g.writeDone, nil
 }
 
@@ -300,11 +299,21 @@ func (m *Member) fenceLocal(ctx context.Context, payload []byte) ([]byte, error)
 
 // AfterWrite waits for a synchronous replica and a committed Raft
 // watermark in AckReplica mode.
+//
+// The commit-shard proposal names this node and the shard's epoch, so a
+// committed one also proves this node still led the shard after the write.
+// When there is nothing new to commit (the write changed nothing, or an
+// earlier round covered it), a leadership check stands in, so the answer
+// never comes from a deposed leader.
 func (m *Member) AfterWrite(ctx context.Context, tenantID string) error {
 	if m.cfg.WriteAck == AckLeader || m.cfg.ReplicationFactor == 1 {
 		return m.confirmShardLeader(ctx, tenantID)
 	}
-	return m.confirmed(ctx, tenantID, "no replica confirmed the write on shard %d within %s")
+	committed, err := m.confirm(ctx, tenantID, "no replica confirmed the write on shard %d within %s")
+	if err != nil || committed {
+		return err
+	}
+	return m.confirmShardLeader(ctx, tenantID)
 }
 
 // confirmShardLeader checks with the Raft leader that this node still
@@ -376,10 +385,62 @@ func (m *Member) BeforeRead(ctx context.Context, tenantID string) (func(), error
 // when writes need that. msg formats the error with the shard and the
 // timeout.
 func (m *Member) confirmed(ctx context.Context, tenantID, msg string) error {
+	_, err := m.confirm(ctx, tenantID, msg)
+	return err
+}
+
+// confirm is confirmed, also reporting whether it waited on a round that
+// committed a prefix through Raft.
+func (m *Member) confirm(ctx context.Context, tenantID, msg string) (committed bool, err error) {
 	tenant, shard, ok := router.ParseShardTenant(tenantID)
 	if !ok || m.cfg.WriteAck == AckLeader || m.cfg.ReplicationFactor == 1 {
-		return nil
+		return false, nil
 	}
+	st := m.state.Load()
+	if st == nil || len(st.ShardReplicas[shard]) == 0 {
+		return false, status.Errorf(codes.Unavailable, "shard %d has no assigned replicas", shard)
+	}
+	e, err := m.cfg.Store.Engine(tenantID)
+	if err != nil {
+		return false, err
+	}
+	seq := e.LastSeq()
+	if seq < st.Committed[shard][tenant] {
+		return false, status.Errorf(codes.Unavailable, "shard %d is missing its committed prefix", shard)
+	}
+	if seq == st.Committed[shard][tenant] {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
+	defer cancel()
+	// Writers and readers of a tenant share commit rounds. A round commits
+	// the tenant's last sequence when it starts, which covers every write
+	// applied before the caller joined it.
+	q, _ := m.commits.LoadOrStore(tenantID, new(confirmQueue))
+	err = q.(*confirmQueue).do(ctx, func() error { return m.commitPrefix(tenantID) })
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, errCovered):
+		return false, nil
+	case errors.Is(err, errUnconfirmed) || (ctx.Err() != nil && err == ctx.Err()):
+		return false, status.Errorf(codes.Unavailable, msg, shard, m.cfg.AckTimeout)
+	}
+	return false, err
+}
+
+// errUnconfirmed is commitPrefix finding no replica that holds the prefix
+// in time.
+var errUnconfirmed = errors.New("member: no replica confirmed the prefix")
+
+// errCovered is commitPrefix finding the prefix already committed, so it
+// proposed nothing.
+var errCovered = errors.New("member: prefix already committed")
+
+// commitPrefix is one round of confirmed: it waits for a replica to hold
+// tenantID's current last sequence and records that prefix through Raft.
+func (m *Member) commitPrefix(tenantID string) error {
+	tenant, shard, _ := router.ParseShardTenant(tenantID)
 	st := m.state.Load()
 	if st == nil || len(st.ShardReplicas[shard]) == 0 {
 		return status.Errorf(codes.Unavailable, "shard %d has no assigned replicas", shard)
@@ -393,15 +454,15 @@ func (m *Member) confirmed(ctx context.Context, tenantID, msg string) error {
 		return status.Errorf(codes.Unavailable, "shard %d is missing its committed prefix", shard)
 	}
 	if seq == st.Committed[shard][tenant] {
-		return nil
+		return errCovered
 	}
-	ctx, cancel := context.WithTimeout(ctx, m.cfg.AckTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), m.cfg.AckTimeout)
 	defer cancel()
 	start := time.Now()
 	acked := m.acks.wait(ctx, tenantID, seq)
 	telemetry.ObserveSince(telemetry.ReplicaWait, start)
 	if !acked {
-		return status.Errorf(codes.Unavailable, msg, shard, m.cfg.AckTimeout)
+		return errUnconfirmed
 	}
 	for _, replica := range st.ShardReplicas[shard] {
 		if replica == m.cfg.Self.ID || st.Peers[replica].Repl == "" {
@@ -418,7 +479,9 @@ func (m *Member) confirmed(ctx context.Context, tenantID, msg string) error {
 			continue
 		}
 		start = time.Now()
-		_, err = m.toLeader(ctx, "commit-shard", shardCommit{
+		// commit-shard only raises the prefix and checks the epoch, so
+		// sending it twice is safe and it may reuse a connection.
+		_, err = m.askLeader(ctx, "commit-shard", shardCommit{
 			Shard: shard, Leader: m.cfg.Self.ID, Replica: replica, Tenant: tenant, Epoch: st.Epochs[shard], Seq: seq,
 		})
 		telemetry.ObserveSince(telemetry.RaftCommit, start)
@@ -427,7 +490,7 @@ func (m *Member) confirmed(ctx context.Context, tenantID, msg string) error {
 		}
 		return status.Errorf(codes.Unavailable, "shard %d commit failed: %v", shard, err)
 	}
-	return status.Errorf(codes.Unavailable, msg, shard, m.cfg.AckTimeout)
+	return errUnconfirmed
 }
 
 // ackTracker holds the highest sequence any follower has confirmed, per

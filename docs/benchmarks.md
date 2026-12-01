@@ -181,6 +181,20 @@ its neighbors without it. A 60-second sustained run at
 Full numbers, including a mixed read/write run, are in
 [`bench/results-loadtest.md`](../bench/results-loadtest.md).
 
+## Cluster on separate machines
+
+3 nodes and 1 client on Google Cloud n2-standard-4 VMs, TLS, 8 shards
+with 2 copies, writes waiting for a replica. Searches at 32 clients,
+writes for 20 s; two rounds each.
+
+| Build | searches/s | p99 | writes/s, 12 writers | writes/s, 48 writers |
+|---|---|---|---|---|
+| main | 2,113-2,195 | 32-35 ms | 717-755 | 1,239-1,268 |
+| experiment/perf-targets | 3,236-3,256 | 20-21 ms | 844-846 | 1,700-1,707 |
+
+Each change measured on its own, the kill -9 fault test and the raw data
+are in [`bench/results-perf-targets.md`](../bench/results-perf-targets.md).
+
 Product quantization: 57.7% recall@10 at a 16x memory reduction with flat
 PQ alone, 99.3% when the top 100 codes are re-ranked against full vectors
 (`pq.Index.SearchRerank`). `pq.IVFIndex` adds an inverted file so a search

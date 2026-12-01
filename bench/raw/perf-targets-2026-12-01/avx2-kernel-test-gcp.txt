@@ -1,0 +1,18 @@
+avx2 fma model name	: Intel(R) Xeon(R) CPU @ 2.80GHz
+=== RUN   TestAVX2Fallback
+    distance_amd64_test.go:8: AVX2+FMA kernels in use: true
+--- PASS: TestAVX2Fallback (0.00s)
+--- PASS: TestDistanceKernelsMatchReference (0.00s)
+--- PASS: TestCosineGraphMatchesCosineDistance (0.01s)
+--- PASS: TestKernelsMatchPortable (0.00s)
+--- PASS: TestExtremeFiniteDistances (0.00s)
+PASS
+BenchmarkL2/kernel-4         	100000000	        10.37 ns/op
+BenchmarkL2/kernel-4         	100000000	        10.20 ns/op
+BenchmarkL2/kernel-4         	100000000	        10.30 ns/op
+BenchmarkL2/portable-4       	20481456	        58.36 ns/op
+BenchmarkL2/portable-4       	20489481	        58.62 ns/op
+BenchmarkL2/portable-4       	20438758	        58.02 ns/op
+BenchmarkL2u8-4              	29588332	        39.81 ns/op
+BenchmarkL2u8-4              	30092991	        39.75 ns/op
+BenchmarkL2u8-4              	29931618	        39.78 ns/op

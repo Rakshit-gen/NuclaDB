@@ -63,6 +63,14 @@ func TestFilterIndexMatchesScan(t *testing.T) {
 		{{Key: "missing", Op: OpExists}},
 		{{Key: "missing", Op: OpLt, Values: []string{"1"}}},
 		{{Key: "ts", Op: OpGt, Values: []string{"inf"}}},
+		// An eq, in or exists set sources the candidates, alone or with others.
+		{{Key: "tags", Op: OpEq, Values: []string{"x"}}},
+		{{Key: "tags", Op: OpIn, Values: []string{"3", "3", "x"}}},
+		{{Key: "score", Op: OpEq, Values: []string{"5"}}},
+		{{Key: "score", Op: OpExists}, {Key: "score", Op: OpLt, Values: []string{"4"}}},
+		{{Key: "tags", Op: OpIn, Values: []string{"1"}}, {Key: "ts", Op: OpLt, Values: []string{"2000"}}},
+		{{Key: "tags", Op: OpEq, Values: []string{"2"}}, {Key: "score", Op: OpExists}},
+		{{Key: "score", Op: OpEq, Values: []string{"5"}}, {Key: "tags", Op: OpNe, Values: []string{"x"}}},
 	}
 	for _, filters := range cases {
 		got, err := e.Matching(filters)

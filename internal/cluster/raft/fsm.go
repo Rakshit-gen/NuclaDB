@@ -15,6 +15,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hashicorp/raft"
 
@@ -145,12 +146,21 @@ func (s State) clone() State {
 type FSM struct {
 	mu          sync.RWMutex
 	state       State
-	applied     uint64 // index of the last command Apply ran
+	applied     uint64                 // index of the last command Apply ran
+	appliedC    chan struct{}          // closed and replaced after every Apply
+	beforeApply atomic.Pointer[func()] // tests only: delays Apply
 	subscribers []chan struct{}
 }
 
 func newFSM() *FSM {
-	return &FSM{state: newState()}
+	return &FSM{state: newState(), appliedC: make(chan struct{})}
+}
+
+// applyNotify returns a channel closed by the next Apply.
+func (f *FSM) applyNotify() <-chan struct{} {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.appliedC
 }
 
 // Subscribe returns a channel that receives a (coalesced, non-blocking)
@@ -198,6 +208,9 @@ func (f *FSM) appliedIndex() uint64 {
 // Apply implements raft.FSM. It's only ever invoked by the raft library
 // itself, once per committed log entry, in log order.
 func (f *FSM) Apply(log *raft.Log) interface{} {
+	if hook := f.beforeApply.Load(); hook != nil {
+		(*hook)()
+	}
 	var cmd Command
 	if err := json.Unmarshal(log.Data, &cmd); err != nil {
 		return err
@@ -207,6 +220,8 @@ func (f *FSM) Apply(log *raft.Log) interface{} {
 	defer f.mu.Unlock()
 	defer f.notifySubscribersLocked() // runs before Unlock (LIFO defers), while the lock's still held
 	f.applied = log.Index
+	close(f.appliedC)
+	f.appliedC = make(chan struct{})
 
 	switch cmd.Op {
 	case OpAddNode:

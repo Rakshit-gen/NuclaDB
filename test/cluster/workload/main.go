@@ -39,6 +39,7 @@ var (
 	n      = flag.Int("n", 20000, "vectors to load, and the set search measures recall against")
 	dim    = flag.Int("dim", 128, "vector size")
 	shards = flag.Int("shards", 8, "the cluster's shard count, to say which shard a missing write was on")
+	filter = flag.Bool("filter", true, "search with a filter on the loaded set's bucket key; without it, recall only holds before any writes")
 )
 
 func main() {
@@ -199,7 +200,11 @@ func search(ctx context.Context, clients []*client.Client, queries, conc int) {
 				t := time.Now()
 				// Only the loaded set has a bucket: writes made since
 				// aren't in the exact answer, so they're filtered out.
-				ms, err := c.Search(ctx, qs[q], client.SearchOptions{TopK: 10, Filters: []client.Filter{client.Exists("bucket")}})
+				opts := client.SearchOptions{TopK: 10}
+				if *filter {
+					opts.Filters = []client.Filter{client.Exists("bucket")}
+				}
+				ms, err := c.Search(ctx, qs[q], opts)
 				lat[q] = time.Since(t)
 				if err != nil {
 					log.Fatal(err)
