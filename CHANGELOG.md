@@ -4,8 +4,17 @@ User-visible changes in each release. Versions follow semver; before 1.0
 a minor release may break compatibility. The full commit list for each
 release is on its GitHub release page.
 
-## Unreleased
+## 1.1.0 (2026-12-02)
 
+- A shard leader that Raft confirmed serves reads for 200 ms without asking again. A node that takes over a shard holds its writes for 400 ms, at admission and again at acknowledgement, so no former leader can still be serving reads that miss them. A lease must hold on both the monotonic and the wall clock, so a machine that slept doesn't keep one. On a 3-node laptop cluster, single-client cluster search rose 42% to 68% with recall unchanged. Writes to a shard can wait up to 400 ms after it changes leader.
+- A TLA+ model of the lease and write path (`spec/tla`), checked in CI, and Go tests that fail when either handover wait is removed.
+- HNSW search allocates 160 bytes instead of 1,057 per query, in one allocation instead of two.
+- Leadership checks wait for the leader to apply an entry from its own term instead of running a Raft barrier.
+- Writers to one shard share a Raft commit in replica-ack mode.
+- AVX2/FMA distance kernels on amd64, chosen at startup.
+- Filtered search skips re-checking candidates that an `eq`, `in` or `exists` index lookup already produced.
+- Shard leaders are spread evenly across nodes.
+- On 3 GCP n2-standard-4 nodes, cluster search at 32 clients went from 2,113 to 3,256 QPS and replicated writes at 48 writers from 1,239 to 1,700 per second.
 - Fix a crash (`fatal error: concurrent map read and map write` in the HNSW graph) during parallel batch inserts, which WAL replay uses on restart. A node could land below layers other nodes still linked it on, after an upsert or after every reachable node was deleted. The next parallel batch then grew the shared upper-layer map from several goroutines. Upserts now keep a node's layers, a new entry point reaches the top layer, and the batch linker grows any missing layer before its parallel step. Graphs restored from v1.0.0 snapshots are repaired the same way.
 - Add a SIGKILL recovery test with concurrent inserts, upserts, deletes, metadata updates and snapshots at GOMAXPROCS 1, 4, 8 and 16. It checks every acknowledged vector, id and metadata value after each restart. `NUCLADB_CHAOS_RACE=1` runs the daemon under the race detector.
 - Search for a group commit's new vectors in parallel from 4 inserts up, down from 2×GOMAXPROCS. The graph step of a small group had taken longer than its fsync. Durable single-vector inserts rose 23% at 8 concurrent clients and 52% at 32 on an M4, with recall unchanged.

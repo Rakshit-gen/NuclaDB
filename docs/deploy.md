@@ -4,7 +4,7 @@ How to run `nucladbd` on one machine or as a cluster, and how to look
 after it. Every flag is listed by `nucladbd -h`.
 
 Install the binaries for a release (Linux and macOS, amd64 and arm64)
-with `curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/v1.0.0/install.sh | NUCLADB_VERSION=v1.0.0 sh`
+with `curl -fsSL https://raw.githubusercontent.com/Rakshit-gen/NuclaDB/v1.1.0/install.sh | NUCLADB_VERSION=v1.1.0 sh`
 (swap in the tag you want), or download them from the GitHub releases page. `nucladbd version`
 prints the version.
 
