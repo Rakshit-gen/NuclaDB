@@ -162,13 +162,18 @@ type Member struct {
 	// gates holds a *gate per shard tenant: local writes hold its write
 	// side from BeforeWrite until applied; reads, and a handover fence
 	// waiting them out, take its read side.
-	gates      sync.Map
-	confirms   sync.Map // shard -> *confirmQueue
-	leases     sync.Map // shard -> epochTime: until when reads need no leadership check
-	ledSince   sync.Map // shard -> epochTime: when this node first saw itself lead at that epoch
-	commits    sync.Map // shard tenant -> *confirmQueue
-	keysSeen   uint64
-	keysSynced bool
+	gates    sync.Map
+	confirms sync.Map // shard -> *confirmQueue
+	leases   sync.Map // shard -> epochTime: until when reads need no leadership check
+	ledSince sync.Map // shard -> epochTime: when this node first saw itself lead at that epoch
+	// Set only by tests: holdTopology stops this node applying topology
+	// changes, as a slow or partitioned node would; holdConverge stops the
+	// Raft leader rearranging shards, so a test can move one by hand.
+	holdTopology atomic.Bool
+	holdConverge atomic.Bool
+	commits      sync.Map // shard tenant -> *confirmQueue
+	keysSeen     uint64
+	keysSynced   bool
 }
 
 // Start runs the node. A node with Raft state picks up where it left

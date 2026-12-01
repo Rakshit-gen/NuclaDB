@@ -56,6 +56,15 @@ func (m *Member) localLoop(ctx context.Context) {
 	tick := time.NewTicker(m.interval)
 	defer tick.Stop()
 	for {
+		if m.holdTopology.Load() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-changes:
+			case <-tick.C:
+			}
+			continue
+		}
 		// Synced before State: read the other way round, the state can be
 		// from partway through a log replay that has finished by the time
 		// Synced is asked.
