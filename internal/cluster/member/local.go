@@ -139,6 +139,17 @@ func (m *Member) localLoop(ctx context.Context) {
 				delete(following, name)
 			}
 		}
+		// Note when this node starts leading a shard at a new epoch, for
+		// the handover wait in BeforeWrite.
+		now := time.Now()
+		for shard, leader := range st.ShardLeader {
+			if leader != m.cfg.Self.ID {
+				continue
+			}
+			if v, ok := m.ledSince.Load(shard); !ok || v.(epochTime).epoch != st.Epochs[shard] {
+				m.ledSince.Store(shard, epochTime{st.Epochs[shard], now})
+			}
+		}
 		// Publish new leadership after the old follower has stopped
 		// applying records to the shared engine.
 		m.state.Store(&st)
@@ -232,6 +243,9 @@ func (m *Member) BeforeWrite(ctx context.Context, tenantID string) (func(), erro
 	if !ok {
 		return func() {}, nil
 	}
+	if err := m.waitHandover(ctx, shard); err != nil {
+		return nil, err
+	}
 	g := m.gate(tenantID)
 	g.write()
 	st := m.state.Load()
@@ -249,6 +263,43 @@ func (m *Member) BeforeWrite(ctx context.Context, tenantID string) (func(), erro
 	// is acknowledged only once it is confirmed by a check or Raft commit
 	// that started after it was applied.
 	return g.writeDone, nil
+}
+
+// readLease is how long a successful leadership check lets this node
+// serve reads of a shard without asking again. It is measured from when
+// the check was sent, so the Raft leader's answer came later still.
+const readLease = 200 * time.Millisecond
+
+// handoverWait is how long a node that has just started leading a shard
+// holds its writes, so the previous leader's read lease has run out
+// before anything it couldn't see is written. Twice the lease leaves room
+// for the two machines' clocks to run at somewhat different rates.
+const handoverWait = 2 * readLease
+
+type epochTime struct {
+	epoch uint64
+	at    time.Time
+}
+
+// waitHandover holds a write until handoverWait has passed since this node
+// started leading shard at its current epoch.
+func (m *Member) waitHandover(ctx context.Context, shard int) error {
+	v, ok := m.ledSince.Load(shard)
+	if !ok {
+		return nil
+	}
+	wait := time.Until(v.(epochTime).at.Add(handoverWait))
+	if wait <= 0 {
+		return nil
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return status.Errorf(codes.Unavailable, "shard %d changed leader; try again", shard)
+	}
 }
 
 func (m *Member) gate(name string) *gate {
@@ -362,7 +413,30 @@ func (m *Member) checkShardLeader(shard int) error {
 	if err != nil {
 		return status.Errorf(codes.Unavailable, "cannot establish leadership of shard %d: %v", shard, err)
 	}
+	m.leases.Store(shard, epochTime{st.Epochs[shard], start.Add(readLease)})
 	return nil
+}
+
+// confirmReadLeader is confirmShardLeader for reads: within readLease of
+// the last successful check at the same epoch, no new check is needed. A
+// new leader of the shard holds writes for handoverWait, longer than any
+// lease this node can still hold, so a read under the lease misses no
+// acknowledged write.
+func (m *Member) confirmReadLeader(ctx context.Context, tenantID string) error {
+	_, shard, ok := router.ParseShardTenant(tenantID)
+	if !ok {
+		return nil
+	}
+	st := m.state.Load()
+	if err := servesShard(st, shard, m.cfg.Self.ID); err != nil {
+		return err
+	}
+	if v, ok := m.leases.Load(shard); ok {
+		if l := v.(epochTime); l.epoch == st.Epochs[shard] && time.Now().Before(l.at) {
+			return nil
+		}
+	}
+	return m.confirmShardLeader(ctx, tenantID)
 }
 
 // BeforeRead pins the local write gate until the caller has read the
@@ -370,7 +444,7 @@ func (m *Member) checkShardLeader(shard int) error {
 func (m *Member) BeforeRead(ctx context.Context, tenantID string) (func(), error) {
 	gate := m.gate(tenantID)
 	gate.read()
-	if err := m.confirmShardLeader(ctx, tenantID); err != nil {
+	if err := m.confirmReadLeader(ctx, tenantID); err != nil {
 		gate.readDone()
 		return nil, err
 	}

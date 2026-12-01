@@ -164,6 +164,8 @@ type Member struct {
 	// waiting them out, take its read side.
 	gates      sync.Map
 	confirms   sync.Map // shard -> *confirmQueue
+	leases     sync.Map // shard -> epochTime: until when reads need no leadership check
+	ledSince   sync.Map // shard -> epochTime: when this node first saw itself lead at that epoch
 	commits    sync.Map // shard tenant -> *confirmQueue
 	keysSeen   uint64
 	keysSynced bool
