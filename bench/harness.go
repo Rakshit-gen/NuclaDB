@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -215,4 +216,58 @@ func (p Point) QPSCell() string {
 // LatencyCell formats p50 / p95 latency in milliseconds.
 func (p Point) LatencyCell() string {
 	return fmt.Sprintf("%.2f / %.2f ms", float64(p.P50)/1e6, float64(p.P95)/1e6)
+}
+
+// Concurrent is a closed-loop throughput run: clients goroutines each send
+// their next search when the previous one returns.
+type Concurrent struct {
+	Clients  int
+	QPS      float64
+	P50, P99 time.Duration
+	Errors   int
+	FirstErr error // first error seen, so a run with errors says why
+}
+
+// RunConcurrent searches queries round-robin from clients goroutines for d.
+// backend.Search must be safe for concurrent use.
+func RunConcurrent(backend Backend, queries [][]float32, topK, ef, clients int, d time.Duration) Concurrent {
+	var mu sync.Mutex
+	var lat []time.Duration
+	errs := 0
+	var first error
+	deadline := time.Now().Add(d)
+	var wg sync.WaitGroup
+	for c := 0; c < clients; c++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var mine []time.Duration
+			bad := 0
+			for i := c; time.Now().Before(deadline); i += clients {
+				start := time.Now()
+				if _, err := backend.Search(queries[i%len(queries)], topK, ef); err != nil {
+					if bad == 0 {
+						mu.Lock()
+						if first == nil {
+							first = err
+						}
+						mu.Unlock()
+					}
+					bad++
+					continue
+				}
+				mine = append(mine, time.Since(start))
+			}
+			mu.Lock()
+			lat, errs = append(lat, mine...), errs+bad
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+	out := Concurrent{Clients: clients, QPS: float64(len(lat)) / d.Seconds(), Errors: errs, FirstErr: first}
+	if len(lat) > 0 {
+		out.P50, out.P99 = lat[len(lat)/2], lat[len(lat)*99/100]
+	}
+	return out
 }
