@@ -164,6 +164,7 @@ type Member struct {
 	// waiting them out, take its read side.
 	gates      sync.Map
 	confirms   sync.Map // shard -> *confirmQueue
+	commits    sync.Map // shard tenant -> *confirmQueue
 	keysSeen   uint64
 	keysSynced bool
 }
@@ -457,8 +458,8 @@ func (m *Member) toLeader(ctx context.Context, op string, payload any) ([]byte, 
 	return m.sendLeader(ctx, op, payload, m.client.Request)
 }
 
-// askLeader is toLeader for an op that changes nothing, so it can reuse
-// connections (see replication.Client.Query).
+// askLeader is toLeader for an op that is safe to run twice, so it can
+// reuse connections (see replication.Client.Query).
 func (m *Member) askLeader(ctx context.Context, op string, payload any) ([]byte, error) {
 	return m.sendLeader(ctx, op, payload, m.client.Query)
 }
