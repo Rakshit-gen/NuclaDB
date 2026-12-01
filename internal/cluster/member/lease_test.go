@@ -2,6 +2,7 @@ package member
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -237,17 +238,24 @@ func TestLinearizableAcrossUnplannedFailover(t *testing.T) {
 		c.waitValue(t, "n1", k, 1)
 	}
 
+	// Writes keep committing on n0 while this runs, so n1's progress can
+	// be one write stale by the time Raft checks it. Retry with fresh
+	// progress, as the health checker would.
 	fault := func() {
 		c.nodes["n0"].m.holdTopology.Store(true)
-		st := c.raft.State()
-		prefixes, ok := c.raft.progress(st, c.shard, "n1")
-		if !ok {
-			t.Error("no progress from n1")
-			return
+		var err error
+		for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			st := c.raft.State()
+			prefixes, ok := c.raft.progress(st, c.shard, "n1")
+			if !ok {
+				err = errors.New("no progress from n1")
+				continue
+			}
+			if err = c.raft.node.PromoteShard(c.shard, "n1", st.Epochs[c.shard], prefixes); err == nil {
+				return
+			}
 		}
-		if err := c.raft.node.PromoteShard(c.shard, "n1", st.Epochs[c.shard], prefixes); err != nil {
-			t.Errorf("promote n1: %v", err)
-		}
+		t.Errorf("promote n1: %v", err)
 	}
 	history := runFailover(t, c, keys, 6, 3*time.Second, fault)
 	if st := c.nodes["n2"].m.State(); st.ShardLeader[c.shard] != "n1" {
