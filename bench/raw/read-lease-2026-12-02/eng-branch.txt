@@ -1,0 +1,36 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/Rakshit-gen/nucladb/internal/engine
+cpu: Apple M4
+BenchmarkSingleInsert/always-10 	     290	   4019595 ns/op	       261.8 writes/s	    9962 B/op	     160 allocs/op
+BenchmarkSingleInsert/always-10 	     288	   3989907 ns/op	       263.7 writes/s	    9992 B/op	     160 allocs/op
+BenchmarkSingleInsert/always-10 	     288	   4053011 ns/op	       259.7 writes/s	    9985 B/op	     160 allocs/op
+BenchmarkSingleInsert/always-10 	     294	   4024290 ns/op	       261.9 writes/s	    9916 B/op	     160 allocs/op
+BenchmarkSingleInsert/always-10 	     290	   3934940 ns/op	       268.0 writes/s	    9962 B/op	     160 allocs/op
+BenchmarkSingleInsert/always-10 	     289	   3958552 ns/op	       265.8 writes/s	    9974 B/op	     160 allocs/op
+BenchmarkSingleInsert/interval-10         	    9027	    133586 ns/op	      8084 writes/s	    6897 B/op	     159 allocs/op
+BenchmarkSingleInsert/interval-10         	    8858	    130804 ns/op	      8270 writes/s	    6897 B/op	     159 allocs/op
+BenchmarkSingleInsert/interval-10         	    8677	    131375 ns/op	      8198 writes/s	    6899 B/op	     159 allocs/op
+BenchmarkSingleInsert/interval-10         	    8938	    131946 ns/op	      8284 writes/s	    6897 B/op	     159 allocs/op
+BenchmarkSingleInsert/interval-10         	    8746	    140061 ns/op	      7701 writes/s	    6898 B/op	     159 allocs/op
+BenchmarkSingleInsert/interval-10         	    8535	    129213 ns/op	      8370 writes/s	    6903 B/op	     159 allocs/op
+BenchmarkConcurrentInsert/clients=1-10    	     296	   4046560 ns/op	       255.6 writes/s	   50124 B/op	    2992 allocs/op
+BenchmarkConcurrentInsert/clients=1-10    	     300	   3876802 ns/op	       269.2 writes/s	   49704 B/op	    2956 allocs/op
+BenchmarkConcurrentInsert/clients=1-10    	     298	   3983809 ns/op	       259.7 writes/s	   49928 B/op	    2974 allocs/op
+BenchmarkConcurrentInsert/clients=1-10    	     301	   3906918 ns/op	       265.4 writes/s	   49612 B/op	    2947 allocs/op
+BenchmarkConcurrentInsert/clients=1-10    	     300	   4184887 ns/op	       247.0 writes/s	   49709 B/op	    2956 allocs/op
+BenchmarkConcurrentInsert/clients=1-10    	     301	   3960901 ns/op	       260.5 writes/s	   49618 B/op	    2947 allocs/op
+BenchmarkConcurrentInsert/clients=8-10    	    1122	    981230 ns/op	      1062 writes/s	   33878 B/op	    1021 allocs/op
+BenchmarkConcurrentInsert/clients=8-10    	    1162	    997414 ns/op	      1040 writes/s	   33278 B/op	     995 allocs/op
+BenchmarkConcurrentInsert/clients=8-10    	    1131	   1003166 ns/op	      1035 writes/s	   33600 B/op	    1014 allocs/op
+BenchmarkConcurrentInsert/clients=8-10    	    1128	   1007035 ns/op	      1032 writes/s	   33927 B/op	    1017 allocs/op
+BenchmarkConcurrentInsert/clients=8-10    	    1071	   1014923 ns/op	      1027 writes/s	   34170 B/op	    1054 allocs/op
+BenchmarkConcurrentInsert/clients=8-10    	    1028	   1026259 ns/op	      1015 writes/s	   34548 B/op	    1086 allocs/op
+BenchmarkConcurrentInsert/clients=32-10   	    3702	    294429 ns/op	      3570 writes/s	   30812 B/op	     525 allocs/op
+BenchmarkConcurrentInsert/clients=32-10   	    3520	    290071 ns/op	      3624 writes/s	   30863 B/op	     537 allocs/op
+BenchmarkConcurrentInsert/clients=32-10   	    4032	    271086 ns/op	      3894 writes/s	   30756 B/op	     509 allocs/op
+BenchmarkConcurrentInsert/clients=32-10   	    3832	    302787 ns/op	      3470 writes/s	   30940 B/op	     520 allocs/op
+BenchmarkConcurrentInsert/clients=32-10   	    4185	    291747 ns/op	      3583 writes/s	   30490 B/op	     500 allocs/op
+BenchmarkConcurrentInsert/clients=32-10   	    4047	    279987 ns/op	      3750 writes/s	   30746 B/op	     508 allocs/op
+PASS
+ok  	github.com/Rakshit-gen/nucladb/internal/engine	80.184s

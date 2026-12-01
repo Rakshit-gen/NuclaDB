@@ -1,0 +1,36 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/Rakshit-gen/nucladb/internal/index/hnsw
+cpu: Apple M4
+BenchmarkSearch-10             	  110380	     14284 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearch-10             	  152607	     13484 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearch-10             	  153164	     12538 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearch-10             	  143895	     12981 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearch-10             	  156010	     12830 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearch-10             	  151807	     13133 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef10-10         	  125666	      9153 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef10-10         	  131420	      9230 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef10-10         	  128353	      9131 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef10-10         	  130539	      9946 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef10-10         	  127346	      9245 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef10-10         	  128037	      9205 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef30-10         	   53234	     22033 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef30-10         	   53743	     21775 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef30-10         	   55114	     21842 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef30-10         	   54380	     23391 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef30-10         	   54350	     22006 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef30-10         	   52557	     22032 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef50-10         	   33722	     35302 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef50-10         	   33756	     35221 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef50-10         	   33861	     35299 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef50-10         	   32055	     37403 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef50-10         	   33930	     35135 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef50-10         	   34030	     35903 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef200-10        	    9714	    121586 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef200-10        	   10000	    123985 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef200-10        	    9762	    124028 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef200-10        	    9157	    127768 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef200-10        	   10000	    121548 ns/op	     160 B/op	       1 allocs/op
+BenchmarkSearchSIFTSmall/ef200-10        	   10000	    121739 ns/op	     160 B/op	       1 allocs/op
+PASS
+ok  	github.com/Rakshit-gen/nucladb/internal/index/hnsw	63.079s

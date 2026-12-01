@@ -1,0 +1,580 @@
+=== RUN   TestOpenFailsCleanlyOnUnwritableDataDir
+    disk_failure_test.go:44: Open correctly failed cleanly: mkdir /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestOpenFailsCleanlyOnUnwritableDataDir1712473451/001/readonly/default: permission denied
+--- PASS: TestOpenFailsCleanlyOnUnwritableDataDir (0.04s)
+=== RUN   TestRepeatedKillAndRestart
+2026/12/02 01:45:51 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3768853301/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:45:51 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:45:51 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:45:51 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:45:52 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3768853301/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:45:52 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:45:52 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:45:52 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:45:53 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3768853301/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:45:53 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:45:53 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:45:53 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:45:55 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3768853301/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:45:55 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:45:55 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:45:55 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:45:56 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3768853301/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:45:56 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:45:56 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:45:56 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+--- PASS: TestRepeatedKillAndRestart (9.43s)
+=== RUN   TestMixedWriteKillRecovery
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=1
+2026/12/02 01:46:01 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=13090540479/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:01 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:01 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/02 01:46:01 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:01 nucladbd: snapshot written
+2026/12/02 01:46:01 nucladbd: snapshot written
+2026/12/02 01:46:02 nucladbd: snapshot written
+2026/12/02 01:46:02 nucladbd: snapshot written
+2026/12/02 01:46:02 nucladbd: snapshot written
+2026/12/02 01:46:02 nucladbd: snapshot written
+2026/12/02 01:46:03 nucladbd: snapshot written
+2026/12/02 01:46:03 nucladbd: snapshot written
+2026/12/02 01:46:03 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=13090540479/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:03 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:03 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/02 01:46:03 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 5472 ids (5295 live), self-search missed 0/200
+2026/12/02 01:46:04 nucladbd: snapshot written
+2026/12/02 01:46:04 nucladbd: snapshot written
+2026/12/02 01:46:04 nucladbd: snapshot written
+2026/12/02 01:46:04 nucladbd: snapshot written
+2026/12/02 01:46:05 nucladbd: snapshot written
+2026/12/02 01:46:05 nucladbd: snapshot written
+2026/12/02 01:46:05 nucladbd: snapshot written
+2026/12/02 01:46:06 nucladbd: snapshot written
+2026/12/02 01:46:06 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=13090540479/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:06 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:06 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/02 01:46:06 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:06 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 10272 ids (9998 live), self-search missed 0/200
+2026/12/02 01:46:07 nucladbd: snapshot written
+2026/12/02 01:46:07 nucladbd: snapshot written
+2026/12/02 01:46:07 nucladbd: snapshot written
+2026/12/02 01:46:07 nucladbd: snapshot written
+2026/12/02 01:46:08 nucladbd: snapshot written
+2026/12/02 01:46:08 nucladbd: snapshot written
+2026/12/02 01:46:08 nucladbd: snapshot written
+2026/12/02 01:46:09 nucladbd: snapshot written
+2026/12/02 01:46:09 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=13090540479/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:09 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:09 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/02 01:46:09 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:09 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 14816 ids (14463 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=4
+2026/12/02 01:46:09 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=42722862399/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:09 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:09 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/02 01:46:09 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:10 nucladbd: snapshot written
+2026/12/02 01:46:10 nucladbd: snapshot written
+2026/12/02 01:46:10 nucladbd: snapshot written
+2026/12/02 01:46:10 nucladbd: snapshot written
+2026/12/02 01:46:11 nucladbd: snapshot written
+2026/12/02 01:46:11 nucladbd: snapshot written
+2026/12/02 01:46:11 nucladbd: snapshot written
+2026/12/02 01:46:12 nucladbd: snapshot written
+2026/12/02 01:46:12 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=42722862399/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:12 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:12 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/02 01:46:12 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 10688 ids (10382 live), self-search missed 0/200
+2026/12/02 01:46:12 nucladbd: snapshot written
+2026/12/02 01:46:12 nucladbd: snapshot written
+2026/12/02 01:46:13 nucladbd: snapshot written
+2026/12/02 01:46:13 nucladbd: snapshot written
+2026/12/02 01:46:13 nucladbd: snapshot written
+2026/12/02 01:46:14 nucladbd: snapshot written
+2026/12/02 01:46:14 nucladbd: snapshot written
+2026/12/02 01:46:14 nucladbd: snapshot written
+2026/12/02 01:46:14 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=42722862399/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:14 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:14 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/02 01:46:14 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:15 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 20608 ids (20014 live), self-search missed 0/200
+2026/12/02 01:46:15 nucladbd: snapshot written
+2026/12/02 01:46:16 nucladbd: snapshot written
+2026/12/02 01:46:16 nucladbd: snapshot written
+2026/12/02 01:46:16 nucladbd: snapshot written
+2026/12/02 01:46:16 nucladbd: snapshot written
+2026/12/02 01:46:17 nucladbd: snapshot written
+2026/12/02 01:46:17 nucladbd: snapshot written
+2026/12/02 01:46:17 nucladbd: snapshot written
+2026/12/02 01:46:17 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=42722862399/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:17 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:17 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/02 01:46:17 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:18 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 29440 ids (28596 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=8
+2026/12/02 01:46:18 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=8796194377/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:18 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:18 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/02 01:46:18 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:18 nucladbd: snapshot written
+2026/12/02 01:46:19 nucladbd: snapshot written
+2026/12/02 01:46:19 nucladbd: snapshot written
+2026/12/02 01:46:19 nucladbd: snapshot written
+2026/12/02 01:46:20 nucladbd: snapshot written
+2026/12/02 01:46:20 nucladbd: snapshot written
+2026/12/02 01:46:20 nucladbd: snapshot written
+2026/12/02 01:46:21 nucladbd: snapshot written
+2026/12/02 01:46:21 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=8796194377/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:21 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:21 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/02 01:46:21 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 11328 ids (11103 live), self-search missed 0/200
+2026/12/02 01:46:21 nucladbd: snapshot written
+2026/12/02 01:46:21 nucladbd: snapshot written
+2026/12/02 01:46:22 nucladbd: snapshot written
+2026/12/02 01:46:22 nucladbd: snapshot written
+2026/12/02 01:46:22 nucladbd: snapshot written
+2026/12/02 01:46:22 nucladbd: snapshot written
+2026/12/02 01:46:23 nucladbd: snapshot written
+2026/12/02 01:46:23 nucladbd: snapshot written
+2026/12/02 01:46:23 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=8796194377/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:23 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:23 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/02 01:46:23 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 2: verified 21408 ids (20891 live), self-search missed 0/200
+2026/12/02 01:46:24 nucladbd: snapshot written
+2026/12/02 01:46:24 nucladbd: snapshot written
+2026/12/02 01:46:24 nucladbd: snapshot written
+2026/12/02 01:46:25 nucladbd: snapshot written
+2026/12/02 01:46:25 nucladbd: snapshot written
+2026/12/02 01:46:25 nucladbd: snapshot written
+2026/12/02 01:46:26 nucladbd: snapshot written
+2026/12/02 01:46:26 nucladbd: snapshot written
+2026/12/02 01:46:26 nucladbd: snapshot written
+2026/12/02 01:46:26 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=8796194377/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:26 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:26 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/02 01:46:26 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:27 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 31008 ids (30324 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=16
+2026/12/02 01:46:27 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=16861565872/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:27 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:27 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/02 01:46:27 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:27 nucladbd: snapshot written
+2026/12/02 01:46:27 nucladbd: snapshot written
+2026/12/02 01:46:28 nucladbd: snapshot written
+2026/12/02 01:46:28 nucladbd: snapshot written
+2026/12/02 01:46:28 nucladbd: snapshot written
+2026/12/02 01:46:29 nucladbd: snapshot written
+2026/12/02 01:46:29 nucladbd: snapshot written
+2026/12/02 01:46:29 nucladbd: snapshot written
+2026/12/02 01:46:29 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=16861565872/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:29 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:29 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/02 01:46:29 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 11296 ids (11041 live), self-search missed 0/200
+2026/12/02 01:46:30 nucladbd: snapshot written
+2026/12/02 01:46:30 nucladbd: snapshot written
+2026/12/02 01:46:30 nucladbd: snapshot written
+2026/12/02 01:46:31 nucladbd: snapshot written
+2026/12/02 01:46:31 nucladbd: snapshot written
+2026/12/02 01:46:31 nucladbd: snapshot written
+2026/12/02 01:46:32 nucladbd: snapshot written
+2026/12/02 01:46:32 nucladbd: snapshot written
+2026/12/02 01:46:32 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=16861565872/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:32 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:32 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/02 01:46:32 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:32 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 21216 ids (20672 live), self-search missed 0/200
+2026/12/02 01:46:33 nucladbd: snapshot written
+2026/12/02 01:46:33 nucladbd: snapshot written
+2026/12/02 01:46:33 nucladbd: snapshot written
+2026/12/02 01:46:34 nucladbd: snapshot written
+2026/12/02 01:46:34 nucladbd: snapshot written
+2026/12/02 01:46:34 nucladbd: snapshot written
+2026/12/02 01:46:35 nucladbd: snapshot written
+2026/12/02 01:46:35 nucladbd: snapshot written
+2026/12/02 01:46:35 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=16861565872/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:35 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:35 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/02 01:46:35 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:35 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 30976 ids (30167 live), self-search missed 0/200
+--- PASS: TestMixedWriteKillRecovery (38.62s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=1 (8.96s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=4 (8.78s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=8 (8.77s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=16 (8.86s)
+=== RUN   TestOpenFailsCleanlyOnUnwritableDataDir
+    disk_failure_test.go:44: Open correctly failed cleanly: mkdir /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestOpenFailsCleanlyOnUnwritableDataDir871383672/001/readonly/default: permission denied
+--- PASS: TestOpenFailsCleanlyOnUnwritableDataDir (0.03s)
+=== RUN   TestRepeatedKillAndRestart
+2026/12/02 01:46:39 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3790551333/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:46:39 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:39 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:46:39 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:40 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3790551333/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:46:40 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:40 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:46:40 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:41 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3790551333/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:46:41 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:41 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:46:41 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:43 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3790551333/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:46:43 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:43 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:46:43 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:44 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestRepeatedKillAndRestart3790551333/002 (dim=4, metric=l2, index=hnsw)
+2026/12/02 01:46:44 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:44 nucladbd: gRPC listening on 127.0.0.1:19910
+2026/12/02 01:46:44 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+--- PASS: TestRepeatedKillAndRestart (9.18s)
+=== RUN   TestMixedWriteKillRecovery
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=1
+2026/12/02 01:46:48 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=184157176/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:48 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:48 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/02 01:46:48 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:49 nucladbd: snapshot written
+2026/12/02 01:46:49 nucladbd: snapshot written
+2026/12/02 01:46:49 nucladbd: snapshot written
+2026/12/02 01:46:50 nucladbd: snapshot written
+2026/12/02 01:46:50 nucladbd: snapshot written
+2026/12/02 01:46:50 nucladbd: snapshot written
+2026/12/02 01:46:51 nucladbd: snapshot written
+2026/12/02 01:46:51 nucladbd: snapshot written
+2026/12/02 01:46:51 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=184157176/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:51 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:51 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/02 01:46:51 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 5376 ids (5198 live), self-search missed 0/200
+2026/12/02 01:46:51 nucladbd: snapshot written
+2026/12/02 01:46:52 nucladbd: snapshot written
+2026/12/02 01:46:52 nucladbd: snapshot written
+2026/12/02 01:46:52 nucladbd: snapshot written
+2026/12/02 01:46:53 nucladbd: snapshot written
+2026/12/02 01:46:53 nucladbd: snapshot written
+2026/12/02 01:46:53 nucladbd: snapshot written
+2026/12/02 01:46:54 nucladbd: snapshot written
+2026/12/02 01:46:54 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=184157176/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:54 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:54 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/02 01:46:54 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:54 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 10240 ids (9869 live), self-search missed 0/200
+2026/12/02 01:46:54 nucladbd: snapshot written
+2026/12/02 01:46:55 nucladbd: snapshot written
+2026/12/02 01:46:55 nucladbd: snapshot written
+2026/12/02 01:46:55 nucladbd: snapshot written
+2026/12/02 01:46:56 nucladbd: snapshot written
+2026/12/02 01:46:56 nucladbd: snapshot written
+2026/12/02 01:46:56 nucladbd: snapshot written
+2026/12/02 01:46:57 nucladbd: snapshot written
+2026/12/02 01:46:57 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=184157176/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:57 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:57 nucladbd: gRPC listening on 127.0.0.1:19930
+2026/12/02 01:46:57 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:57 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 14912 ids (14366 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=4
+2026/12/02 01:46:57 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=41112110914/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:46:57 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:46:57 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/02 01:46:57 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:46:58 nucladbd: snapshot written
+2026/12/02 01:46:58 nucladbd: snapshot written
+2026/12/02 01:46:58 nucladbd: snapshot written
+2026/12/02 01:46:58 nucladbd: snapshot written
+2026/12/02 01:46:59 nucladbd: snapshot written
+2026/12/02 01:46:59 nucladbd: snapshot written
+2026/12/02 01:46:59 nucladbd: snapshot written
+2026/12/02 01:47:00 nucladbd: snapshot written
+2026/12/02 01:47:00 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=41112110914/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:00 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:00 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/02 01:47:00 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 10816 ids (10568 live), self-search missed 0/200
+2026/12/02 01:47:00 nucladbd: snapshot written
+2026/12/02 01:47:00 nucladbd: snapshot written
+2026/12/02 01:47:01 nucladbd: snapshot written
+2026/12/02 01:47:01 nucladbd: snapshot written
+2026/12/02 01:47:01 nucladbd: snapshot written
+2026/12/02 01:47:02 nucladbd: snapshot written
+2026/12/02 01:47:02 nucladbd: snapshot written
+2026/12/02 01:47:02 nucladbd: snapshot written
+2026/12/02 01:47:02 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=41112110914/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:02 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:02 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/02 01:47:02 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:47:03 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 20384 ids (19851 live), self-search missed 0/200
+2026/12/02 01:47:03 nucladbd: snapshot written
+2026/12/02 01:47:03 nucladbd: snapshot written
+2026/12/02 01:47:04 nucladbd: snapshot written
+2026/12/02 01:47:04 nucladbd: snapshot written
+2026/12/02 01:47:04 nucladbd: snapshot written
+2026/12/02 01:47:05 nucladbd: snapshot written
+2026/12/02 01:47:05 nucladbd: snapshot written
+2026/12/02 01:47:05 nucladbd: snapshot written
+2026/12/02 01:47:05 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=41112110914/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:05 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:05 nucladbd: gRPC listening on 127.0.0.1:19931
+2026/12/02 01:47:05 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:47:06 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 29152 ids (28434 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=8
+2026/12/02 01:47:06 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=81341212518/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:06 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:06 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/02 01:47:06 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:47:06 nucladbd: snapshot written
+2026/12/02 01:47:07 nucladbd: snapshot written
+2026/12/02 01:47:07 nucladbd: snapshot written
+2026/12/02 01:47:07 nucladbd: snapshot written
+2026/12/02 01:47:08 nucladbd: snapshot written
+2026/12/02 01:47:08 nucladbd: snapshot written
+2026/12/02 01:47:08 nucladbd: snapshot written
+2026/12/02 01:47:08 nucladbd: snapshot written
+2026/12/02 01:47:08 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=81341212518/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:08 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:08 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/02 01:47:08 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 11264 ids (10942 live), self-search missed 0/200
+2026/12/02 01:47:09 nucladbd: snapshot written
+2026/12/02 01:47:09 nucladbd: snapshot written
+2026/12/02 01:47:10 nucladbd: snapshot written
+2026/12/02 01:47:10 nucladbd: snapshot written
+2026/12/02 01:47:10 nucladbd: snapshot written
+2026/12/02 01:47:10 nucladbd: snapshot written
+2026/12/02 01:47:11 nucladbd: snapshot written
+2026/12/02 01:47:11 nucladbd: snapshot written
+2026/12/02 01:47:11 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=81341212518/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:11 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:11 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/02 01:47:11 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:47:12 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 21536 ids (20982 live), self-search missed 0/200
+2026/12/02 01:47:12 nucladbd: snapshot written
+2026/12/02 01:47:12 nucladbd: snapshot written
+2026/12/02 01:47:13 nucladbd: snapshot written
+2026/12/02 01:47:13 nucladbd: snapshot written
+2026/12/02 01:47:13 nucladbd: snapshot written
+2026/12/02 01:47:14 nucladbd: snapshot written
+2026/12/02 01:47:14 nucladbd: snapshot written
+2026/12/02 01:47:14 nucladbd: snapshot written
+2026/12/02 01:47:14 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=81341212518/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:14 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:14 nucladbd: gRPC listening on 127.0.0.1:19932
+2026/12/02 01:47:14 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:47:15 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 31200 ids (30418 live), self-search missed 0/200
+=== RUN   TestMixedWriteKillRecovery/GOMAXPROCS=16
+2026/12/02 01:47:15 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=161136424262/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:15 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:15 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/02 01:47:15 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:47:15 nucladbd: snapshot written
+2026/12/02 01:47:15 nucladbd: snapshot written
+2026/12/02 01:47:16 nucladbd: snapshot written
+2026/12/02 01:47:16 nucladbd: snapshot written
+2026/12/02 01:47:16 nucladbd: snapshot written
+2026/12/02 01:47:17 nucladbd: snapshot written
+2026/12/02 01:47:17 nucladbd: snapshot written
+2026/12/02 01:47:17 nucladbd: snapshot written
+2026/12/02 01:47:17 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=161136424262/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:17 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:17 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/02 01:47:17 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+    recovery_test.go:119: cycle 1: verified 11232 ids (10911 live), self-search missed 0/200
+2026/12/02 01:47:18 nucladbd: snapshot written
+2026/12/02 01:47:18 nucladbd: snapshot written
+2026/12/02 01:47:18 nucladbd: snapshot written
+2026/12/02 01:47:19 nucladbd: snapshot written
+2026/12/02 01:47:19 nucladbd: snapshot written
+2026/12/02 01:47:19 nucladbd: snapshot written
+2026/12/02 01:47:20 nucladbd: snapshot written
+2026/12/02 01:47:20 nucladbd: snapshot written
+2026/12/02 01:47:20 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=161136424262/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:20 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:20 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/02 01:47:20 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:47:20 nucladbd: snapshot written
+    recovery_test.go:119: cycle 2: verified 21536 ids (20889 live), self-search missed 0/200
+2026/12/02 01:47:21 nucladbd: snapshot written
+2026/12/02 01:47:21 nucladbd: snapshot written
+2026/12/02 01:47:21 nucladbd: snapshot written
+2026/12/02 01:47:22 nucladbd: snapshot written
+2026/12/02 01:47:22 nucladbd: snapshot written
+2026/12/02 01:47:22 nucladbd: snapshot written
+2026/12/02 01:47:23 nucladbd: snapshot written
+2026/12/02 01:47:23 nucladbd: snapshot written
+2026/12/02 01:47:23 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/TestMixedWriteKillRecoveryGOMAXPROCS=161136424262/001 (dim=16, metric=l2, index=hnsw)
+2026/12/02 01:47:23 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:47:23 nucladbd: gRPC listening on 127.0.0.1:19933
+2026/12/02 01:47:23 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:47:23 nucladbd: snapshot written
+    recovery_test.go:140: cycle 3: verified 31296 ids (30481 live), self-search missed 0/200
+--- PASS: TestMixedWriteKillRecovery (38.77s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=1 (9.02s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=4 (8.80s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=8 (8.77s)
+    --- PASS: TestMixedWriteKillRecovery/GOMAXPROCS=16 (8.88s)
+PASS
+ok  	github.com/Rakshit-gen/nucladb/test/chaos	96.659s
+=== RUN   TestFullPartitionLosesQuorumThenHeals
+2026-12-02T01:45:48.049+0530 [INFO]  raft: initial configuration: index=0 servers=[]
+2026-12-02T01:45:48.049+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:52379 [Follower]" leader-address= leader-id=
+2026-12-02T01:45:48.071+0530 [INFO]  raft: initial configuration: index=0 servers=[]
+2026-12-02T01:45:48.071+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:52381 [Follower]" leader-address= leader-id=
+2026-12-02T01:45:48.161+0530 [WARN]  raft: heartbeat timeout reached, starting election: last-leader-addr= last-leader-id=
+2026-12-02T01:45:48.161+0530 [INFO]  raft: entering candidate state: node="Node at 127.0.0.1:52379 [Candidate]" term=2
+2026-12-02T01:45:48.161+0530 [DEBUG] raft: pre-voting for self: term=2 id=node-1
+2026-12-02T01:45:48.161+0530 [DEBUG] raft: asking for pre-vote: term=2 from=node-2 address=127.0.0.1:52381
+2026-12-02T01:45:48.161+0530 [DEBUG] raft: calculated votes needed: needed=2 term=2
+2026-12-02T01:45:48.161+0530 [DEBUG] raft: pre-vote received: from=node-1 term=2 tally=0
+2026-12-02T01:45:48.161+0530 [DEBUG] raft: pre-vote granted: from=node-1 term=2 tally=1
+2026-12-02T01:45:48.162+0530 [DEBUG] raft: received a requestPreVote with a newer term, grant the pre-vote
+2026-12-02T01:45:48.162+0530 [DEBUG] raft: pre-vote received: from=node-2 term=2 tally=1
+2026-12-02T01:45:48.162+0530 [DEBUG] raft: pre-vote granted: from=node-2 term=2 tally=2
+2026-12-02T01:45:48.162+0530 [INFO]  raft: pre-vote successful, starting election: term=2 tally=2 refused=0 votesNeeded=2
+2026-12-02T01:45:48.169+0530 [DEBUG] raft: voting for self: term=2 id=node-1
+2026-12-02T01:45:48.186+0530 [DEBUG] raft: asking for vote: term=2 from=node-2 address=127.0.0.1:52381
+2026-12-02T01:45:48.186+0530 [DEBUG] raft: vote granted: from=node-1 term=2 tally=1
+2026-12-02T01:45:48.186+0530 [DEBUG] raft: lost leadership because received a requestVote with a newer term
+2026-12-02T01:45:48.211+0530 [DEBUG] raft: vote granted: from=node-2 term=2 tally=2
+2026-12-02T01:45:48.211+0530 [INFO]  raft: election won: term=2 tally=2
+2026-12-02T01:45:48.211+0530 [INFO]  raft: entering leader state: leader="Node at 127.0.0.1:52379 [Leader]"
+2026-12-02T01:45:48.211+0530 [INFO]  raft: added peer, starting replication: peer=node-2
+2026-12-02T01:45:48.211+0530 [WARN]  raft: failed to get previous log: previous-index=1 last-index=0 error="log not found"
+2026-12-02T01:45:48.211+0530 [WARN]  raft: appendEntries rejected, sending older logs: peer="{Voter node-2 127.0.0.1:52381}" next=1
+2026-12-02T01:45:48.229+0530 [INFO]  raft: pipelining replication: peer="{Voter node-2 127.0.0.1:52381}"
+2026-12-02T01:45:48.309+0530 [WARN]  raft: failed to contact: server-id=node-2 time=51.738833ms
+2026-12-02T01:45:48.309+0530 [WARN]  raft: failed to contact quorum of nodes, stepping down
+2026-12-02T01:45:48.309+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:52379 [Follower]" leader-address= leader-id=
+2026-12-02T01:45:48.310+0530 [ERROR] raft: failed to heartbeat to: peer=127.0.0.1:52381 backoff time=10ms error=EOF
+2026-12-02T01:45:48.310+0530 [INFO]  raft: aborting pipeline replication: peer="{Voter node-2 127.0.0.1:52381}"
+2026-12-02T01:45:48.369+0530 [WARN]  raft: heartbeat timeout reached, starting election: last-leader-addr=127.0.0.1:52379 last-leader-id=node-1
+2026-12-02T01:45:48.369+0530 [INFO]  raft: entering candidate state: node="Node at 127.0.0.1:52381 [Candidate]" term=3
+2026-12-02T01:45:48.369+0530 [DEBUG] raft: asking for pre-vote: term=3 from=node-1 address=127.0.0.1:52379
+2026-12-02T01:45:48.369+0530 [DEBUG] raft: pre-voting for self: term=3 id=node-2
+2026-12-02T01:45:48.369+0530 [DEBUG] raft: calculated votes needed: needed=2 term=3
+2026-12-02T01:45:48.369+0530 [DEBUG] raft: pre-vote received: from=node-2 term=3 tally=0
+2026-12-02T01:45:48.369+0530 [DEBUG] raft: pre-vote granted: from=node-2 term=3 tally=1
+2026-12-02T01:45:48.369+0530 [DEBUG] raft: received a requestPreVote with a newer term, grant the pre-vote
+2026-12-02T01:45:48.369+0530 [WARN]  raft: rejecting pre-vote request since our last index is greater: candidate=127.0.0.1:52381 last-index=4 last-candidate-index=3
+2026-12-02T01:45:48.369+0530 [DEBUG] raft: pre-vote received: from=node-1 term=3 tally=1
+2026-12-02T01:45:48.369+0530 [DEBUG] raft: pre-vote denied: from=node-1 term=3 tally=1
+2026-12-02T01:45:48.499+0530 [WARN]  raft: heartbeat timeout reached, starting election: last-leader-addr= last-leader-id=
+2026-12-02T01:45:48.499+0530 [INFO]  raft: entering candidate state: node="Node at 127.0.0.1:52379 [Candidate]" term=3
+2026-12-02T01:45:48.499+0530 [DEBUG] raft: pre-voting for self: term=3 id=node-1
+2026-12-02T01:45:48.499+0530 [DEBUG] raft: asking for pre-vote: term=3 from=node-2 address=127.0.0.1:52381
+2026-12-02T01:45:48.499+0530 [DEBUG] raft: calculated votes needed: needed=2 term=3
+2026-12-02T01:45:48.499+0530 [DEBUG] raft: pre-vote received: from=node-1 term=3 tally=0
+2026-12-02T01:45:48.499+0530 [DEBUG] raft: pre-vote granted: from=node-1 term=3 tally=1
+2026-12-02T01:45:48.499+0530 [DEBUG] raft: received a requestPreVote with a newer term, grant the pre-vote
+2026-12-02T01:45:48.500+0530 [DEBUG] raft: pre-vote received: from=node-2 term=3 tally=1
+2026-12-02T01:45:48.500+0530 [DEBUG] raft: pre-vote granted: from=node-2 term=3 tally=2
+2026-12-02T01:45:48.500+0530 [INFO]  raft: pre-vote successful, starting election: term=3 tally=2 refused=0 votesNeeded=2
+2026-12-02T01:45:48.507+0530 [DEBUG] raft: voting for self: term=3 id=node-1
+2026-12-02T01:45:48.522+0530 [DEBUG] raft: asking for vote: term=3 from=node-2 address=127.0.0.1:52381
+2026-12-02T01:45:48.523+0530 [DEBUG] raft: vote granted: from=node-1 term=3 tally=1
+2026-12-02T01:45:48.523+0530 [DEBUG] raft: lost leadership because received a requestVote with a newer term
+2026-12-02T01:45:48.547+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:52381 [Follower]" leader-address= leader-id=
+2026-12-02T01:45:48.547+0530 [DEBUG] raft: vote granted: from=node-2 term=3 tally=2
+2026-12-02T01:45:48.547+0530 [INFO]  raft: election won: term=3 tally=2
+2026-12-02T01:45:48.547+0530 [INFO]  raft: entering leader state: leader="Node at 127.0.0.1:52379 [Leader]"
+2026-12-02T01:45:48.547+0530 [INFO]  raft: added peer, starting replication: peer=node-2
+2026-12-02T01:45:48.547+0530 [WARN]  raft: failed to get previous log: previous-index=4 last-index=3 error="log not found"
+2026-12-02T01:45:48.547+0530 [WARN]  raft: appendEntries rejected, sending older logs: peer="{Voter node-2 127.0.0.1:52381}" next=4
+2026-12-02T01:45:48.564+0530 [INFO]  raft: pipelining replication: peer="{Voter node-2 127.0.0.1:52381}"
+2026-12-02T01:45:48.587+0530 [INFO]  raft: aborting pipeline replication: peer="{Voter node-2 127.0.0.1:52381}"
+--- PASS: TestFullPartitionLosesQuorumThenHeals (0.58s)
+=== RUN   TestFullPartitionLosesQuorumThenHeals
+2026-12-02T01:45:48.627+0530 [INFO]  raft: initial configuration: index=0 servers=[]
+2026-12-02T01:45:48.627+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:52396 [Follower]" leader-address= leader-id=
+2026-12-02T01:45:48.649+0530 [INFO]  raft: initial configuration: index=0 servers=[]
+2026-12-02T01:45:48.649+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:52398 [Follower]" leader-address= leader-id=
+2026-12-02T01:45:48.745+0530 [WARN]  raft: heartbeat timeout reached, starting election: last-leader-addr= last-leader-id=
+2026-12-02T01:45:48.745+0530 [INFO]  raft: entering candidate state: node="Node at 127.0.0.1:52396 [Candidate]" term=2
+2026-12-02T01:45:48.745+0530 [DEBUG] raft: pre-voting for self: term=2 id=node-1
+2026-12-02T01:45:48.745+0530 [DEBUG] raft: asking for pre-vote: term=2 from=node-2 address=127.0.0.1:52398
+2026-12-02T01:45:48.745+0530 [DEBUG] raft: calculated votes needed: needed=2 term=2
+2026-12-02T01:45:48.745+0530 [DEBUG] raft: pre-vote received: from=node-1 term=2 tally=0
+2026-12-02T01:45:48.745+0530 [DEBUG] raft: pre-vote granted: from=node-1 term=2 tally=1
+2026-12-02T01:45:48.745+0530 [DEBUG] raft: received a requestPreVote with a newer term, grant the pre-vote
+2026-12-02T01:45:48.746+0530 [DEBUG] raft: pre-vote received: from=node-2 term=2 tally=1
+2026-12-02T01:45:48.746+0530 [DEBUG] raft: pre-vote granted: from=node-2 term=2 tally=2
+2026-12-02T01:45:48.746+0530 [INFO]  raft: pre-vote successful, starting election: term=2 tally=2 refused=0 votesNeeded=2
+2026-12-02T01:45:48.753+0530 [DEBUG] raft: voting for self: term=2 id=node-1
+2026-12-02T01:45:48.768+0530 [DEBUG] raft: asking for vote: term=2 from=node-2 address=127.0.0.1:52398
+2026-12-02T01:45:48.768+0530 [DEBUG] raft: vote granted: from=node-1 term=2 tally=1
+2026-12-02T01:45:48.769+0530 [DEBUG] raft: lost leadership because received a requestVote with a newer term
+2026-12-02T01:45:48.793+0530 [DEBUG] raft: vote granted: from=node-2 term=2 tally=2
+2026-12-02T01:45:48.793+0530 [INFO]  raft: election won: term=2 tally=2
+2026-12-02T01:45:48.793+0530 [INFO]  raft: entering leader state: leader="Node at 127.0.0.1:52396 [Leader]"
+2026-12-02T01:45:48.793+0530 [INFO]  raft: added peer, starting replication: peer=node-2
+2026-12-02T01:45:48.794+0530 [WARN]  raft: failed to get previous log: previous-index=1 last-index=0 error="log not found"
+2026-12-02T01:45:48.794+0530 [WARN]  raft: appendEntries rejected, sending older logs: peer="{Voter node-2 127.0.0.1:52398}" next=1
+2026-12-02T01:45:48.811+0530 [INFO]  raft: pipelining replication: peer="{Voter node-2 127.0.0.1:52398}"
+2026-12-02T01:45:48.884+0530 [WARN]  raft: failed to contact: server-id=node-2 time=51.048041ms
+2026-12-02T01:45:48.884+0530 [WARN]  raft: failed to contact quorum of nodes, stepping down
+2026-12-02T01:45:48.884+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:52396 [Follower]" leader-address= leader-id=
+2026-12-02T01:45:48.885+0530 [ERROR] raft: failed to heartbeat to: peer=127.0.0.1:52398 backoff time=10ms error=EOF
+2026-12-02T01:45:48.885+0530 [INFO]  raft: aborting pipeline replication: peer="{Voter node-2 127.0.0.1:52398}"
+2026-12-02T01:45:48.934+0530 [WARN]  raft: heartbeat timeout reached, starting election: last-leader-addr=127.0.0.1:52396 last-leader-id=node-1
+2026-12-02T01:45:48.934+0530 [INFO]  raft: entering candidate state: node="Node at 127.0.0.1:52398 [Candidate]" term=3
+2026-12-02T01:45:48.934+0530 [DEBUG] raft: asking for pre-vote: term=3 from=node-1 address=127.0.0.1:52396
+2026-12-02T01:45:48.934+0530 [DEBUG] raft: pre-voting for self: term=3 id=node-2
+2026-12-02T01:45:48.934+0530 [DEBUG] raft: calculated votes needed: needed=2 term=3
+2026-12-02T01:45:48.934+0530 [DEBUG] raft: pre-vote received: from=node-2 term=3 tally=0
+2026-12-02T01:45:48.934+0530 [DEBUG] raft: pre-vote granted: from=node-2 term=3 tally=1
+2026-12-02T01:45:48.935+0530 [DEBUG] raft: received a requestPreVote with a newer term, grant the pre-vote
+2026-12-02T01:45:48.935+0530 [WARN]  raft: rejecting pre-vote request since our last index is greater: candidate=127.0.0.1:52398 last-index=4 last-candidate-index=3
+2026-12-02T01:45:48.935+0530 [DEBUG] raft: pre-vote received: from=node-1 term=3 tally=1
+2026-12-02T01:45:48.935+0530 [DEBUG] raft: pre-vote denied: from=node-1 term=3 tally=1
+2026-12-02T01:45:49.053+0530 [WARN]  raft: heartbeat timeout reached, starting election: last-leader-addr= last-leader-id=
+2026-12-02T01:45:49.053+0530 [INFO]  raft: entering candidate state: node="Node at 127.0.0.1:52396 [Candidate]" term=3
+2026-12-02T01:45:49.053+0530 [DEBUG] raft: pre-voting for self: term=3 id=node-1
+2026-12-02T01:45:49.053+0530 [DEBUG] raft: asking for pre-vote: term=3 from=node-2 address=127.0.0.1:52398
+2026-12-02T01:45:49.053+0530 [DEBUG] raft: calculated votes needed: needed=2 term=3
+2026-12-02T01:45:49.053+0530 [DEBUG] raft: pre-vote received: from=node-1 term=3 tally=0
+2026-12-02T01:45:49.053+0530 [DEBUG] raft: pre-vote granted: from=node-1 term=3 tally=1
+2026-12-02T01:45:49.054+0530 [DEBUG] raft: received a requestPreVote with a newer term, grant the pre-vote
+2026-12-02T01:45:49.054+0530 [DEBUG] raft: pre-vote received: from=node-2 term=3 tally=1
+2026-12-02T01:45:49.054+0530 [DEBUG] raft: pre-vote granted: from=node-2 term=3 tally=2
+2026-12-02T01:45:49.054+0530 [INFO]  raft: pre-vote successful, starting election: term=3 tally=2 refused=0 votesNeeded=2
+2026-12-02T01:45:49.060+0530 [DEBUG] raft: voting for self: term=3 id=node-1
+2026-12-02T01:45:49.068+0530 [WARN]  raft: Election timeout reached, restarting election
+2026-12-02T01:45:49.068+0530 [INFO]  raft: entering candidate state: node="Node at 127.0.0.1:52398 [Candidate]" term=3
+2026-12-02T01:45:49.068+0530 [DEBUG] raft: asking for pre-vote: term=3 from=node-1 address=127.0.0.1:52396
+2026-12-02T01:45:49.068+0530 [DEBUG] raft: pre-voting for self: term=3 id=node-2
+2026-12-02T01:45:49.068+0530 [DEBUG] raft: calculated votes needed: needed=2 term=3
+2026-12-02T01:45:49.068+0530 [DEBUG] raft: pre-vote received: from=node-2 term=3 tally=0
+2026-12-02T01:45:49.068+0530 [DEBUG] raft: pre-vote granted: from=node-2 term=3 tally=1
+2026-12-02T01:45:49.074+0530 [DEBUG] raft: asking for vote: term=3 from=node-2 address=127.0.0.1:52398
+2026-12-02T01:45:49.074+0530 [DEBUG] raft: vote granted: from=node-1 term=3 tally=1
+2026-12-02T01:45:49.075+0530 [WARN]  raft: rejecting pre-vote request since our last index is greater: candidate=127.0.0.1:52398 last-index=4 last-candidate-index=3
+2026-12-02T01:45:49.075+0530 [DEBUG] raft: pre-vote received: from=node-1 term=3 tally=1
+2026-12-02T01:45:49.075+0530 [DEBUG] raft: pre-vote denied: from=node-1 term=3 tally=1
+2026-12-02T01:45:49.075+0530 [DEBUG] raft: lost leadership because received a requestVote with a newer term
+2026-12-02T01:45:49.096+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:52398 [Follower]" leader-address= leader-id=
+2026-12-02T01:45:49.097+0530 [DEBUG] raft: vote granted: from=node-2 term=3 tally=2
+2026-12-02T01:45:49.097+0530 [INFO]  raft: election won: term=3 tally=2
+2026-12-02T01:45:49.097+0530 [INFO]  raft: entering leader state: leader="Node at 127.0.0.1:52396 [Leader]"
+2026-12-02T01:45:49.097+0530 [INFO]  raft: added peer, starting replication: peer=node-2
+2026-12-02T01:45:49.097+0530 [WARN]  raft: failed to get previous log: previous-index=4 last-index=3 error="log not found"
+2026-12-02T01:45:49.097+0530 [WARN]  raft: appendEntries rejected, sending older logs: peer="{Voter node-2 127.0.0.1:52398}" next=4
+2026-12-02T01:45:49.113+0530 [INFO]  raft: pipelining replication: peer="{Voter node-2 127.0.0.1:52398}"
+2026-12-02T01:45:49.139+0530 [INFO]  raft: aborting pipeline replication: peer="{Voter node-2 127.0.0.1:52398}"
+--- PASS: TestFullPartitionLosesQuorumThenHeals (0.55s)
+PASS
+ok  	github.com/Rakshit-gen/nucladb/test/chaos/network	1.701s
