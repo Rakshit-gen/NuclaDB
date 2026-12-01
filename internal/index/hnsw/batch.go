@@ -167,6 +167,12 @@ func (g *Graph) insertChunk(ids []uint64, vectors [][]float32, workers int) {
 			}
 		}
 	}
+	// addLinks may need a layer its target lacks (a graph restored from an
+	// older snapshot can list a node above its top layer). Adding it writes
+	// g.upper, which the workers below read, so do it here, serially.
+	for _, gr := range groups {
+		g.growUpper(gr.to, gr.l)
+	}
 	parallel(len(groups), workers, func(i int) {
 		gr := groups[i]
 		g.addLinks(gr.to, gr.from, gr.l, g.maxLinks(gr.l))
@@ -180,7 +186,7 @@ func (g *Graph) insertChunk(ids []uint64, vectors [][]float32, workers int) {
 			g.maxLevel = nd.level
 			g.entryPoint = slot
 		case len(g.links(slot, 0)) == 0:
-			g.entryPoint = slot // same reason as in insertLocked
+			g.setEntry(slot) // same reason as in insertLocked
 		}
 	}
 }
