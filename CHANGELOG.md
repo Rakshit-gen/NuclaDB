@@ -6,6 +6,13 @@ release is on its GitHub release page.
 
 ## Unreleased
 
+- Fix a crash (`fatal error: concurrent map read and map write` in the HNSW graph) during parallel batch inserts, which WAL replay uses on restart. A node could land below layers other nodes still linked it on, after an upsert or after every reachable node was deleted. The next parallel batch then grew the shared upper-layer map from several goroutines. Upserts now keep a node's layers, a new entry point reaches the top layer, and the batch linker grows any missing layer before its parallel step. Graphs restored from v1.0.0 snapshots are repaired the same way.
+- Add a SIGKILL recovery test with concurrent inserts, upserts, deletes, metadata updates and snapshots at GOMAXPROCS 1, 4, 8 and 16. It checks every acknowledged vector, id and metadata value after each restart. `NUCLADB_CHAOS_RACE=1` runs the daemon under the race detector.
+- Search for a group commit's new vectors in parallel from 4 inserts up, down from 2×GOMAXPROCS. The graph step of a small group had taken longer than its fsync. Durable single-vector inserts rose 23% at 8 concurrent clients and 52% at 32 on an M4, with recall unchanged.
+- Cluster reads of one shard no longer run one at a time. Reads still never overlap a local write that is waiting for its replica. Concurrent reads and writes of a shard share one leadership check with the Raft leader. Each request is still answered by a check that started after it arrived.
+- Leadership checks and replica-progress queries between cluster nodes reuse connections. A busy node had opened one per check and ran out of local ports, failing reads with `can't assign requested address`. Calls that change state still use a new connection each time.
+- A local search that finds every slot of its tenant taken waits up to one second for one instead of failing at once. A cluster node runs one search per shard it holds, so 16 to 32 concurrent clients had been getting `too many concurrent searches` errors.
+
 ## 1.0.0 (2026-11-30)
 
 - Roll back published checkpoint directories if a later directory publication or sync fails.
