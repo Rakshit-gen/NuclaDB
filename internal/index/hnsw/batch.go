@@ -13,6 +13,13 @@ import (
 // chunk keeps that scan cheap.
 const maxBatchChunk = 128
 
+// minParallelChunk is the smallest chunk worth searching in parallel. A
+// group commit of a few concurrent inserts is that small, and inserting
+// them one at a time made the graph step longer than the fsync it
+// follows (4.5 ms against 3.2 ms per group at 32 clients). It was
+// 2*GOMAXPROCS (20 on 10 cores) in v1.0.0.
+const minParallelChunk = 4
+
 // InsertBatch inserts vectors[i] under ids[i], in order, using every core.
 // It gives the same result as calling Insert for each pair in order, up to
 // which neighbors get picked.
@@ -45,7 +52,7 @@ func (g *Graph) InsertBatch(ids []uint64, vectors [][]float32) error {
 		// chunk-mate scan instead of the graph search, so grow chunks with
 		// the graph.
 		size := min(maxBatchChunk, len(g.ids)/8, len(ids)-i)
-		if g.cfg.PQ || workers == 1 || size < 2*workers || !g.freshIDs(ids[i:i+size]) {
+		if g.cfg.PQ || workers == 1 || size < minParallelChunk || !g.freshIDs(ids[i:i+size]) {
 			g.insertLocked(ids[i], g.prep(vectors[i]))
 			i++
 			continue
