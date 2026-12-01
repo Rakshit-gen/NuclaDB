@@ -11,3 +11,7 @@ __pycache__/
 /clients/python/build/
 /dist/
 *.test
+
+# TLC output
+spec/tla/ShardLease_TTrace_*
+spec/tla/states/

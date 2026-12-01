@@ -33,6 +33,17 @@ jobs:
       - name: benchmarks run
         run: go test -run '^$' -bench . -benchtime=1x ./internal/engine
 
+  tla:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch TLC v1.7.4, pinned by checksum
+        run: |
+          curl -sfL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  /tmp/tla2tools.jar" | sha256sum -c
+      - name: Model-check ShardLease
+        run: TLA2TOOLS=/tmp/tla2tools.jar spec/tla/check.sh
+
   python:
     strategy:
       fail-fast: false
