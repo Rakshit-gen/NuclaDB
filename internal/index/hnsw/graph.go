@@ -708,6 +708,10 @@ func (g *Graph) greedyClosest(entry uint32, entryDist float32, query []float32, 
 // the clear on wraparound comes once every 65,535 searches.
 type visitedSet struct {
 	marks []uint16
+	// buf owns marks' memory: an anonymous mmap, unmapped by a cleanup once
+	// buf is unreachable, so the marks (2.5 bytes per vector each, one set
+	// per concurrent search) stay off the Go heap and out of its GC goal.
+	buf   *marksBuf
 	gen   uint16
 	fresh []uint32 // scratch for searchLayer's per-node neighbor batch
 	// searchLayer's heaps, kept so their backing arrays are reused instead
@@ -717,9 +721,20 @@ type visitedSet struct {
 	sink     float32 // keeps the prefetch reads from being optimized away
 }
 
+type marksBuf struct{ b []byte }
+
+func newMarks(n int) (*marksBuf, []uint16) {
+	b, mapped := mapBlock(2 * n)
+	buf := &marksBuf{b}
+	if mapped {
+		runtime.AddCleanup(buf, unmapBlock, b)
+	}
+	return buf, unsafe.Slice((*uint16)(unsafe.Pointer(&b[0])), n)
+}
+
 func (v *visitedSet) reset(n int) {
 	if len(v.marks) < n {
-		v.marks = make([]uint16, n+n/4)
+		v.buf, v.marks = newMarks(n + n/4)
 		v.gen = 0
 	}
 	v.gen++
@@ -771,8 +786,23 @@ func (g *Graph) searchLayer(query []float32, entry uint32, ef, l int) []candidat
 // The search still walks through every node, so matches reachable only
 // through non-matching ones are found.
 func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry uint32, ef, l int, accept func(uint64) bool) ([]candidate, error) {
-	visited := g.getVisited()
+	visited, err := g.walkLayer(ctx, query, entry, ef, l, accept)
 	defer g.putVisited(visited)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]candidate, visited.results.Len())
+	for i := len(out) - 1; i >= 0; i-- {
+		out[i] = visited.results.pop()
+	}
+	return out, nil
+}
+
+// walkLayer is searchLayerContext leaving its results in the returned
+// set's results heap, so a caller can read them without copying. The
+// caller must put the set back (putVisited), also on error.
+func (g *Graph) walkLayer(ctx context.Context, query []float32, entry uint32, ef, l int, accept func(uint64) bool) (*visitedSet, error) {
+	visited := g.getVisited()
 	visited.reset(len(g.ids))
 	visited.visit(entry)
 	entryDist := g.dist(query, g.vec(entry))
@@ -789,7 +819,7 @@ func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry u
 
 	for frontier.Len() > 0 {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return visited, err
 		}
 		c := frontier.pop()
 		if results.Len() >= ef && c.dist > (*results)[0].dist {
@@ -829,12 +859,7 @@ func (g *Graph) searchLayerContext(ctx context.Context, query []float32, entry u
 			}
 		}
 	}
-
-	out := make([]candidate, results.Len())
-	for i := len(out) - 1; i >= 0; i-- {
-		out[i] = results.pop()
-	}
-	return out, nil
+	return visited, nil
 }
 
 // keep reports whether slot belongs in search results: it's live and,
@@ -1110,15 +1135,20 @@ func (g *Graph) SearchFilterContext(ctx context.Context, query []float32, topK, 
 		entry, curDist = g.greedyClosest(entry, curDist, query, l)
 	}
 
-	candidates, err := g.searchLayerContext(ctx, query, entry, ef, 0, accept)
+	visited, err := g.walkLayer(ctx, query, entry, ef, 0, accept)
+	defer g.putVisited(visited)
 	if err != nil {
 		return nil, err
 	}
-	if len(candidates) > topK {
-		candidates = candidates[:topK]
+	// The results heap pops farthest first: drop all but the topK
+	// closest, then fill the answer from the back.
+	results := &visited.results
+	for results.Len() > topK {
+		results.pop()
 	}
-	out := make([]SearchResult, len(candidates))
-	for i, c := range candidates {
+	out := make([]SearchResult, results.Len())
+	for i := len(out) - 1; i >= 0; i-- {
+		c := results.pop()
 		out[i] = SearchResult{ID: g.ids[c.id], Distance: c.dist}
 	}
 	return out, nil

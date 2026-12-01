@@ -1,0 +1,127 @@
+2026/12/02 01:43:08 compare-cluster: loaded 10000 base vectors, 100 queries, dim=128
+2026/12/02 01:43:08 compare-cluster: starting single-node nucladbd...
+2026/12/02 01:43:08 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/nucladb-bench-single-3419289137 (dim=128, metric=l2, index=hnsw)
+2026/12/02 01:43:08 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:43:08 nucladbd: gRPC listening on 127.0.0.1:19250
+2026/12/02 01:43:08 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:43:09 compare-cluster: benchmarking single-node NuclaDB...
+2026/12/02 01:43:10 compare-cluster: starting a 3-node nucladbd cluster...
+2026/12/02 01:43:10 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/nucladb-bench-cluster-2063482774/n0 (dim=128, metric=l2, index=hnsw)
+2026/12/02 01:43:10 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:43:10 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/nucladb-bench-cluster-2063482774/n1 (dim=128, metric=l2, index=hnsw)
+2026/12/02 01:43:10 nucladbd: no -api-keys file, so every request is allowed
+2026/12/02 01:43:10 nucladbd: opened /var/folders/_t/3sjw676x46x9xk0r_30h7q9r0000gn/T/nucladb-bench-cluster-2063482774/n2 (dim=128, metric=l2, index=hnsw)
+2026/12/02 01:43:10 nucladbd: no -api-keys file, so every request is allowed
+2026-12-02T01:43:10.548+0530 [INFO]  raft: initial configuration: index=0 servers=[]
+2026-12-02T01:43:10.551+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:19300 [Follower]" leader-address= leader-id=
+2026-12-02T01:43:10.551+0530 [INFO]  raft: initial configuration: index=0 servers=[]
+2026-12-02T01:43:10.552+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:19301 [Follower]" leader-address= leader-id=
+2026-12-02T01:43:10.563+0530 [INFO]  raft: initial configuration: index=0 servers=[]
+2026-12-02T01:43:10.566+0530 [INFO]  raft: entering follower state: follower="Node at 127.0.0.1:19302 [Follower]" leader-address= leader-id=
+2026/12/02 01:43:10 nucladbd: cluster node n1, 4 shards, replication factor 2, writes confirmed by the replica, tls false
+2026/12/02 01:43:10 member: shard 0: leader , replicas []
+2026/12/02 01:43:10 nucladbd: cluster node n0, 4 shards, replication factor 2, writes confirmed by the replica, tls false
+2026/12/02 01:43:10 member: shard 1: leader , replicas []
+2026/12/02 01:43:10 member: shard 2: leader , replicas []
+2026/12/02 01:43:10 member: shard 3: leader , replicas []
+2026/12/02 01:43:10 nucladbd: gRPC listening on 127.0.0.1:19401
+2026/12/02 01:43:10 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:43:10 member: shard 0: leader , replicas []
+2026/12/02 01:43:10 nucladbd: gRPC listening on 127.0.0.1:19400
+2026/12/02 01:43:10 member: shard 1: leader , replicas []
+2026/12/02 01:43:10 member: shard 2: leader , replicas []
+2026/12/02 01:43:10 member: shard 3: leader , replicas []
+2026/12/02 01:43:10 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026/12/02 01:43:10 nucladbd: cluster node n2, 4 shards, replication factor 2, writes confirmed by the replica, tls false
+2026/12/02 01:43:10 member: shard 0: leader , replicas []
+2026/12/02 01:43:10 member: shard 1: leader , replicas []
+2026/12/02 01:43:10 member: shard 2: leader , replicas []
+2026/12/02 01:43:10 member: shard 3: leader , replicas []
+2026/12/02 01:43:10 nucladbd: gRPC listening on 127.0.0.1:19402
+2026/12/02 01:43:10 nucladbd: REST listening on 127.0.0.1:0 (/metrics for Prometheus)
+2026-12-02T01:43:11.911+0530 [WARN]  raft: heartbeat timeout reached, starting election: last-leader-addr= last-leader-id=
+2026-12-02T01:43:11.911+0530 [INFO]  raft: entering candidate state: node="Node at 127.0.0.1:19302 [Candidate]" term=2
+2026-12-02T01:43:11.911+0530 [DEBUG] raft: asking for pre-vote: term=2 from=n0 address=127.0.0.1:19300
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: asking for pre-vote: term=2 from=n1 address=127.0.0.1:19301
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: pre-voting for self: term=2 id=n2
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: calculated votes needed: needed=2 term=2
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: pre-vote received: from=n2 term=2 tally=0
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: pre-vote granted: from=n2 term=2 tally=1
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: received a requestPreVote with a newer term, grant the pre-vote
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: received a requestPreVote with a newer term, grant the pre-vote
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: pre-vote received: from=n1 term=2 tally=1
+2026-12-02T01:43:11.912+0530 [DEBUG] raft: pre-vote granted: from=n1 term=2 tally=2
+2026-12-02T01:43:11.912+0530 [INFO]  raft: pre-vote successful, starting election: term=2 tally=2 refused=0 votesNeeded=2
+2026-12-02T01:43:11.920+0530 [DEBUG] raft: asking for vote: term=2 from=n0 address=127.0.0.1:19300
+2026-12-02T01:43:11.920+0530 [DEBUG] raft: asking for vote: term=2 from=n1 address=127.0.0.1:19301
+2026-12-02T01:43:11.920+0530 [DEBUG] raft: voting for self: term=2 id=n2
+2026-12-02T01:43:11.920+0530 [DEBUG] raft: lost leadership because received a requestVote with a newer term
+2026-12-02T01:43:11.920+0530 [DEBUG] raft: lost leadership because received a requestVote with a newer term
+2026-12-02T01:43:11.944+0530 [DEBUG] raft: vote granted: from=n2 term=2 tally=1
+2026-12-02T01:43:11.963+0530 [DEBUG] raft: vote granted: from=n1 term=2 tally=2
+2026-12-02T01:43:11.963+0530 [INFO]  raft: election won: term=2 tally=2
+2026-12-02T01:43:11.963+0530 [INFO]  raft: entering leader state: leader="Node at 127.0.0.1:19302 [Leader]"
+2026-12-02T01:43:11.963+0530 [INFO]  raft: added peer, starting replication: peer=n0
+2026-12-02T01:43:11.963+0530 [INFO]  raft: added peer, starting replication: peer=n1
+2026-12-02T01:43:11.964+0530 [INFO]  raft: pipelining replication: peer="{Voter n1 127.0.0.1:19301}"
+2026-12-02T01:43:11.969+0530 [INFO]  raft: pipelining replication: peer="{Voter n0 127.0.0.1:19300}"
+2026/12/02 01:43:12 member: shard 0: leader n0, replicas []
+2026/12/02 01:43:12 member: shard 0: leader n0, replicas []
+2026/12/02 01:43:12 member: shard 0: leader n0, replicas []
+2026/12/02 01:43:12 member: shard 0: leader n0, replicas [n1]
+2026/12/02 01:43:12 member: shard 0: leader n0, replicas [n1]
+2026/12/02 01:43:12 member: shard 1: leader n2, replicas []
+2026/12/02 01:43:12 member: shard 0: leader n0, replicas [n1]
+2026/12/02 01:43:12 member: shard 1: leader n2, replicas []
+2026/12/02 01:43:12 member: shard 1: leader n2, replicas [n0]
+2026/12/02 01:43:12 member: shard 1: leader n2, replicas []
+2026/12/02 01:43:12 member: shard 1: leader n2, replicas [n0]
+2026/12/02 01:43:12 member: shard 2: leader n2, replicas []
+2026/12/02 01:43:12 member: shard 1: leader n2, replicas [n0]
+2026/12/02 01:43:12 member: shard-0 in step with 127.0.0.1:19500 at seq 0 after 18ms
+2026/12/02 01:43:12 member: shard 2: leader n2, replicas []
+2026/12/02 01:43:12 member: shard 2: leader n2, replicas [n0]
+2026/12/02 01:43:13 member: shard 2: leader n2, replicas [n0]
+2026/12/02 01:43:13 member: shard 2: leader n2, replicas [n0]
+2026/12/02 01:43:13 member: shard 3: leader n0, replicas []
+2026/12/02 01:43:13 member: shard-1 in step with 127.0.0.1:19502 at seq 0 after 8ms
+2026/12/02 01:43:13 member: shard 3: leader n0, replicas []
+2026/12/02 01:43:13 member: shard 3: leader n0, replicas [n2]
+2026/12/02 01:43:13 member: shard 3: leader n0, replicas []
+2026/12/02 01:43:13 member: shard-3 in step with 127.0.0.1:19500 at seq 0 after 8ms
+2026/12/02 01:43:13 member: shard-2 in step with 127.0.0.1:19502 at seq 0 after 0s
+2026/12/02 01:43:13 member: shard 3: leader n0, replicas [n2]
+2026/12/02 01:43:13 member: shard 3: leader n0, replicas [n2]
+2026/12/02 01:43:13 compare-cluster: benchmarking NuclaDB cluster...
+cluster concurrent ef=50 clients=1: 1070 QPS, p50 879µs, p99 1.877ms, errors 0
+cluster concurrent ef=50 clients=8: 1897 QPS, p50 3.462ms, p99 14.75ms, errors 0
+cluster concurrent ef=50 clients=32: 3031 QPS, p50 9.033ms, p99 30.297ms, errors 0
+2026/12/02 01:43:31 member: following shard-3 at 127.0.0.1:19500: EOF
+2026/12/02 01:43:31 member: following shard-0 at 127.0.0.1:19500: EOF
+
+=== NuclaDB ===
+build: 10000 vectors, dim=128, 367.568083ms, RSS after build: 40.2 MB
+ef     recall@10    QPS median (min-max)     p50 / p95              RSS (MB)  
+10     0.9290       8849 (6803-9472)         0.11 / 0.18 ms         40.4      
+20     0.9770       8141 (7757-8701)         0.11 / 0.22 ms         40.4      
+50     0.9960       6602 (5722-6994)         0.13 / 0.29 ms         40.5      
+100    0.9980       5439 (5116-6038)         0.17 / 0.26 ms         40.5      
+200    1.0000       4356 (3785-4424)         0.23 / 0.32 ms         40.5      
+
+=== NuclaDB cluster (3 nodes, 4 shards, rf 2, ack replica) ===
+build: 10000 vectors, dim=128, 1.611084416s, RSS after build: 138.8 MB
+ef     recall@10    QPS median (min-max)     p50 / p95              RSS (MB)  
+10     0.9720       1893 (1789-1963)         0.50 / 0.78 ms         140.6     
+20     0.9950       1820 (1786-1895)         0.51 / 0.81 ms         141.2     
+50     1.0000       1306 (1163-1472)         0.73 / 1.15 ms         141.3     
+100    1.0000       1072 (878-1091)          0.93 / 1.47 ms         141.3     
+200    1.0000       895 (857-944)            1.05 / 1.62 ms         141.7     
+
+=== NuclaDB vs NuclaDB cluster (3 nodes, 4 shards, rf 2, ack replica) (recall@10) ===
+ef     NuclaDB recall NuclaDB cluster (3 nodes, 4 shards, rf 2, ack replica) recall NuclaDB QPS  NuclaDB cluster (3 nodes, 4 shards, rf 2, ack replica) QPS
+10     0.9290       0.9720       8849         1893        
+20     0.9770       0.9950       8141         1820        
+50     0.9960       1.0000       6602         1306        
+100    0.9980       1.0000       5439         1072        
+200    1.0000       1.0000       4356         895         
+2026/12/02 01:43:31 compare-cluster: wrote cc-main.md

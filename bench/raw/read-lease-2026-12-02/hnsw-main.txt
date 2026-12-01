@@ -1,0 +1,12 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/Rakshit-gen/nucladb/internal/index/hnsw
+cpu: Apple M4
+BenchmarkSearch-10             	  126693	     19602 ns/op	    1057 B/op	       2 allocs/op
+BenchmarkSearch-10             	  148521	     13961 ns/op	    1057 B/op	       2 allocs/op
+BenchmarkSearch-10             	  150360	     13388 ns/op	    1057 B/op	       2 allocs/op
+BenchmarkSearch-10             	  143008	     12559 ns/op	    1057 B/op	       2 allocs/op
+BenchmarkSearch-10             	  145980	     13474 ns/op	    1057 B/op	       2 allocs/op
+BenchmarkSearch-10             	  148730	     14027 ns/op	    1057 B/op	       2 allocs/op
+PASS
+ok  	github.com/Rakshit-gen/nucladb/internal/index/hnsw	30.114s

@@ -142,7 +142,7 @@ func (m *Member) leaderLoop(ctx context.Context) {
 	tick := time.NewTicker(m.interval)
 	defer tick.Stop()
 	for {
-		if m.node.IsLeader() {
+		if m.node.IsLeader() && !m.holdConverge.Load() {
 			if err := m.converge(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("member: arranging shards: %v", err)
 			}
