@@ -237,6 +237,13 @@ int8 quantization is faster than NuclaDB's `sq8` at high `ef`. The
 [full results](docs/benchmarks.md) cover both indexes, memory, build
 times, concurrent load and the settings used to keep the comparison fair.
 
+A 3-node cluster on separate Google Cloud VMs (4 vCPU each, TLS, writes
+wait for a replica) confirmed 846 writes/s with 12 writers and 1,707/s
+with 48, and served 3,256 searches/s at 32 clients on the
+`experiment/perf-targets` branch, against 755/s, 1,268/s and 2,195/s on
+`main`. A node killed mid-write lost no acknowledged write.
+[Details](bench/results-perf-targets.md).
+
 ## Documentation
 
 - [CLI reference](docs/cli.md)
@@ -259,9 +266,9 @@ data is reset on restart.
 Single-server deployments are stable and covered by unit, crash-recovery
 and race-detector tests on every change. Known limitations:
 
-- Cluster mode has been tested with multiple server processes on one
-  machine, not yet across separate machines. The shard count is fixed
-  when a cluster is created.
+- Cluster mode has been tested on one machine and on 3 separate cloud
+  VMs, but not yet in long-running production use. The shard count is
+  fixed when a cluster is created.
 - The `pq` index searches 5 to 11 times slower than the default index;
   `sq8` is the recommended way to reduce memory.
 

@@ -16,7 +16,7 @@ the measured numbers behind it.
 | [Works from any language](api.md) | gRPC, REST, a CLI, and Python, TypeScript and Go clients | Yes |
 | [Memory for AI agents](mcp.md) | Lets Claude and other agents save and search notes | Yes, as a separate client |
 | [Compression](compression.md) | Searches small codes instead of full vectors | Yes: `-index sq8`, half the memory at 1M at the same speed; `-index pq`, slower searches |
-| [Multiple machines](cluster.md) | Splits one collection across several servers | Yes, over mutual TLS; tested on one machine so far |
+| [Multiple machines](cluster.md) | Splits one collection across several servers | Yes, over mutual TLS; tested on 3 cloud VMs |
 
 ## Where the numbers come from
 
