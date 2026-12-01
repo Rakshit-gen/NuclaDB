@@ -1,0 +1,96 @@
+== nucladbd-main round 1
+loaded 20000 vectors of 128 numbers in 4.7s: 4249 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.965, 625 QPS, p50 1.5ms, p95 2.05ms, p99 2.88ms
+filter=true 2000 searches, 32 clients: recall@10 0.965, 1985 QPS, p50 14.51ms, p95 29.23ms, p99 35.24ms
+filter=false 2000 searches, 1 clients: recall@10 0.965, 642 QPS, p50 1.46ms, p95 2.03ms, p99 2.7ms
+filter=false 2000 searches, 32 clients: recall@10 0.965, 2113 QPS, p50 14.07ms, p95 27.76ms, p99 35.26ms
+confirmed 15104 writes in 20s (755/s), 0 retried attempts, 0 gave up; longest pause between confirmations 18ms; latency p50 15.29ms, p95 24.56ms, p99 29.88ms, max 41.97ms
+confirmed 24779 writes in 20s (1239/s), 0 retried attempts, 0 gave up; longest pause between confirmations 31ms; latency p50 37.37ms, p95 59.76ms, p99 72.54ms, max 108.22ms
+== nucladbd-writes round 1
+loaded 20000 vectors of 128 numbers in 4.6s: 4377 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.967, 633 QPS, p50 1.44ms, p95 2.09ms, p99 2.79ms
+filter=true 2000 searches, 32 clients: recall@10 0.967, 1994 QPS, p50 14.2ms, p95 30.69ms, p99 36.86ms
+filter=false 2000 searches, 1 clients: recall@10 0.967, 651 QPS, p50 1.42ms, p95 2ms, p99 2.61ms
+filter=false 2000 searches, 32 clients: recall@10 0.967, 2136 QPS, p50 14.09ms, p95 26.78ms, p99 33.23ms
+confirmed 16481 writes in 20s (824/s), 0 retried attempts, 0 gave up; longest pause between confirmations 22ms; latency p50 13.86ms, p95 24.17ms, p99 28.65ms, max 43.73ms
+confirmed 30759 writes in 20s (1538/s), 0 retried attempts, 0 gave up; longest pause between confirmations 19ms; latency p50 29.67ms, p95 52.88ms, p99 64.23ms, max 86.33ms
+== nucladbd-avx round 1
+loaded 20000 vectors of 128 numbers in 2.3s: 8710 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.966, 667 QPS, p50 1.4ms, p95 1.95ms, p99 2.55ms
+filter=true 2000 searches, 32 clients: recall@10 0.966, 2535 QPS, p50 11.55ms, p95 23.14ms, p99 28.75ms
+filter=false 2000 searches, 1 clients: recall@10 0.966, 695 QPS, p50 1.34ms, p95 1.86ms, p99 2.55ms
+filter=false 2000 searches, 32 clients: recall@10 0.966, 2748 QPS, p50 10.88ms, p95 21.11ms, p99 25.41ms
+confirmed 15584 writes in 20s (779/s), 0 retried attempts, 0 gave up; longest pause between confirmations 19ms; latency p50 14.73ms, p95 23.77ms, p99 28.73ms, max 42.16ms
+confirmed 30335 writes in 20s (1517/s), 0 retried attempts, 0 gave up; longest pause between confirmations 37ms; latency p50 29.99ms, p95 49.95ms, p99 62.44ms, max 104.23ms
+== nucladbd-filter round 1
+loaded 20000 vectors of 128 numbers in 4.7s: 4236 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.966, 629 QPS, p50 1.47ms, p95 2.07ms, p99 2.76ms
+filter=true 2000 searches, 32 clients: recall@10 0.966, 1969 QPS, p50 14.8ms, p95 29.79ms, p99 39.51ms
+filter=false 2000 searches, 1 clients: recall@10 0.966, 647 QPS, p50 1.44ms, p95 1.99ms, p99 3.13ms
+filter=false 2000 searches, 32 clients: recall@10 0.966, 2122 QPS, p50 13.9ms, p95 26.34ms, p99 32.47ms
+confirmed 15192 writes in 20s (760/s), 0 retried attempts, 0 gave up; longest pause between confirmations 27ms; latency p50 15.2ms, p95 24.26ms, p99 29.15ms, max 43.68ms
+confirmed 24990 writes in 20s (1250/s), 0 retried attempts, 0 gave up; longest pause between confirmations 34ms; latency p50 36.95ms, p95 59.99ms, p99 73.16ms, max 105.96ms
+== nucladbd-placement round 1
+loaded 20000 vectors of 128 numbers in 4.7s: 4265 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.966, 641 QPS, p50 1.42ms, p95 2.09ms, p99 2.74ms
+filter=true 2000 searches, 32 clients: recall@10 0.966, 2394 QPS, p50 12.56ms, p95 21.41ms, p99 26.57ms
+filter=false 2000 searches, 1 clients: recall@10 0.966, 667 QPS, p50 1.37ms, p95 2.01ms, p99 2.5ms
+filter=false 2000 searches, 32 clients: recall@10 0.966, 2565 QPS, p50 11.85ms, p95 20.04ms, p99 23.59ms
+confirmed 15107 writes in 20s (755/s), 0 retried attempts, 0 gave up; longest pause between confirmations 25ms; latency p50 15.31ms, p95 24.63ms, p99 29.39ms, max 42.45ms
+confirmed 25306 writes in 20s (1265/s), 0 retried attempts, 0 gave up; longest pause between confirmations 35ms; latency p50 36.66ms, p95 58.35ms, p99 70.87ms, max 103.45ms
+== nucladbd-all round 1
+loaded 20000 vectors of 128 numbers in 2.2s: 9078 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.966, 685 QPS, p50 1.33ms, p95 1.97ms, p99 2.58ms
+filter=true 2000 searches, 32 clients: recall@10 0.966, 2915 QPS, p50 10.24ms, p95 18.47ms, p99 21.79ms
+filter=false 2000 searches, 1 clients: recall@10 0.966, 700 QPS, p50 1.31ms, p95 1.94ms, p99 2.34ms
+filter=false 2000 searches, 32 clients: recall@10 0.966, 3256 QPS, p50 9.42ms, p95 15.61ms, p99 20.6ms
+confirmed 16920 writes in 20s (846/s), 0 retried attempts, 0 gave up; longest pause between confirmations 17ms; latency p50 13.54ms, p95 23.2ms, p99 27.94ms, max 36.05ms
+confirmed 34005 writes in 20s (1700/s), 0 retried attempts, 0 gave up; longest pause between confirmations 21ms; latency p50 27.01ms, p95 47.49ms, p99 57.06ms, max 83.53ms
+== nucladbd-all round 1
+loaded 20000 vectors of 128 numbers in 2.2s: 9225 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.966, 677 QPS, p50 1.36ms, p95 1.95ms, p99 2.62ms
+filter=true 2000 searches, 32 clients: recall@10 0.966, 2925 QPS, p50 10.29ms, p95 17.97ms, p99 22.7ms
+filter=false 2000 searches, 1 clients: recall@10 0.966, 693 QPS, p50 1.32ms, p95 1.97ms, p99 2.67ms
+filter=false 2000 searches, 32 clients: recall@10 0.966, 3236 QPS, p50 9.28ms, p95 16.18ms, p99 19.81ms
+confirmed 16888 writes in 20s (844/s), 0 retried attempts, 0 gave up; longest pause between confirmations 15ms; latency p50 13.57ms, p95 23.63ms, p99 28.21ms, max 36.88ms
+confirmed 34134 writes in 20s (1707/s), 0 retried attempts, 0 gave up; longest pause between confirmations 19ms; latency p50 26.88ms, p95 47.53ms, p99 57.14ms, max 77.87ms
+== nucladbd-placement round 1
+loaded 20000 vectors of 128 numbers in 4.7s: 4269 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.966, 631 QPS, p50 1.45ms, p95 2.1ms, p99 2.9ms
+filter=true 2000 searches, 32 clients: recall@10 0.966, 2353 QPS, p50 12.73ms, p95 22.47ms, p99 28.01ms
+filter=false 2000 searches, 1 clients: recall@10 0.966, 651 QPS, p50 1.4ms, p95 2.04ms, p99 2.69ms
+filter=false 2000 searches, 32 clients: recall@10 0.966, 2529 QPS, p50 11.95ms, p95 21.42ms, p99 26.51ms
+confirmed 15156 writes in 20s (758/s), 0 retried attempts, 0 gave up; longest pause between confirmations 20ms; latency p50 15.19ms, p95 24.41ms, p99 29.1ms, max 48.96ms
+confirmed 25135 writes in 20s (1257/s), 0 retried attempts, 0 gave up; longest pause between confirmations 33ms; latency p50 36.85ms, p95 58.46ms, p99 71.68ms, max 105.96ms
+== nucladbd-filter round 1
+loaded 20000 vectors of 128 numbers in 4.7s: 4213 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.966, 620 QPS, p50 1.48ms, p95 2.09ms, p99 2.61ms
+filter=true 2000 searches, 32 clients: recall@10 0.966, 1979 QPS, p50 14.69ms, p95 28.83ms, p99 35.99ms
+filter=false 2000 searches, 1 clients: recall@10 0.966, 632 QPS, p50 1.45ms, p95 2.09ms, p99 2.66ms
+filter=false 2000 searches, 32 clients: recall@10 0.966, 2097 QPS, p50 13.54ms, p95 28.18ms, p99 35.78ms
+confirmed 15070 writes in 20s (754/s), 0 retried attempts, 0 gave up; longest pause between confirmations 24ms; latency p50 15.27ms, p95 24.53ms, p99 29.62ms, max 42.14ms
+confirmed 24472 writes in 20s (1224/s), 0 retried attempts, 0 gave up; longest pause between confirmations 35ms; latency p50 38.03ms, p95 60.34ms, p99 73.86ms, max 114.9ms
+== nucladbd-avx round 1
+loaded 20000 vectors of 128 numbers in 2.3s: 8701 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.966, 661 QPS, p50 1.39ms, p95 1.97ms, p99 2.68ms
+filter=true 2000 searches, 32 clients: recall@10 0.966, 2465 QPS, p50 11.88ms, p95 23.57ms, p99 29.36ms
+filter=false 2000 searches, 1 clients: recall@10 0.966, 682 QPS, p50 1.34ms, p95 1.96ms, p99 2.63ms
+filter=false 2000 searches, 32 clients: recall@10 0.966, 2793 QPS, p50 10.69ms, p95 20.39ms, p99 25.49ms
+confirmed 15533 writes in 20s (777/s), 0 retried attempts, 0 gave up; longest pause between confirmations 18ms; latency p50 14.82ms, p95 23.88ms, p99 28.79ms, max 47.98ms
+confirmed 30071 writes in 20s (1504/s), 0 retried attempts, 0 gave up; longest pause between confirmations 25ms; latency p50 30.38ms, p95 50.17ms, p99 61.52ms, max 97.48ms
+== nucladbd-writes round 1
+loaded 20000 vectors of 128 numbers in 4.6s: 4355 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.967, 627 QPS, p50 1.46ms, p95 2.07ms, p99 2.61ms
+filter=true 2000 searches, 32 clients: recall@10 0.967, 1964 QPS, p50 15.05ms, p95 29.28ms, p99 37.65ms
+filter=false 2000 searches, 1 clients: recall@10 0.967, 639 QPS, p50 1.49ms, p95 2.04ms, p99 2.76ms
+filter=false 2000 searches, 32 clients: recall@10 0.967, 2087 QPS, p50 14.09ms, p95 26.56ms, p99 33.13ms
+confirmed 16424 writes in 20s (821/s), 0 retried attempts, 0 gave up; longest pause between confirmations 20ms; latency p50 13.93ms, p95 24.07ms, p99 28.97ms, max 38.42ms
+confirmed 30469 writes in 20s (1523/s), 0 retried attempts, 0 gave up; longest pause between confirmations 20ms; latency p50 29.89ms, p95 53.64ms, p99 64.94ms, max 108.38ms
+== nucladbd-main round 1
+loaded 20000 vectors of 128 numbers in 4.7s: 4217 vectors/s
+filter=true 2000 searches, 1 clients: recall@10 0.967, 622 QPS, p50 1.52ms, p95 2.04ms, p99 2.72ms
+filter=true 2000 searches, 32 clients: recall@10 0.967, 2040 QPS, p50 14.41ms, p95 28.46ms, p99 35.19ms
+filter=false 2000 searches, 1 clients: recall@10 0.967, 674 QPS, p50 1.37ms, p95 1.98ms, p99 2.4ms
+filter=false 2000 searches, 32 clients: recall@10 0.967, 2195 QPS, p50 13.53ms, p95 25.17ms, p99 32.45ms
+confirmed 14334 writes in 20s (717/s), 0 retried attempts, 0 gave up; longest pause between confirmations 23ms; latency p50 16.21ms, p95 25.09ms, p99 29.54ms, max 42.88ms
+confirmed 25357 writes in 20s (1268/s), 0 retried attempts, 0 gave up; longest pause between confirmations 35ms; latency p50 37.3ms, p95 56.14ms, p99 67.23ms, max 93.83ms

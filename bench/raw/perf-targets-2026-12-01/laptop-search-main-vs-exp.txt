@@ -1,0 +1,6 @@
+main 1: clients=1: 2717 QPS, p50 334µs, p99 831µs, errors 0 clients=32: 10360 QPS, p50 2.955ms, p99 6.167ms, errors 0 
+exp 1: clients=1: 2718 QPS, p50 319µs, p99 964µs, errors 0 clients=32: 10151 QPS, p50 3.061ms, p99 5.879ms, errors 0 
+main 2: clients=1: 2747 QPS, p50 313µs, p99 944µs, errors 0 clients=32: 9509 QPS, p50 3.233ms, p99 6.689ms, errors 0 
+exp 2: clients=1: 2663 QPS, p50 336µs, p99 884µs, errors 0 clients=32: 9195 QPS, p50 3.215ms, p99 8.047ms, errors 0 
+
+[exited with code 0]

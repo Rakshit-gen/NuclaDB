@@ -1,0 +1,26 @@
+== nucladbd-main round 1
+loaded 20000 vectors of 128 numbers in 5.5s: 3618 vectors/s
+3000 searches, 1 clients: recall@10 0.968, 245 QPS, p50 3.96ms, p95 4.89ms, p99 5.56ms
+3000 searches, 32 clients: recall@10 0.968, 1630 QPS, p50 18.01ms, p95 36.04ms, p99 48.45ms
+confirmed 12554 writes in 20s (628/s), 0 retried attempts, 0 gave up; longest pause between confirmations 26ms; latency p50 18.74ms, p95 27.42ms, p99 31.52ms, max 41.76ms
+confirmed 20262 writes in 20s (1013/s), 0 retried attempts, 0 gave up; longest pause between confirmations 38ms; latency p50 45.76ms, p95 71.03ms, p99 84.51ms, max 109.19ms
+== nucladbd-exp round 1
+loaded 20000 vectors of 128 numbers in 5.5s: 3621 vectors/s
+3000 searches, 1 clients: recall@10 0.968, 257 QPS, p50 3.79ms, p95 4.69ms, p99 5.38ms
+3000 searches, 32 clients: recall@10 0.968, 1549 QPS, p50 18.94ms, p95 38.91ms, p99 51.99ms
+confirmed 15562 writes in 20s (778/s), 0 retried attempts, 0 gave up; longest pause between confirmations 25ms; latency p50 14.46ms, p95 23.99ms, p99 28.72ms, max 50.22ms
+confirmed 26924 writes in 20s (1346/s), 0 retried attempts, 0 gave up; longest pause between confirmations 27ms; latency p50 34.08ms, p95 57.76ms, p99 69.22ms, max 97.88ms
+== nucladbd-main round 1
+loaded 20000 vectors of 128 numbers in 5.5s: 3607 vectors/s
+3000 searches, 1 clients: recall@10 0.968, 248 QPS, p50 3.94ms, p95 4.83ms, p99 5.6ms
+3000 searches, 32 clients: recall@10 0.968, 1631 QPS, p50 18.07ms, p95 36.83ms, p99 46.7ms
+confirmed 12391 writes in 20s (620/s), 0 retried attempts, 0 gave up; longest pause between confirmations 28ms; latency p50 19.05ms, p95 27.64ms, p99 31.92ms, max 50.01ms
+confirmed 20451 writes in 20s (1023/s), 0 retried attempts, 0 gave up; longest pause between confirmations 39ms; latency p50 45.31ms, p95 71.99ms, p99 85.34ms, max 119.44ms
+== nucladbd-exp round 1
+loaded 20000 vectors of 128 numbers in 5.3s: 3804 vectors/s
+3000 searches, 1 clients: recall@10 0.968, 229 QPS, p50 4.39ms, p95 4.93ms, p99 5.43ms
+3000 searches, 32 clients: recall@10 0.968, 1631 QPS, p50 18.07ms, p95 36.61ms, p99 46.43ms
+confirmed 15535 writes in 20s (777/s), 0 retried attempts, 0 gave up; longest pause between confirmations 22ms; latency p50 14.54ms, p95 24.12ms, p99 28.89ms, max 44.32ms
+confirmed 27454 writes in 20s (1373/s), 0 retried attempts, 0 gave up; longest pause between confirmations 23ms; latency p50 33.3ms, p95 57.05ms, p99 68.95ms, max 105.5ms
+
+[exited with code 0]

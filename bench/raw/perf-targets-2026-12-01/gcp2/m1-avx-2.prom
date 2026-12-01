@@ -1,0 +1,365 @@
+# HELP go_gc_duration_seconds A summary of the wall-time pause (stop-the-world) duration in garbage collection cycles.
+# TYPE go_gc_duration_seconds summary
+go_gc_duration_seconds{quantile="0"} 4.0406e-05
+go_gc_duration_seconds{quantile="0.25"} 0.00010274
+go_gc_duration_seconds{quantile="0.5"} 0.000132556
+go_gc_duration_seconds{quantile="0.75"} 0.000162177
+go_gc_duration_seconds{quantile="1"} 0.000578905
+go_gc_duration_seconds_sum 0.040118023
+go_gc_duration_seconds_count 304
+# HELP go_gc_gogc_percent Heap size target percentage configured by the user, otherwise 100. This value is set by the GOGC environment variable, and the runtime/debug.SetGCPercent function. Sourced from /gc/gogc:percent.
+# TYPE go_gc_gogc_percent gauge
+go_gc_gogc_percent 100
+# HELP go_gc_gomemlimit_bytes Go runtime memory limit configured by the user, otherwise math.MaxInt64. This value is set by the GOMEMLIMIT environment variable, and the runtime/debug.SetMemoryLimit function. Sourced from /gc/gomemlimit:bytes.
+# TYPE go_gc_gomemlimit_bytes gauge
+go_gc_gomemlimit_bytes 9.223372036854776e+18
+# HELP go_goroutines Number of goroutines that currently exist.
+# TYPE go_goroutines gauge
+go_goroutines 97
+# HELP go_info Information about the Go environment.
+# TYPE go_info gauge
+go_info{version="go1.26.11"} 1
+# HELP go_memstats_alloc_bytes Number of bytes allocated in heap and currently in use. Equals to /memory/classes/heap/objects:bytes.
+# TYPE go_memstats_alloc_bytes gauge
+go_memstats_alloc_bytes 4.4766952e+07
+# HELP go_memstats_alloc_bytes_total Total number of bytes allocated in heap until now, even if released already. Equals to /gc/heap/allocs:bytes.
+# TYPE go_memstats_alloc_bytes_total counter
+go_memstats_alloc_bytes_total 5.649887992e+09
+# HELP go_memstats_buck_hash_sys_bytes Number of bytes used by the profiling bucket hash table. Equals to /memory/classes/profiling/buckets:bytes.
+# TYPE go_memstats_buck_hash_sys_bytes gauge
+go_memstats_buck_hash_sys_bytes 1.445133e+06
+# HELP go_memstats_frees_total Total number of heap objects frees. Equals to /gc/heap/frees:objects + /gc/heap/tiny/allocs:objects.
+# TYPE go_memstats_frees_total counter
+go_memstats_frees_total 4.6231189e+07
+# HELP go_memstats_gc_sys_bytes Number of bytes used for garbage collection system metadata. Equals to /memory/classes/metadata/other:bytes.
+# TYPE go_memstats_gc_sys_bytes gauge
+go_memstats_gc_sys_bytes 4.988176e+06
+# HELP go_memstats_heap_alloc_bytes Number of heap bytes allocated and currently in use, same as go_memstats_alloc_bytes. Equals to /memory/classes/heap/objects:bytes.
+# TYPE go_memstats_heap_alloc_bytes gauge
+go_memstats_heap_alloc_bytes 4.4766952e+07
+# HELP go_memstats_heap_idle_bytes Number of heap bytes waiting to be used. Equals to /memory/classes/heap/released:bytes + /memory/classes/heap/free:bytes.
+# TYPE go_memstats_heap_idle_bytes gauge
+go_memstats_heap_idle_bytes 3.8969344e+07
+# HELP go_memstats_heap_inuse_bytes Number of heap bytes that are in use. Equals to /memory/classes/heap/objects:bytes + /memory/classes/heap/unused:bytes
+# TYPE go_memstats_heap_inuse_bytes gauge
+go_memstats_heap_inuse_bytes 5.9695104e+07
+# HELP go_memstats_heap_objects Number of currently allocated objects. Equals to /gc/heap/objects:objects.
+# TYPE go_memstats_heap_objects gauge
+go_memstats_heap_objects 350465
+# HELP go_memstats_heap_released_bytes Number of heap bytes released to OS. Equals to /memory/classes/heap/released:bytes.
+# TYPE go_memstats_heap_released_bytes gauge
+go_memstats_heap_released_bytes 5.586944e+06
+# HELP go_memstats_heap_sys_bytes Number of heap bytes obtained from system. Equals to /memory/classes/heap/objects:bytes + /memory/classes/heap/unused:bytes + /memory/classes/heap/released:bytes + /memory/classes/heap/free:bytes.
+# TYPE go_memstats_heap_sys_bytes gauge
+go_memstats_heap_sys_bytes 9.8664448e+07
+# HELP go_memstats_last_gc_time_seconds Number of seconds since 1970 of last garbage collection.
+# TYPE go_memstats_last_gc_time_seconds gauge
+go_memstats_last_gc_time_seconds 1.7961427740745971e+09
+# HELP go_memstats_mallocs_total Total number of heap objects allocated, both live and gc-ed. Semantically a counter version for go_memstats_heap_objects gauge. Equals to /gc/heap/allocs:objects + /gc/heap/tiny/allocs:objects.
+# TYPE go_memstats_mallocs_total counter
+go_memstats_mallocs_total 4.6581654e+07
+# HELP go_memstats_mcache_inuse_bytes Number of bytes in use by mcache structures. Equals to /memory/classes/metadata/mcache/inuse:bytes.
+# TYPE go_memstats_mcache_inuse_bytes gauge
+go_memstats_mcache_inuse_bytes 9184
+# HELP go_memstats_mcache_sys_bytes Number of bytes used for mcache structures obtained from system. Equals to /memory/classes/metadata/mcache/inuse:bytes + /memory/classes/metadata/mcache/free:bytes.
+# TYPE go_memstats_mcache_sys_bytes gauge
+go_memstats_mcache_sys_bytes 16072
+# HELP go_memstats_mspan_inuse_bytes Number of bytes in use by mspan structures. Equals to /memory/classes/metadata/mspan/inuse:bytes.
+# TYPE go_memstats_mspan_inuse_bytes gauge
+go_memstats_mspan_inuse_bytes 978400
+# HELP go_memstats_mspan_sys_bytes Number of bytes used for mspan structures obtained from system. Equals to /memory/classes/metadata/mspan/inuse:bytes + /memory/classes/metadata/mspan/free:bytes.
+# TYPE go_memstats_mspan_sys_bytes gauge
+go_memstats_mspan_sys_bytes 1.50144e+06
+# HELP go_memstats_next_gc_bytes Number of heap bytes when next garbage collection will take place. Equals to /gc/heap/goal:bytes.
+# TYPE go_memstats_next_gc_bytes gauge
+go_memstats_next_gc_bytes 8.8026226e+07
+# HELP go_memstats_other_sys_bytes Number of bytes used for other system allocations. Equals to /memory/classes/other:bytes.
+# TYPE go_memstats_other_sys_bytes gauge
+go_memstats_other_sys_bytes 1.148739e+06
+# HELP go_memstats_stack_inuse_bytes Number of bytes obtained from system for stack allocator in non-CGO environments. Equals to /memory/classes/heap/stacks:bytes.
+# TYPE go_memstats_stack_inuse_bytes gauge
+go_memstats_stack_inuse_bytes 1.998848e+06
+# HELP go_memstats_stack_sys_bytes Number of bytes obtained from system for stack allocator. Equals to /memory/classes/heap/stacks:bytes + /memory/classes/os-stacks:bytes.
+# TYPE go_memstats_stack_sys_bytes gauge
+go_memstats_stack_sys_bytes 1.998848e+06
+# HELP go_memstats_sys_bytes Number of bytes obtained from system. Equals to /memory/classes/total:byte.
+# TYPE go_memstats_sys_bytes gauge
+go_memstats_sys_bytes 1.09762856e+08
+# HELP go_sched_gomaxprocs_threads The current runtime.GOMAXPROCS setting, or the number of operating system threads that can execute user-level Go code simultaneously. Sourced from /sched/gomaxprocs:threads.
+# TYPE go_sched_gomaxprocs_threads gauge
+go_sched_gomaxprocs_threads 4
+# HELP go_threads Number of OS threads created.
+# TYPE go_threads gauge
+go_threads 17
+# HELP nucladb_cluster_nodes Nodes in the cluster, including draining ones.
+# TYPE nucladb_cluster_nodes gauge
+nucladb_cluster_nodes 3
+# HELP nucladb_cluster_raft_leader 1 if this node is the Raft leader.
+# TYPE nucladb_cluster_raft_leader gauge
+nucladb_cluster_raft_leader 0
+# HELP nucladb_cluster_replica_lag_records For each shard tenant this node leads, WAL records written but not yet confirmed by any replica.
+# TYPE nucladb_cluster_replica_lag_records gauge
+nucladb_cluster_replica_lag_records{shard_tenant="shard-1"} 0
+nucladb_cluster_replica_lag_records{shard_tenant="shard-2"} 0
+nucladb_cluster_replica_lag_records{shard_tenant="shard-5"} 0
+nucladb_cluster_replica_lag_records{shard_tenant="shard-7"} 0
+# HELP nucladb_cluster_shards_led Shards this node leads.
+# TYPE nucladb_cluster_shards_led gauge
+nucladb_cluster_shards_led 4
+# HELP nucladb_request_duration_seconds gRPC request latency in seconds, labeled by method.
+# TYPE nucladb_request_duration_seconds histogram
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="0.005"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="0.01"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="0.025"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="0.05"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="0.1"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="0.25"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="0.5"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="1"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="2.5"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="5"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="10"} 164
+nucladb_request_duration_seconds_bucket{method="/grpc.health.v1.Health/Check",le="+Inf"} 164
+nucladb_request_duration_seconds_sum{method="/grpc.health.v1.Health/Check"} 0.0006025019999999996
+nucladb_request_duration_seconds_count{method="/grpc.health.v1.Health/Check"} 164
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="0.005"} 0
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="0.01"} 0
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="0.025"} 32
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="0.05"} 94
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="0.1"} 160
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="0.25"} 160
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="0.5"} 160
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="1"} 160
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="2.5"} 160
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="5"} 160
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="10"} 160
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/BatchUpsert",le="+Inf"} 160
+nucladb_request_duration_seconds_sum{method="/nucladb.v1.NuclaDB/BatchUpsert"} 7.342679512000003
+nucladb_request_duration_seconds_count{method="/nucladb.v1.NuclaDB/BatchUpsert"} 160
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="0.005"} 0
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="0.01"} 857
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="0.025"} 17746
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="0.05"} 36752
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="0.1"} 38100
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="0.25"} 38100
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="0.5"} 38100
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="1"} 38100
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="2.5"} 38100
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="5"} 38100
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="10"} 38100
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Insert",le="+Inf"} 38100
+nucladb_request_duration_seconds_sum{method="/nucladb.v1.NuclaDB/Insert"} 1014.2540895199924
+nucladb_request_duration_seconds_count{method="/nucladb.v1.NuclaDB/Insert"} 38100
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="0.005"} 25576
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="0.01"} 30490
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="0.025"} 33117
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="0.05"} 33157
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="0.1"} 33157
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="0.25"} 33157
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="0.5"} 33157
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="1"} 33157
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="2.5"} 33157
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="5"} 33157
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="10"} 33157
+nucladb_request_duration_seconds_bucket{method="/nucladb.v1.NuclaDB/Search",le="+Inf"} 33157
+nucladb_request_duration_seconds_sum{method="/nucladb.v1.NuclaDB/Search"} 108.77786954900046
+nucladb_request_duration_seconds_count{method="/nucladb.v1.NuclaDB/Search"} 33157
+# HELP nucladb_requests_total Total gRPC requests, labeled by method, tenant, and status code.
+# TYPE nucladb_requests_total counter
+nucladb_requests_total{code="OK",method="/grpc.health.v1.Health/Check",tenant="-"} 164
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/BatchUpsert",tenant="default"} 160
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Insert",tenant="default"} 15253
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Insert",tenant="shard-1"} 5767
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Insert",tenant="shard-2"} 5619
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Insert",tenant="shard-5"} 5731
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Insert",tenant="shard-7"} 5730
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Search",tenant="default"} 1157
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Search",tenant="shard-1"} 8000
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Search",tenant="shard-2"} 8000
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Search",tenant="shard-5"} 8000
+nucladb_requests_total{code="OK",method="/nucladb.v1.NuclaDB/Search",tenant="shard-7"} 8000
+# HELP nucladb_tenant_quota_max_vectors Configured max-vectors quota per tenant (0 = unlimited).
+# TYPE nucladb_tenant_quota_max_vectors gauge
+nucladb_tenant_quota_max_vectors{tenant="default"} 0
+nucladb_tenant_quota_max_vectors{tenant="shard-1"} 0
+nucladb_tenant_quota_max_vectors{tenant="shard-2"} 0
+nucladb_tenant_quota_max_vectors{tenant="shard-3"} 0
+nucladb_tenant_quota_max_vectors{tenant="shard-4"} 0
+nucladb_tenant_quota_max_vectors{tenant="shard-5"} 0
+nucladb_tenant_quota_max_vectors{tenant="shard-7"} 0
+# HELP nucladb_tenant_vector_count Current live vector count per tenant.
+# TYPE nucladb_tenant_vector_count gauge
+nucladb_tenant_vector_count{tenant="default"} 0
+nucladb_tenant_vector_count{tenant="shard-1"} 7767
+nucladb_tenant_vector_count{tenant="shard-2"} 7667
+nucladb_tenant_vector_count{tenant="shard-3"} 7726
+nucladb_tenant_vector_count{tenant="shard-4"} 7660
+nucladb_tenant_vector_count{tenant="shard-5"} 7684
+nucladb_tenant_vector_count{tenant="shard-7"} 7696
+# HELP nucladb_write_stage_seconds Time per protocol stage, including failed attempts. WAL samples count individual synchronous append flushes. Fence samples include reads.
+# TYPE nucladb_write_stage_seconds histogram
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="5e-05"} 0
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.0001"} 132
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.00025"} 7946
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.0005"} 12309
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.001"} 15600
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.002"} 18826
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.005"} 21944
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.01"} 22878
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.02"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.04"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.06"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.08"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.1"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.15"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.2"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.3"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="0.5"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="1"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="2"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="5"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_progress",le="+Inf"} 23007
+nucladb_write_stage_seconds_sum{stage="follower_progress"} 27.33760877199993
+nucladb_write_stage_seconds_count{stage="follower_progress"} 23007
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="5e-05"} 0
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.0001"} 0
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.00025"} 0
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.0005"} 2
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.001"} 2438
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.002"} 5228
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.005"} 6589
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.01"} 6621
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.02"} 6625
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.04"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.06"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.08"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.1"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.15"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.2"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.3"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="0.5"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="1"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="2"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="5"} 6626
+nucladb_write_stage_seconds_bucket{stage="follower_wal_sync",le="+Inf"} 6626
+nucladb_write_stage_seconds_sum{stage="follower_wal_sync"} 9.895138619000035
+nucladb_write_stage_seconds_count{stage="follower_wal_sync"} 6626
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="5e-05"} 0
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.0001"} 0
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.00025"} 6551
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.0005"} 18267
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.001"} 22525
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.002"} 26446
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.005"} 30365
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.01"} 33086
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.02"} 34779
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.04"} 35062
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.06"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.08"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.1"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.15"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.2"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.3"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="0.5"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="1"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="2"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="5"} 35063
+nucladb_write_stage_seconds_bucket{stage="leader_fence",le="+Inf"} 35063
+nucladb_write_stage_seconds_sum{stage="leader_fence"} 75.82831263800003
+nucladb_write_stage_seconds_count{stage="leader_fence"} 35063
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="5e-05"} 0
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.0001"} 0
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.00025"} 0
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.0005"} 0
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.001"} 0
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.002"} 0
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.005"} 623
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.01"} 11992
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.02"} 22351
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.04"} 23005
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.06"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.08"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.1"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.15"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.2"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.3"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="0.5"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="1"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="2"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="5"} 23007
+nucladb_write_stage_seconds_bucket{stage="raft_commit",le="+Inf"} 23007
+nucladb_write_stage_seconds_sum{stage="raft_commit"} 240.6708530740002
+nucladb_write_stage_seconds_count{stage="raft_commit"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="5e-05"} 388
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.0001"} 425
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.00025"} 497
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.0005"} 641
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.001"} 1166
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.002"} 6237
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.005"} 16491
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.01"} 22018
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.02"} 22939
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.04"} 23005
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.06"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.08"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.1"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.15"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.2"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.3"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="0.5"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="1"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="2"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="5"} 23007
+nucladb_write_stage_seconds_bucket{stage="replica_wait",le="+Inf"} 23007
+nucladb_write_stage_seconds_sum{stage="replica_wait"} 93.10746640300005
+nucladb_write_stage_seconds_count{stage="replica_wait"} 23007
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="5e-05"} 0
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.0001"} 0
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.00025"} 0
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.0005"} 5
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.001"} 6129
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.002"} 13276
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.005"} 16260
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.01"} 16363
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.02"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.04"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.06"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.08"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.1"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.15"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.2"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.3"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="0.5"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="1"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="2"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="5"} 16373
+nucladb_write_stage_seconds_bucket{stage="wal_sync",le="+Inf"} 16373
+nucladb_write_stage_seconds_sum{stage="wal_sync"} 23.86927424299989
+nucladb_write_stage_seconds_count{stage="wal_sync"} 16373
+# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 87.02
+# HELP process_max_fds Maximum number of open file descriptors.
+# TYPE process_max_fds gauge
+process_max_fds 1.048575e+06
+# HELP process_network_receive_bytes_total Number of bytes received by the process over the network.
+# TYPE process_network_receive_bytes_total counter
+process_network_receive_bytes_total 5.78410011e+08
+# HELP process_network_transmit_bytes_total Number of bytes sent by the process over the network.
+# TYPE process_network_transmit_bytes_total counter
+process_network_transmit_bytes_total 3.57814093e+08
+# HELP process_open_fds Number of open file descriptors.
+# TYPE process_open_fds gauge
+process_open_fds 84
+# HELP process_resident_memory_bytes Resident memory size in bytes.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 1.55738112e+08
+# HELP process_start_time_seconds Start time of the process since unix epoch in seconds.
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1.79614261996e+09
+# HELP process_virtual_memory_bytes Virtual memory size in bytes.
+# TYPE process_virtual_memory_bytes gauge
+process_virtual_memory_bytes 1.544118272e+09
+# HELP process_virtual_memory_max_bytes Maximum amount of virtual memory available in bytes.
+# TYPE process_virtual_memory_max_bytes gauge
+process_virtual_memory_max_bytes 1.8446744073709552e+19
