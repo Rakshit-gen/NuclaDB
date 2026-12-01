@@ -76,6 +76,20 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		// The key is committed once CreateKey returns, but a follower may
+		// not have applied it yet. Wait until every server accepts it, so
+		// a checkpoint taken next includes it on every node.
+		os.Setenv("NUCLADB_API_KEY", key)
+		for i, c := range connect() {
+			for {
+				if _, err := c.Count(keyCtx); err == nil {
+					break
+				} else if keyCtx.Err() != nil {
+					log.Fatalf("server %d never accepted the new key: %v", i, err)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
 		fmt.Println(key)
 	case "verify":
 		if !verify(ctx, clients, *acked, *minCount, *includeSeed) {
