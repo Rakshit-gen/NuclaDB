@@ -124,4 +124,4 @@ ef     NuclaDB recall NuclaDB cluster (3 nodes, 4 shards, rf 2, ack replica) rec
 50     0.9960       1.0000       6602         1306        
 100    0.9980       1.0000       5439         1072        
 200    1.0000       1.0000       4356         895         
-2026/12/02 01:43:31 compare-cluster: wrote /private/tmp/claude-501/-Users-rakshitsisodiya-dev/7521f7f4-4adf-4184-90e9-b739f7d85414/scratchpad/chk/cc-main.md
+2026/12/02 01:43:31 compare-cluster: wrote cc-main.md
