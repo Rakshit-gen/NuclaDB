@@ -4,14 +4,14 @@ Branch `experiment/perf-targets`, 2026-12-01. Baseline is `main` after PR #26 (f
 
 ## Targets
 
-| Metric | Before | Target | Now (3 cloud VMs) | Status |
+| Metric | Before | Target | Cloud result | Status |
 |---|---:|---:|---:|---|
 | Replicated writes | 66/s (laptop) | 500+/s | 846/s at 12 writers, 1,707/s at 48 | **Met** |
 | Cluster search | 9,910 QPS (laptop, SIFT-small) | 15,000+ | 3,256 QPS | Not met |
 | Cluster p99 at 32 clients | 6.4 ms (laptop) | below 5 ms | 20 ms | Not met |
 | Standalone durable writes | 2,837/s | 5,000+/s | | Not started |
-| 1M search RSS | 822 MB | below 650 MB | | Not started |
-| 1M search at 95%+ recall | 3,501 QPS | 6,000+ | | Not started |
+| 1M search RSS | 822 MB | below 650 MB | 810.4 MB (standalone VM) | Not met |
+| 1M search at 95%+ recall | 3,501 QPS | 6,000+ | 2,064 QPS (standalone VM) | Not met |
 
 The laptop and cloud search numbers measure different things (dataset, CPU, filter), so they can't be compared directly. The cloud numbers are the ones to track from now on.
 
@@ -89,6 +89,27 @@ Zero failed writes in all 24 runs. AVX2 also helps writes, since every insert co
 ## Why search is still far from target
 
 One client gets about 1.4 ms per query on every build, and AVX2 barely changes it, so the time isn't going to distance math. Each search fans out to all 8 shards, and every shard confirms its leadership with Raft before it searches. That puts a network round trip on every shard of every query. This is the next thing to profile and fix.
+
+## Standalone SIFT-1M on Google Cloud
+
+On December 1, 2026, one sequential gRPC client benchmarked each server on
+the same n2-standard-4 VM (4 vCPU, 16 GB) with one million 128-dimensional
+vectors and 10,000 queries. Each reported throughput is the median of three
+query sweeps. The table shows `ef=50`.
+
+| Server | Recall@10 | Queries/s | p95 | Search RSS |
+|---|---:|---:|---:|---:|
+| NuclaDB main | 95.48% | 1,689 | 0.73 ms | 865.5 MB |
+| NuclaDB experiment | 95.51% | 2,064 | 0.59 ms | 810.4 MB |
+| Qdrant 1.20.3 (experiment run) | 95.54% | 1,871 | 0.61 ms | 715.0 MB |
+
+The experiment improved NuclaDB throughput by 22% at comparable recall.
+The 6,000 QPS and sub-650 MB goals remain open on this VM.
+
+Full sweeps and raw data for [main](raw/perf-targets-2026-12-01/gcp2/sift1m-main.md)
+([JSON](raw/perf-targets-2026-12-01/gcp2/sift1m-main.json))
+and the [experiment](raw/perf-targets-2026-12-01/gcp2/sift1m-all.md)
+([JSON](raw/perf-targets-2026-12-01/gcp2/sift1m-all.json)).
 
 ## Laptop note
 

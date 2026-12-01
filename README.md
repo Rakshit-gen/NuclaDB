@@ -244,6 +244,12 @@ with 48, and served 3,256 searches/s at 32 clients on the
 `main`. A node killed mid-write lost no acknowledged write.
 [Details](bench/results-perf-targets.md).
 
+On a Google Cloud n2-standard-4 VM, standalone SIFT-1M search at `ef=50`
+rose from 1,689 to 2,064 queries/s (+22%) at about 95.5% recall@10.
+NuclaDB search RSS fell from 865.5 to 810.4 MB. Qdrant 1.20.3
+served 1,871 queries/s at 95.54% recall@10 and 715.0 MB RSS in the
+same run. [Cloud SIFT-1M results](bench/results-perf-targets.md#standalone-sift-1m-on-google-cloud).
+
 ## Documentation
 
 - [CLI reference](docs/cli.md)
