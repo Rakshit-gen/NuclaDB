@@ -81,6 +81,7 @@ func main() {
 		writeAck       = flag.String("write-ack", member.AckReplica, "cluster mode: confirm writes once a replica has them (replica) or once the shard leader has them (leader)")
 		shards         = flag.Int("shards", 8, "cluster mode: number of shards each tenant is split into; fixed when the cluster starts")
 		replication    = flag.Int("replication-factor", 2, "cluster mode: copies of each shard (leader plus replicas)")
+		walRetention   = flag.Int64("wal-retention-bytes", 64<<20, "cluster mode: bytes of WAL each shard copy keeps after a snapshot, so a lagging replica can catch up without a full snapshot")
 	)
 	if len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "-version") {
 		fmt.Println("nucladbd", version)
@@ -161,6 +162,9 @@ func main() {
 	if *fsyncInterval <= 0 {
 		log.Fatalf("nucladbd: -fsync-interval must be positive")
 	}
+	if *walRetention < 0 {
+		log.Fatalf("nucladbd: -wal-retention-bytes must not be negative")
+	}
 	if *maxMessage <= 0 || *exactFilter < 0 {
 		log.Fatalf("nucladbd: max-message-bytes must be positive and exact-filter-limit non-negative")
 	}
@@ -209,6 +213,9 @@ func main() {
 	store.SetExactFilterLimit(*exactFilter)
 	store.SetMaxDim(*maxDim)
 	store.SetFsyncInterval(*fsyncInterval)
+	if *clusterNode != "" {
+		store.SetWALRetention(*walRetention)
+	}
 	log.Printf("nucladbd: opened %s (dim=%d, metric=%s, index=%s)", *dataDir, *dim, *metric, *index)
 
 	svc := grpcapi.NewWithExpensiveSearchLimit(store, *searchLimit)

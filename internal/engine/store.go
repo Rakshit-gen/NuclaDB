@@ -77,6 +77,7 @@ type Store struct {
 	tenants map[string]*tenant
 
 	exactFilterLimit int          // 0 = engine default
+	walRetention     int64        // protected by mu; see Engine.SetWALRetention
 	maxDim           atomic.Int64 // 0 = DefaultMaxDim
 	forceSync        bool         // protected by mu
 	fsyncInterval    atomic.Int64 // nanoseconds; 0 = DefaultFsyncInterval
@@ -129,6 +130,22 @@ func (s *Store) MaxDim() int {
 		return int(n)
 	}
 	return DefaultMaxDim
+}
+
+// SetWALRetention sets how many bytes of rotated-out WAL every tenant
+// keeps for replicas catching up (see Engine.SetWALRetention), including
+// tenants opened later.
+func (s *Store) SetWALRetention(n int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.walRetention = n
+	for _, t := range s.tenants {
+		t.use.RLock()
+		if t.engine != nil {
+			t.engine.SetWALRetention(n)
+		}
+		t.use.RUnlock()
+	}
 }
 
 // SetExactFilterLimit sets every tenant's exact filter limit (see
@@ -684,6 +701,9 @@ func (s *Store) acquire(tenantID string) (*tenant, error) {
 		t.openErr = ""
 		if s.exactFilterLimit > 0 {
 			eng.SetExactFilterLimit(s.exactFilterLimit)
+		}
+		if s.walRetention > 0 {
+			eng.SetWALRetention(s.walRetention)
 		}
 		if t.fsync == "interval" && !s.forceSync {
 			eng.SetSyncInterval(s.FsyncInterval())

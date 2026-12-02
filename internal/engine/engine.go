@@ -82,6 +82,12 @@ type Engine struct {
 	syncEvery   time.Duration // > 0: the WAL fsyncs on a timer (SetSyncInterval)
 	seq         uint64
 	snapshotSeq uint64 // the seq the on-disk snapshot currently reflects
+	// histBase is a WAL history (see history.go) at or after snapshotSeq,
+	// from which the history through any later record can be computed.
+	histBase historyBase
+	// walRetention bounds the WAL archives kept for catching up replicas
+	// (archive.go). Guarded by mu.
+	walRetention int64
 
 	metaMu   sync.RWMutex
 	metadata map[uint64]map[string]string
@@ -150,8 +156,18 @@ func openEngine(dir string, cfg hnsw.Config, syncParent func() error) (*Engine, 
 		return err
 	}
 
+	base, haveBase, err := loadHistoryBase(dir)
+	if err != nil {
+		return nil, err
+	}
+	haveBase = haveBase && base.seq >= snapshotSeq
+	hist := base.hash
+
 	lastSeq := snapshotSeq
 	walBytes, _, err := wal.Recover(walPath, func(rec wal.Record) error {
+		if haveBase && rec.Seq > base.seq {
+			hist = wal.RecordHistory(hist, rec)
+		}
 		if rec.Seq <= snapshotSeq {
 			// Already reflected in the snapshot we just loaded.
 			return nil
@@ -202,6 +218,19 @@ func openEngine(dir string, cfg hnsw.Config, syncParent func() error) (*Engine, 
 	if err != nil {
 		return nil, err
 	}
+	if !haveBase || base.seq > lastSeq {
+		// No history to continue (a log from before histories, or one
+		// that lost its tail since the base was saved): start a new one.
+		base = newHistory(lastSeq)
+		hist = base.hash
+		if err := saveHistoryBase(dir, base); err != nil {
+			_ = w.Close()
+			return nil, err
+		}
+		removeArchives(dir) // they continue a history this log left
+
+	}
+	w.SetHistory(hist)
 
 	if err := syncParent(); err != nil {
 		_ = w.Close()
@@ -214,6 +243,7 @@ func openEngine(dir string, cfg hnsw.Config, syncParent func() error) (*Engine, 
 		w:           w,
 		seq:         lastSeq,
 		snapshotSeq: snapshotSeq,
+		histBase:    base,
 		metadata:    metadata,
 		filters:     newFilterIndex(metadata),
 		keyword:     newKeywordIndex(metadata),
@@ -645,12 +675,49 @@ func (e *Engine) ApplyReplicatedBatch(recs []wal.Record) error {
 		return err
 	}
 	e.notifyWAL()
-	for _, rec := range recs {
+	// Runs of inserts go through InsertBatch, as a local group commit
+	// does, so a replica applies a burst on every core instead of one
+	// insert at a time. Anything else ends the run, keeping log order.
+	run := 0
+	flush := func(end int) error {
+		if run == end {
+			return nil
+		}
+		ids := make([]uint64, 0, end-run)
+		vecs := make([][]float32, 0, end-run)
+		for _, rec := range recs[run:end] {
+			ids = append(ids, rec.ID)
+			vecs = append(vecs, rec.Vector)
+		}
+		if err := e.graph.Load().InsertBatch(ids, vecs); err != nil {
+			return err
+		}
+		for _, rec := range recs[run:end] {
+			var m map[string]string
+			if len(rec.Extra) > 0 {
+				if err := json.Unmarshal(rec.Extra, &m); err != nil {
+					return err
+				}
+			}
+			e.setMeta(rec.ID, m)
+			e.seq = rec.Seq
+		}
+		run = end
+		return nil
+	}
+	for i, rec := range recs {
+		if rec.Op == wal.OpInsert {
+			continue
+		}
+		if err := flush(i); err != nil {
+			return err
+		}
 		if err := e.applyReplicatedLocked(rec); err != nil {
 			return err
 		}
+		run = i + 1
 	}
-	return nil
+	return flush(len(recs))
 }
 
 // applyReplicatedLocked applies one record already in the WAL. Caller
@@ -694,6 +761,11 @@ func (e *Engine) OpenSnapshot() (snapshot, metadata *os.File, seq uint64, err er
 	// between the two opens.
 	e.snapMu.Lock()
 	defer e.snapMu.Unlock()
+	return e.openSnapshotLocked()
+}
+
+// openSnapshotLocked is OpenSnapshot. Caller holds snapMu.
+func (e *Engine) openSnapshotLocked() (snapshot, metadata *os.File, seq uint64, err error) {
 	if err := e.snapshotLocked(); err != nil {
 		return nil, nil, 0, err
 	}
@@ -718,6 +790,14 @@ func (e *Engine) OpenSnapshot() (snapshot, metadata *os.File, seq uint64, err er
 // copied to disk first without holding e.mu, so searches keep running
 // during a large transfer; only the swap itself blocks them.
 func (e *Engine) LoadSnapshot(snapshotR, metadataR io.Reader, seq uint64) error {
+	// A leader that sent no history: start one only this copy has, so
+	// the next history check resyncs it rather than trusting it.
+	return e.LoadSnapshotWithHistory(snapshotR, metadataR, seq, newHistory(seq).hash)
+}
+
+// LoadSnapshotWithHistory is LoadSnapshot for a snapshot whose WAL history
+// through seq is hash, so this copy continues the sender's history.
+func (e *Engine) LoadSnapshotWithHistory(snapshotR, metadataR io.Reader, seq, hash uint64) error {
 	e.snapMu.Lock()
 	defer e.snapMu.Unlock()
 
@@ -760,6 +840,15 @@ func (e *Engine) LoadSnapshot(snapshotR, metadataR io.Reader, seq uint64) error 
 	if err != nil {
 		return err
 	}
+	w.SetHistory(hash)
+	base := historyBase{seq: gotSeq, hash: hash}
+	historyPath := filepath.Join(e.dir, historyFile)
+	historyIn := historyPath + ".incoming"
+	defer os.Remove(historyIn)
+	if err := writeFileAtomic(historyIn, encodeHistoryBase(base)); err != nil {
+		_ = w.Close()
+		return err
+	}
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -768,6 +857,7 @@ func (e *Engine) LoadSnapshot(snapshotR, metadataR io.Reader, seq uint64) error 
 		{live: snapshotPath, incoming: snapshotIn},
 		{live: metadataPath, incoming: metadataIn},
 		{live: walPath, incoming: walIn},
+		{live: historyPath, incoming: historyIn},
 	}
 	if err := beginSnapshotInstall(e.dir, targets); err != nil {
 		_ = w.Close()
@@ -812,6 +902,8 @@ func (e *Engine) LoadSnapshot(snapshotR, metadataR io.Reader, seq uint64) error 
 	w.SyncEvery(e.syncEvery)
 	e.seq = gotSeq
 	e.snapshotSeq = gotSeq
+	e.histBase = base
+	removeArchives(e.dir) // another history's log
 	e.metaMu.Lock()
 	e.metadata = metadata
 	e.filters = newFilterIndex(metadata)
@@ -864,7 +956,7 @@ func recoverSnapshotInstall(dir string) error {
 	markerPath := filepath.Join(dir, installFile)
 	b, err := os.ReadFile(markerPath)
 	if errors.Is(err, os.ErrNotExist) {
-		for _, name := range []string{snapshotFile, metadataFile, walFile} {
+		for _, name := range []string{snapshotFile, metadataFile, walFile, historyFile} {
 			_ = os.Remove(filepath.Join(dir, name) + ".install-backup")
 			_ = os.Remove(filepath.Join(dir, name) + ".incoming")
 		}
@@ -877,7 +969,7 @@ func recoverSnapshotInstall(dir string) error {
 	if err := json.Unmarshal(b, &m); err != nil {
 		return fmt.Errorf("engine: invalid snapshot install marker: %w", err)
 	}
-	for _, name := range []string{snapshotFile, metadataFile, walFile} {
+	for _, name := range []string{snapshotFile, metadataFile, walFile, historyFile} {
 		live := filepath.Join(dir, name)
 		backup := live + ".install-backup"
 		if m.Original[name] {
@@ -1291,6 +1383,11 @@ func (e *Engine) snapshotLocked() error {
 	}
 	g := e.graph.Load()
 	seq := e.seq
+	walSeq, hist := e.w.History()
+	if walSeq != seq {
+		e.mu.Unlock()
+		return fmt.Errorf("engine: WAL is at %d but the graph at %d", walSeq, seq)
+	}
 	nodes, entryPoint, maxLevel, hasEntry := g.Snapshot()
 	e.metaMu.RLock()
 	metaJSON, err := encodeMetadata(e.metadata)
@@ -1313,13 +1410,23 @@ func (e *Engine) snapshotLocked() error {
 	if err := writeFileAtomic(filepath.Join(e.dir, metadataFile), metaJSON); err != nil {
 		return err
 	}
+	// The history base goes before the graph: a base newer than the
+	// snapshot is still valid on restart, since the WAL isn't rotated yet.
+	base := historyBase{seq: seq, hash: hist}
+	if err := saveHistoryBase(e.dir, base); err != nil {
+		return err
+	}
 	if err := segment.SaveState(filepath.Join(e.dir, snapshotFile), g.Config(), nodes, entryPoint, maxLevel, hasEntry, seq); err != nil {
 		return err
 	}
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.rotateWALLocked(seq, walOffset)
+	if err := e.rotateWALLocked(seq, walOffset); err != nil {
+		return err
+	}
+	e.histBase = base
+	return nil
 }
 
 // rotateWALLocked replaces the WAL with one holding only what was appended
@@ -1335,6 +1442,9 @@ func (e *Engine) rotateWALLocked(seq uint64, from int64) error {
 	if err != nil {
 		return err
 	}
+	_, hist := e.w.History()
+	w.SetHistory(hist)
+	e.archiveWALLocked()
 	// Rename, not truncate-in-place: a replication follower (see
 	// internal/storage/wal.Follow) may have this file open mid-tail, and
 	// a same-path truncate can race its size-based staleness check. A
@@ -1352,6 +1462,9 @@ func (e *Engine) rotateWALLocked(seq uint64, from int64) error {
 	w.SyncEvery(e.syncEvery)
 	e.snapshotSeq = seq
 	e.notifyWAL()
+	if e.walRetention > 0 {
+		pruneArchives(e.dir, e.walRetention)
+	}
 	return syncErr
 }
 

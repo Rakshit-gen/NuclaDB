@@ -88,6 +88,7 @@ type Writer struct {
 	mu      sync.Mutex
 	f       *os.File
 	nextSeq uint64
+	hist    uint64 // History through record nextSeq-1
 	failed  error // a write/sync failure makes further appends unsafe
 	closed  bool
 
@@ -295,6 +296,7 @@ func (w *Writer) AppendWithExtra(op Op, id uint64, vector []float32, extra []byt
 	if buf == nil {
 		return 0, ErrRecordTooLarge
 	}
+	hist := NextHistory(w.hist, buf[8:])
 
 	if _, err := w.f.Write(buf); err != nil {
 		return 0, w.failLocked(err)
@@ -303,6 +305,7 @@ func (w *Writer) AppendWithExtra(op Op, id uint64, vector []float32, extra []byt
 		return 0, w.failLocked(err)
 	}
 	w.nextSeq++
+	w.hist = hist
 	return seq, nil
 }
 
@@ -327,7 +330,7 @@ func (w *Writer) AppendRecords(recs []Record) error {
 	}
 
 	var buf []byte
-	next := w.nextSeq
+	next, hist := w.nextSeq, w.hist
 	for _, rec := range recs {
 		if rec.Seq != next {
 			return fmt.Errorf("wal: out-of-order append: got seq %d, want %d", rec.Seq, next)
@@ -336,6 +339,7 @@ func (w *Writer) AppendRecords(recs []Record) error {
 		if frame == nil {
 			return ErrRecordTooLarge
 		}
+		hist = NextHistory(hist, frame[8:])
 		buf = append(buf, frame...)
 		next++
 	}
@@ -346,6 +350,7 @@ func (w *Writer) AppendRecords(recs []Record) error {
 		return w.failLocked(err)
 	}
 	w.nextSeq = next
+	w.hist = hist
 	return nil
 }
 
@@ -373,7 +378,7 @@ func (w *Writer) AppendBatch(items []Record) ([]uint64, error) {
 
 	seqs := make([]uint64, len(items))
 	var buf []byte
-	nextSeq := w.nextSeq
+	nextSeq, hist := w.nextSeq, w.hist
 	for i, rec := range items {
 		rec.Seq = nextSeq
 		seqs[i] = rec.Seq
@@ -381,6 +386,7 @@ func (w *Writer) AppendBatch(items []Record) ([]uint64, error) {
 		if frame == nil {
 			return nil, ErrRecordTooLarge
 		}
+		hist = NextHistory(hist, frame[8:])
 		buf = append(buf, frame...)
 		nextSeq++
 	}
@@ -392,6 +398,7 @@ func (w *Writer) AppendBatch(items []Record) ([]uint64, error) {
 		return nil, w.failLocked(err)
 	}
 	w.nextSeq = nextSeq
+	w.hist = hist
 	return seqs, nil
 }
 
