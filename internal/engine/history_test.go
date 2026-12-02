@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"fmt"
+
+	"github.com/Rakshit-gen/nucladb/internal/storage/wal"
 	"os"
 	"path/filepath"
 	"testing"
@@ -191,5 +194,50 @@ func TestLoadSnapshotWithHistory(t *testing.T) {
 	defer dst.Close()
 	if _, h := dst.History(); h != hs {
 		t.Fatalf("after restart %x, want %x", h, hs)
+	}
+}
+
+// A replica applying a mixed burst as one batch ends in the leader's
+// state: runs of inserts are batched, but upserts, repeats, deletes and
+// metadata updates keep their log order.
+func TestApplyReplicatedBatchMatchesLeader(t *testing.T) {
+	leader := histCfgEngine(t, t.TempDir())
+	defer leader.Close()
+	v := func(x float32) []float32 {
+		out := make([]float32, testConfig().Dim)
+		out[0], out[1] = x, 1
+		return out
+	}
+	for i := uint64(1); i <= 40; i++ {
+		if err := leader.Insert(i%25, v(float32(i)), map[string]string{"i": string(rune('a' + i%26))}); err != nil {
+			t.Fatal(err)
+		}
+		switch i % 7 {
+		case 3:
+			if err := leader.Delete(i % 11); err != nil && err != ErrNotFound {
+				t.Fatal(err)
+			}
+		case 5:
+			_ = leader.UpdateMetadata(i%25, map[string]string{"m": "x"})
+		}
+	}
+	var recs []wal.Record
+	if _, err := wal.Replay(leader.WALPath(), func(r wal.Record) error { recs = append(recs, r); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	replica := histCfgEngine(t, t.TempDir())
+	defer replica.Close()
+	if err := replica.ApplyReplicatedBatch(recs); err != nil {
+		t.Fatal(err)
+	}
+	if replica.Len() != leader.Len() || replica.LastSeq() != leader.LastSeq() {
+		t.Fatalf("replica len %d seq %d, leader len %d seq %d", replica.Len(), replica.LastSeq(), leader.Len(), leader.LastSeq())
+	}
+	for id := uint64(0); id < 25; id++ {
+		lv, lm, lok := leader.Get(id)
+		rv, rm, rok := replica.Get(id)
+		if lok != rok || fmt.Sprint(lv, lm) != fmt.Sprint(rv, rm) {
+			t.Fatalf("id %d: leader %v %v %v, replica %v %v %v", id, lok, lv, lm, rok, rv, rm)
+		}
 	}
 }

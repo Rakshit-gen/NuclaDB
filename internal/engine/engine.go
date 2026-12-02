@@ -675,12 +675,49 @@ func (e *Engine) ApplyReplicatedBatch(recs []wal.Record) error {
 		return err
 	}
 	e.notifyWAL()
-	for _, rec := range recs {
+	// Runs of inserts go through InsertBatch, as a local group commit
+	// does, so a replica applies a burst on every core instead of one
+	// insert at a time. Anything else ends the run, keeping log order.
+	run := 0
+	flush := func(end int) error {
+		if run == end {
+			return nil
+		}
+		ids := make([]uint64, 0, end-run)
+		vecs := make([][]float32, 0, end-run)
+		for _, rec := range recs[run:end] {
+			ids = append(ids, rec.ID)
+			vecs = append(vecs, rec.Vector)
+		}
+		if err := e.graph.Load().InsertBatch(ids, vecs); err != nil {
+			return err
+		}
+		for _, rec := range recs[run:end] {
+			var m map[string]string
+			if len(rec.Extra) > 0 {
+				if err := json.Unmarshal(rec.Extra, &m); err != nil {
+					return err
+				}
+			}
+			e.setMeta(rec.ID, m)
+			e.seq = rec.Seq
+		}
+		run = end
+		return nil
+	}
+	for i, rec := range recs {
+		if rec.Op == wal.OpInsert {
+			continue
+		}
+		if err := flush(i); err != nil {
+			return err
+		}
 		if err := e.applyReplicatedLocked(rec); err != nil {
 			return err
 		}
+		run = i + 1
 	}
-	return nil
+	return flush(len(recs))
 }
 
 // applyReplicatedLocked applies one record already in the WAL. Caller
