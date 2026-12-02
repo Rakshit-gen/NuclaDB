@@ -14,7 +14,8 @@
 //     closes. 'C' is the same, but for a checked copy: the server
 //     answers only if its Current hook says the copy is in step with the
 //     shard's leader, and otherwise closes without answering. The steps
-//     below are for 'F'.
+//     below are for 'F'. 'H' follows like 'F' but compares histories
+//     instead of single records; see the note after step 5.
 //  1. The follower then sends its current sequence number (8
 //     bytes, big-endian; 0 for a brand-new replica), then one byte that is
 //     1 if it still has that record in its WAL, then that record's WAL
@@ -40,6 +41,17 @@
 //  5. Meanwhile the follower sends acks the other way: the sequence it has
 //     durably applied (8 bytes, big-endian), after a snapshot loads and
 //     whenever it has caught up with what it was sent.
+//
+// 'H' differs in steps 1 and 3. The follower sends its last sequence and
+// its WAL history through it (wal.NextHistory, 8 bytes, big-endian), and
+// the leader streams from there only if its own history through that
+// sequence is the same. A single record can match while an earlier one
+// differs; the history can't. A snapshot sent in step 3 carries the
+// leader's history through its sequence (8 more bytes after it), which
+// the follower adopts. A follower uses 'H' when the leader answers the
+// "replication-capabilities" request with "history", and 'F' when the
+// leader replies that it doesn't know that request (a version from before
+// 'H').
 //
 // With TLS set on both ends, every connection is mutual TLS and the
 // listener may bind to any address; without it, only loopback.
@@ -70,6 +82,15 @@ const pollInterval = time.Second
 // headerLen is the follower's opening message: seq, has-sum flag, sum.
 const headerLen = 8 + 1 + 4
 
+// historyHeaderLen is the 'H' follower's opening message: seq, history.
+const historyHeaderLen = 8 + 8
+
+// RemoteError is an error the server returned in reply to a request, as
+// opposed to a failure to reach it or read its answer.
+type RemoteError struct{ Msg string }
+
+func (e *RemoteError) Error() string { return e.Msg }
+
 const (
 	markerSnapshotFollows byte = 'S'
 	markerNoSnapshot      byte = 'N'
@@ -78,6 +99,11 @@ const (
 	modeProgress byte = 'P'
 	modeCurrent  byte = 'C'
 	modeRequest  byte = 'Q'
+	modeHistory  byte = 'H'
+
+	// opCapabilities asks which follow modes a server supports.
+	opCapabilities = "replication-capabilities"
+	capHistory     = "history"
 
 	maxRequest = 16 << 20
 )
@@ -99,6 +125,10 @@ type Server struct {
 	Current func(name string) bool
 	// Handle, when set, answers Client.Request calls; the name is the op.
 	Handle func(ctx context.Context, op string, payload []byte) ([]byte, error)
+
+	// legacy makes the server act like a version from before history
+	// checks, for tests of mixed-version clusters.
+	legacy bool
 }
 
 // Client connects to a Server. Its zero value dials plain TCP and keeps
@@ -260,7 +290,7 @@ func exchange(ctx context.Context, conn net.Conn, payload []byte) (reply []byte,
 	}
 	_ = conn.SetDeadline(time.Time{})
 	if status[0] != 1 {
-		return nil, errors.New(string(reply)), true
+		return nil, &RemoteError{Msg: string(reply)}, true
 	}
 	return reply, nil, true
 }
@@ -279,7 +309,9 @@ func (s *Server) serveRequests(ctx context.Context, conn net.Conn, op string) er
 		_ = conn.SetReadDeadline(time.Time{})
 		var reply []byte
 		status := byte(1)
-		if s.Handle == nil {
+		if op == opCapabilities && !s.legacy {
+			reply = []byte(capHistory)
+		} else if s.Handle == nil {
 			status, reply = 0, []byte("replication: no request handler")
 		} else if reply, err = s.Handle(ctx, op, payload); err != nil {
 			status, reply = 0, []byte(err.Error())
@@ -429,10 +461,18 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		_, err := conn.Write(buf[:])
 		return err
 	case modeFollow:
+	case modeHistory:
+		if s.legacy {
+			return fmt.Errorf("replication: unknown mode %q", open[0])
+		}
 	default:
 		return fmt.Errorf("replication: unknown mode %q", open[0])
 	}
-	header := make([]byte, headerLen)
+	n := headerLen
+	if open[0] == modeHistory {
+		n = historyHeaderLen
+	}
+	header := make([]byte, n)
 	if _, err := io.ReadFull(conn, header); err != nil {
 		return fmt.Errorf("replication: read from-seq: %w", err)
 	}
@@ -449,10 +489,14 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		}
 	}()
 	fromSeq := binary.BigEndian.Uint64(header[0:8])
-	hasSum := header[8] == 1
-	sum := binary.BigEndian.Uint32(header[9:13])
-
-	fromSeq, walFile, err := sendSnapshotIfNeeded(conn, e, fromSeq, hasSum, sum)
+	var walFile *os.File
+	if open[0] == modeHistory {
+		fromSeq, walFile, err = sendSnapshotIfDiverged(conn, e, fromSeq, binary.BigEndian.Uint64(header[8:16]))
+	} else {
+		hasSum := header[8] == 1
+		sum := binary.BigEndian.Uint32(header[9:13])
+		fromSeq, walFile, err = sendSnapshotIfNeeded(conn, e, fromSeq, hasSum, sum)
+	}
 	if err != nil {
 		return err
 	}
@@ -507,6 +551,44 @@ func sendSnapshotIfNeeded(conn net.Conn, e *engine.Engine, fromSeq uint64, hasSu
 	binary.BigEndian.PutUint64(seqBuf, seq)
 	if _, err := conn.Write(seqBuf); err != nil {
 		return 0, nil, fmt.Errorf("replication: send snapshot seq: %w", err)
+	}
+	if err := writeBlob(conn, snapshot); err != nil {
+		return 0, nil, fmt.Errorf("replication: send snapshot blob: %w", err)
+	}
+	if err := writeBlob(conn, metadata); err != nil {
+		return 0, nil, fmt.Errorf("replication: send metadata blob: %w", err)
+	}
+	return seq, nil, nil
+}
+
+// sendSnapshotIfDiverged is sendSnapshotIfNeeded for an 'H' follower whose
+// history through fromSeq is hist.
+func sendSnapshotIfDiverged(conn net.Conn, e *engine.Engine, fromSeq, hist uint64) (uint64, *os.File, error) {
+	walFile, resync, err := e.OpenWALForHistory(fromSeq, hist)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !resync {
+		if _, err := conn.Write([]byte{markerNoSnapshot}); err != nil {
+			_ = walFile.Close()
+			return 0, nil, fmt.Errorf("replication: send no-snapshot marker: %w", err)
+		}
+		return fromSeq, walFile, nil
+	}
+
+	snapshot, metadata, seq, hash, err := e.OpenSnapshotWithHistory()
+	if err != nil {
+		return 0, nil, fmt.Errorf("replication: snapshot for bootstrap: %w", err)
+	}
+	defer snapshot.Close()
+	defer metadata.Close()
+
+	var head [1 + 8 + 8]byte
+	head[0] = markerSnapshotFollows
+	binary.BigEndian.PutUint64(head[1:9], seq)
+	binary.BigEndian.PutUint64(head[9:17], hash)
+	if _, err := conn.Write(head[:]); err != nil {
+		return 0, nil, fmt.Errorf("replication: send snapshot header: %w", err)
 	}
 	if err := writeBlob(conn, snapshot); err != nil {
 		return 0, nil, fmt.Errorf("replication: send snapshot blob: %w", err)
@@ -626,7 +708,18 @@ func (c Client) Follow(ctx context.Context, addr, name string, e *engine.Engine)
 // is sent. From then until FollowReady returns, e holds a prefix of the
 // leader's log.
 func (c Client) FollowReady(ctx context.Context, addr, name string, e *engine.Engine, ready func()) error {
-	conn, err := c.dial(ctx, addr, modeFollow, name)
+	mode := modeHistory
+	caps, err := c.Query(ctx, addr, opCapabilities, nil)
+	var remote *RemoteError
+	switch {
+	case err == nil && string(caps) == capHistory:
+	case err == nil || errors.As(err, &remote):
+		mode = modeFollow // a leader from before history checks
+	default:
+		return fmt.Errorf("replication: ask capabilities: %w", err)
+	}
+
+	conn, err := c.dial(ctx, addr, mode, name)
 	if err != nil {
 		return err
 	}
@@ -637,19 +730,14 @@ func (c Client) FollowReady(ctx context.Context, addr, name string, e *engine.En
 		_ = conn.Close()
 	}()
 
-	fromSeq := e.LastSeq()
-	header := make([]byte, headerLen)
-	seqHeader := header
-	binary.BigEndian.PutUint64(seqHeader[0:8], fromSeq)
-	if fromSeq > 0 {
-		sum, found, err := e.RecordSum(fromSeq)
-		if err != nil {
-			return fmt.Errorf("replication: read own record %d: %w", fromSeq, err)
-		}
-		if found {
-			seqHeader[8] = 1
-			binary.BigEndian.PutUint32(seqHeader[9:13], sum)
-		}
+	var header []byte
+	if mode == modeHistory {
+		seq, hist := e.History()
+		header = make([]byte, historyHeaderLen)
+		binary.BigEndian.PutUint64(header[0:8], seq)
+		binary.BigEndian.PutUint64(header[8:16], hist)
+	} else if header, err = sumHeader(e); err != nil {
+		return err
 	}
 	if _, err := conn.Write(header); err != nil {
 		return fmt.Errorf("replication: send from-seq: %w", err)
@@ -661,15 +749,49 @@ func (c Client) FollowReady(ctx context.Context, addr, name string, e *engine.En
 		return fmt.Errorf("replication: read marker: %w", err)
 	}
 	if marker == markerSnapshotFollows {
-		seqBuf := make([]byte, 8)
-		if _, err := io.ReadFull(r, seqBuf); err != nil {
+		n := 8
+		if mode == modeHistory {
+			n = 16
+		}
+		head := make([]byte, n)
+		if _, err := io.ReadFull(r, head); err != nil {
 			return fmt.Errorf("replication: read snapshot seq: %w", err)
 		}
-		seq := binary.BigEndian.Uint64(seqBuf)
-		if err := e.LoadSnapshot(&blobReader{r: r}, &blobReader{r: r}, seq); err != nil {
+		seq := binary.BigEndian.Uint64(head[0:8])
+		if mode == modeHistory {
+			err = e.LoadSnapshotWithHistory(&blobReader{r: r}, &blobReader{r: r}, seq, binary.BigEndian.Uint64(head[8:16]))
+		} else {
+			err = e.LoadSnapshot(&blobReader{r: r}, &blobReader{r: r}, seq)
+		}
+		if err != nil {
 			return fmt.Errorf("replication: load snapshot: %w", err)
 		}
 	}
+	return streamFollow(conn, r, e, ready)
+}
+
+// sumHeader is the 'F' follower's opening message: its last sequence and
+// that record's checksum.
+func sumHeader(e *engine.Engine) ([]byte, error) {
+	fromSeq := e.LastSeq()
+	header := make([]byte, headerLen)
+	seqHeader := header
+	binary.BigEndian.PutUint64(seqHeader[0:8], fromSeq)
+	if fromSeq > 0 {
+		sum, found, err := e.RecordSum(fromSeq)
+		if err != nil {
+			return nil, fmt.Errorf("replication: read own record %d: %w", fromSeq, err)
+		}
+		if found {
+			seqHeader[8] = 1
+			binary.BigEndian.PutUint32(seqHeader[9:13], sum)
+		}
+	}
+	return header, nil
+}
+
+// streamFollow applies the live record stream after the handshake.
+func streamFollow(conn net.Conn, r *bufio.Reader, e *engine.Engine, ready func()) error {
 	ack := func() error {
 		var buf [8]byte
 		binary.BigEndian.PutUint64(buf[:], e.LastSeq())
