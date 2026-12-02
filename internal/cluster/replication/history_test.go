@@ -184,3 +184,44 @@ func TestFollowDoesNotFallBackWhenUnreachable(t *testing.T) {
 		t.Fatal("Follow succeeded against a closed port")
 	}
 }
+
+// A follower that fell two leader snapshots behind catches up from the
+// leader's WAL archives: it ends on the leader's history without a
+// snapshot install, which would have moved its own snapshot sequence.
+func TestFollowCatchesUpFromArchives(t *testing.T) {
+	for _, retention := range []int64{0, 1 << 20} {
+		leader, replica := openEngine(t), openEngine(t)
+		leader.SetWALRetention(retention)
+		ctx, cancel := context.WithCancel(context.Background())
+		addr := startServer(t, ctx, leader)
+		insert(t, leader, 1, 1)
+		insert(t, leader, 2, 2)
+		follow(t, addr, replica, 2)
+
+		for id := uint64(3); id <= 6; id++ {
+			insert(t, leader, id, float32(id))
+			if id%2 == 0 {
+				if err := leader.Snapshot(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		insert(t, leader, 7, 7)
+		before := replica.SnapshotSeq()
+		follow(t, addr, replica, 7)
+		cancel()
+
+		ls, lh := leader.History()
+		rs, rh := replica.History()
+		if ls != rs || lh != rh {
+			t.Fatalf("retention %d: replica (%d, %x), leader (%d, %x)", retention, rs, rh, ls, lh)
+		}
+		snapshotted := replica.SnapshotSeq() != before
+		if retention > 0 && snapshotted {
+			t.Fatal("caught up by snapshot although archives covered the gap")
+		}
+		if retention == 0 && !snapshotted {
+			t.Fatal("test setup: without archives the replica should need a snapshot")
+		}
+	}
+}

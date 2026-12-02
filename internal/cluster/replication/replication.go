@@ -490,8 +490,27 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 	}()
 	fromSeq := binary.BigEndian.Uint64(header[0:8])
 	var walFile *os.File
+	w := bufio.NewWriter(conn)
 	if open[0] == modeHistory {
-		fromSeq, walFile, err = sendSnapshotIfDiverged(conn, e, fromSeq, binary.BigEndian.Uint64(header[8:16]))
+		var stream *engine.WALStream
+		fromSeq, stream, err = sendSnapshotIfDiverged(conn, e, fromSeq, binary.BigEndian.Uint64(header[8:16]))
+		if err != nil {
+			return err
+		}
+		if stream != nil {
+			walFile = stream.Live
+			stream.Live = nil
+			err = stream.StreamArchives(func(rec wal.Record, _ []byte) error {
+				_, err := w.Write(wal.EncodeRecord(rec))
+				return err
+			})
+			fromSeq = stream.Through
+			stream.Close()
+			if err != nil {
+				_ = walFile.Close()
+				return err
+			}
+		}
 	} else {
 		hasSum := header[8] == 1
 		sum := binary.BigEndian.Uint32(header[9:13])
@@ -501,7 +520,6 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) error {
 		return err
 	}
 
-	w := bufio.NewWriter(conn)
 	if walFile == nil {
 		walFile, err = os.Open(e.WALPath())
 		if err != nil {
@@ -563,17 +581,18 @@ func sendSnapshotIfNeeded(conn net.Conn, e *engine.Engine, fromSeq uint64, hasSu
 
 // sendSnapshotIfDiverged is sendSnapshotIfNeeded for an 'H' follower whose
 // history through fromSeq is hist.
-func sendSnapshotIfDiverged(conn net.Conn, e *engine.Engine, fromSeq, hist uint64) (uint64, *os.File, error) {
-	walFile, resync, err := e.OpenWALForHistory(fromSeq, hist)
+// It returns the stream to send when no snapshot was needed.
+func sendSnapshotIfDiverged(conn net.Conn, e *engine.Engine, fromSeq, hist uint64) (uint64, *engine.WALStream, error) {
+	stream, resync, err := e.OpenWALForHistory(fromSeq, hist)
 	if err != nil {
 		return 0, nil, err
 	}
 	if !resync {
 		if _, err := conn.Write([]byte{markerNoSnapshot}); err != nil {
-			_ = walFile.Close()
+			stream.Close()
 			return 0, nil, fmt.Errorf("replication: send no-snapshot marker: %w", err)
 		}
-		return fromSeq, walFile, nil
+		return fromSeq, stream, nil
 	}
 
 	snapshot, metadata, seq, hash, err := e.OpenSnapshotWithHistory()

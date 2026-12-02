@@ -96,3 +96,54 @@ func HistoryAtFile(f *os.File, baseSeq, baseHash, seq uint64) (h uint64, found b
 		next++
 	}
 }
+
+// ScanRange calls fn, in order, for the records numbered after+1 through
+// stop in the log in f, with each record's payload. It stops at the first
+// record it can't read or that isn't the next number, and returns the last
+// number it passed to fn (after, if none). Records at or before after are
+// skipped. It doesn't change f's offset.
+func ScanRange(f *os.File, after, stop uint64, fn func(rec Record, payload []byte) error) (last uint64, err error) {
+	last = after
+	if stop <= after {
+		return last, nil
+	}
+	r := bufio.NewReader(io.NewSectionReader(f, 0, math.MaxInt64))
+	header := make([]byte, 8)
+	for {
+		if _, err := io.ReadFull(r, header); err != nil {
+			return last, nil
+		}
+		length := binary.LittleEndian.Uint32(header[0:4])
+		if length < 4 || length > maxRecordLen {
+			return last, nil
+		}
+		payload := make([]byte, length-4)
+		if _, err := io.ReadFull(r, payload); err != nil {
+			return last, nil
+		}
+		if crc32.ChecksumIEEE(payload) != binary.LittleEndian.Uint32(header[4:8]) {
+			return last, nil
+		}
+		if len(payload) < 8 {
+			return last, nil
+		}
+		seq := binary.LittleEndian.Uint64(payload[0:8])
+		if seq <= last {
+			continue
+		}
+		if seq != last+1 {
+			return last, nil
+		}
+		rec, err := decodePayload(payload)
+		if err != nil {
+			return last, nil
+		}
+		if err := fn(rec, payload); err != nil {
+			return last, err
+		}
+		last = seq
+		if last == stop {
+			return last, nil
+		}
+	}
+}

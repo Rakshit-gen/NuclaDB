@@ -74,40 +74,49 @@ func (e *Engine) History() (seq, hash uint64) {
 	return e.w.History()
 }
 
-// OpenWALForHistory is OpenWALForReplication for a follower that sent the
-// history through its last record, fromSeq. The follower can resume from
-// the live WAL only if this engine's history through fromSeq is the same,
-// meaning both hold the same records up to it.
-func (e *Engine) OpenWALForHistory(fromSeq, hash uint64) (f *os.File, needSnapshot bool, err error) {
+// OpenWALForHistory finds what a follower needs after its last record,
+// fromSeq, given its history through it. The follower can resume from the
+// log only if this engine's history through fromSeq is the same, meaning
+// both hold the same records up to it. A follower behind the latest
+// snapshot is served from WAL archives (see SetWALRetention) when they
+// reach back to it. needSnapshot is true when nothing can serve it.
+func (e *Engine) OpenWALForHistory(fromSeq, hash uint64) (s *WALStream, needSnapshot bool, err error) {
 	e.snapMu.Lock()
 	defer e.snapMu.Unlock()
 	e.mu.Lock()
-	snapshotSeq, base := e.snapshotSeq, e.histBase
+	base := e.histBase
 	lastSeq, lastHash := e.w.History()
 	e.mu.Unlock()
-	if fromSeq < snapshotSeq || fromSeq > lastSeq {
+	if fromSeq > lastSeq {
 		return nil, true, nil
 	}
-	f, err = os.Open(e.WALPath())
-	if err != nil {
+	s = &WALStream{From: fromSeq, Through: fromSeq}
+	if fromSeq < base.seq {
+		if s.Archives = e.catchUpLocked(fromSeq, hash, base); s.Archives == nil {
+			return nil, true, nil
+		}
+		s.Through = base.seq
+	}
+	if s.Live, err = os.Open(e.WALPath()); err != nil {
+		s.Close()
 		return nil, false, err
 	}
-	var mine uint64
-	found := true
-	if fromSeq == lastSeq {
-		mine = lastHash
-	} else {
-		mine, found, err = wal.HistoryAtFile(f, base.seq, base.hash, fromSeq)
+	if s.Archives != nil {
+		return s, false, nil
+	}
+	mine, found := lastHash, true
+	if fromSeq != lastSeq {
+		mine, found, err = wal.HistoryAtFile(s.Live, base.seq, base.hash, fromSeq)
 		if err != nil {
-			_ = f.Close()
+			s.Close()
 			return nil, false, err
 		}
 	}
 	if !found || mine != hash {
-		_ = f.Close()
+		s.Close()
 		return nil, true, nil
 	}
-	return f, false, nil
+	return s, false, nil
 }
 
 // OpenSnapshotWithHistory is OpenSnapshot, also returning the WAL history

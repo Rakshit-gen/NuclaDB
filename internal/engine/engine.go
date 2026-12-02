@@ -85,6 +85,9 @@ type Engine struct {
 	// histBase is a WAL history (see history.go) at or after snapshotSeq,
 	// from which the history through any later record can be computed.
 	histBase historyBase
+	// walRetention bounds the WAL archives kept for catching up replicas
+	// (archive.go). Guarded by mu.
+	walRetention int64
 
 	metaMu   sync.RWMutex
 	metadata map[uint64]map[string]string
@@ -224,6 +227,8 @@ func openEngine(dir string, cfg hnsw.Config, syncParent func() error) (*Engine, 
 			_ = w.Close()
 			return nil, err
 		}
+		removeArchives(dir) // they continue a history this log left
+
 	}
 	w.SetHistory(hist)
 
@@ -861,6 +866,7 @@ func (e *Engine) LoadSnapshotWithHistory(snapshotR, metadataR io.Reader, seq, ha
 	e.seq = gotSeq
 	e.snapshotSeq = gotSeq
 	e.histBase = base
+	removeArchives(e.dir) // another history's log
 	e.metaMu.Lock()
 	e.metadata = metadata
 	e.filters = newFilterIndex(metadata)
@@ -1401,6 +1407,7 @@ func (e *Engine) rotateWALLocked(seq uint64, from int64) error {
 	}
 	_, hist := e.w.History()
 	w.SetHistory(hist)
+	e.archiveWALLocked()
 	// Rename, not truncate-in-place: a replication follower (see
 	// internal/storage/wal.Follow) may have this file open mid-tail, and
 	// a same-path truncate can race its size-based staleness check. A
@@ -1418,6 +1425,9 @@ func (e *Engine) rotateWALLocked(seq uint64, from int64) error {
 	w.SyncEvery(e.syncEvery)
 	e.snapshotSeq = seq
 	e.notifyWAL()
+	if e.walRetention > 0 {
+		pruneArchives(e.dir, e.walRetention)
+	}
 	return syncErr
 }
 
