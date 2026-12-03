@@ -89,7 +89,7 @@ type Writer struct {
 	f       *os.File
 	nextSeq uint64
 	hist    uint64 // History through record nextSeq-1
-	failed  error // a write/sync failure makes further appends unsafe
+	failed  error  // a write/sync failure makes further appends unsafe
 	closed  bool
 
 	interval time.Duration // > 0: fsync on a timer instead of per append
