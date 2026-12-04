@@ -323,7 +323,7 @@ func parseKV(pairs []string) (map[string]string, error) {
 	for _, p := range pairs {
 		k, v, ok := strings.Cut(p, "=")
 		if !ok {
-			continue
+			return nil, fmt.Errorf("metadata %q: want key=value", p)
 		}
 		if typed, found := strings.CutSuffix(k, ":"); found {
 			s, err := engine.ValueFromJSON(json.RawMessage(v))
@@ -337,25 +337,21 @@ func parseKV(pairs []string) (map[string]string, error) {
 	return m, nil
 }
 
-// filterKV reads -filter pairs. key:=value is accepted the same as
+// parseFilter reads a -filter pair. key:=value is accepted the same as
 // key=value, since filters compare the text form ("2024", "true").
-func filterKV(pairs []string) (map[string]string, error) {
-	m := make(map[string]string, len(pairs))
-	for _, p := range pairs {
-		k, v, ok := strings.Cut(p, "=")
-		if !ok {
-			continue
-		}
-		if typed, found := strings.CutSuffix(k, ":"); found {
-			var f engine.FilterValue
-			if err := f.UnmarshalJSON([]byte(v)); err != nil {
-				return nil, fmt.Errorf("%s: %w", p, err)
-			}
-			k, v = typed, string(f)
-		}
-		m[k] = v
+func parseFilter(p string) (*pb.MetadataFilter, error) {
+	k, v, ok := strings.Cut(p, "=")
+	if !ok {
+		return nil, fmt.Errorf("-filter %q: want key=value", p)
 	}
-	return m, nil
+	if typed, found := strings.CutSuffix(k, ":"); found {
+		var f engine.FilterValue
+		if err := f.UnmarshalJSON([]byte(v)); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		k, v = typed, string(f)
+	}
+	return &pb.MetadataFilter{Key: k, Value: v}, nil
 }
 
 // kvArgs checks that every positional argument is key=value.
@@ -830,15 +826,16 @@ func deleteByFilter(addr, tenant string, filters, where kvFlags, jsonOut bool) e
 }
 
 // cliFilters turns -filter key=value and -where key:op:value flags into
-// request filters.
+// request filters. A vector must match every one, so none may be dropped:
+// delete would then remove more than was asked for.
 func cliFilters(filters, where kvFlags) ([]*pb.MetadataFilter, error) {
 	var out []*pb.MetadataFilter
-	fkv, err := filterKV(filters)
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range fkv {
-		out = append(out, &pb.MetadataFilter{Key: k, Value: v})
+	for _, p := range filters {
+		f, err := parseFilter(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
 	}
 	for _, w := range where {
 		f, err := parseWhere(w)

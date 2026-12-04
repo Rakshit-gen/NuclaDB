@@ -70,3 +70,16 @@ func TestConnFailureOnlyForConnections(t *testing.T) {
 		t.Error("a server's Unavailable answer was treated as a connection failure")
 	}
 }
+
+func TestCLIFiltersKeepsEveryFilter(t *testing.T) {
+	f, err := cliFilters(kvFlags{"tags=a", "tags=b", "year:=2024"}, kvFlags{"year:gte:2020"})
+	if err != nil || len(f) != 4 || f[0].GetValue() != "a" || f[1].GetValue() != "b" || f[2].GetKey() != "year" || f[2].GetValue() != "2024" {
+		t.Fatalf("filters %v, err %v", f, err)
+	}
+	if f, err := cliFilters(kvFlags{"draft"}, kvFlags{"year:lt:2024"}); err == nil {
+		t.Fatalf("a -filter without = was dropped, leaving %v", f)
+	}
+	if md, err := parseKV([]string{"title"}); err == nil {
+		t.Fatalf("a -meta without = was dropped, leaving %v", md)
+	}
+}
