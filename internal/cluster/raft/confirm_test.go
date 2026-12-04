@@ -90,6 +90,10 @@ func TestConfirmLeadershipFailsWhenPartitioned(t *testing.T) {
 		}
 		tr.Disconnect(raft.ServerAddress(leader.ID()))
 	}
+	// Raft counts any follower reply that arrives after the check starts,
+	// even to a heartbeat sent before it. Let replies already on their way
+	// when the links were cut land first.
+	time.Sleep(20 * time.Millisecond)
 	done := make(chan error, 1)
 	go func() { done <- leader.ConfirmLeadership() }()
 	select {

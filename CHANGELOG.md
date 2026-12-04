@@ -4,6 +4,13 @@ User-visible changes in each release. Versions follow semver; before 1.0
 a minor release may break compatibility. The full commit list for each
 release is on its GitHub release page.
 
+## Unreleased
+
+- `nucladbd` refuses to start with an argument that isn't a flag. It used to ignore every flag after one, so `nucladbd -require-tenant true -api-keys keys.json` ran without API keys. On/off flags take a value only as `-flag=false`. `cluster-certs` and `cluster-leave` check the same way.
+- `nucladb-cli` refuses a `-filter` or `-meta` without `=`, and applies every `-filter` when several name the same key. It used to drop the first kind and all but the last of the second, so `delete -filter draft -where year:lt:2024` deleted everything before 2024.
+- `nucladb-cli import` keeps each item's `text`, `sparse` and `named_vectors`. It used to drop them.
+- `nucladb-cli` commands that take one argument refuse more. `delete 1 2` used to delete only 1, and `import *.jsonl` read only the first file.
+
 ## 1.1.0 (2026-12-02)
 
 - A shard leader that Raft confirmed serves reads for 200 ms without asking again. A node that takes over a shard holds its writes for 400 ms, at admission and again at acknowledgement, so no former leader can still be serving reads that miss them. A lease must hold on both the monotonic and the wall clock, so a machine that slept doesn't keep one. On a 3-node laptop cluster, single-client cluster search rose 42% to 68% with recall unchanged. Writes to a shard can wait up to 400 ms after it changes leader.

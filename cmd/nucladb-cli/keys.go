@@ -73,7 +73,10 @@ func runKeys(addr string, args []string) error {
 func runRevokeKey(addr string, args []string) error {
 	fs := flag.NewFlagSet("revoke-key", flag.ExitOnError)
 	id := fs.String("id", "", "key id from \"keys\", like key_0123456789abcdef (or the first argument)")
-	kid := orArg(*id, parseArgs(fs, args), 0)
+	kid, err := oneArg(*id, parseArgs(fs, args))
+	if err != nil {
+		return err
+	}
 	if kid == "" {
 		return usageError("revoke-key <key-id>")
 	}

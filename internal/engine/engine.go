@@ -996,10 +996,6 @@ func recoverSnapshotInstall(dir string) error {
 	return syncDir(dir)
 }
 
-// writeFileAtomic replaces path with data so that after a crash the file
-// holds either the old contents or the new, never a torn or empty mix: the
-// temp file is fsynced before the rename, and the directory after it so the
-// rename itself is durable.
 // writeFileFrom copies r into a new file at path and fsyncs it.
 func writeFileFrom(path string, r io.Reader) error {
 	dir, name := filepath.Split(path)
@@ -1026,6 +1022,10 @@ func writeFileFrom(path string, r io.Reader) error {
 	return f.Close()
 }
 
+// writeFileAtomic replaces path with data so that after a crash the file
+// holds either the old contents or the new, never a torn or empty mix: the
+// temp file is fsynced before the rename, and the directory after it so the
+// rename itself is durable.
 func writeFileAtomic(path string, data []byte) error {
 	dir, name := filepath.Split(path)
 	root, err := os.OpenRoot(filepath.Clean(dir))

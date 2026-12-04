@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"os"
@@ -52,18 +53,8 @@ func listArchives(dir string) ([]walArchive, error) {
 			size: info.Size(),
 		})
 	}
-	slices.SortFunc(out, func(a, b walArchive) int { return int64Cmp(a.base.seq, b.base.seq) })
+	slices.SortFunc(out, func(a, b walArchive) int { return cmp.Compare(a.base.seq, b.base.seq) })
 	return out, nil
-}
-
-func int64Cmp(a, b uint64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 // SetWALRetention keeps up to n bytes of WAL that snapshots rotate out, for

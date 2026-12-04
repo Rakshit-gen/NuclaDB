@@ -74,7 +74,7 @@ func runGet(addr string, args []string) error {
 	tenant := fs.String("tenant", "", "tenant (default: \"default\")")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON")
 	pos := parseArgs(fs, args)
-	idv := orArg(*id, pos, 0)
+	idv := orArg(*id, pos)
 	if idv == "" {
 		return usageError("get <id> [<id> ...] [-tenant name]")
 	}
@@ -163,7 +163,7 @@ func runUpdateMetadata(addr string, args []string) error {
 	var meta kvFlags
 	fs.Var(&meta, "meta", "metadata key=value pair; repeatable (or key=value arguments). Replaces all existing metadata")
 	pos := parseArgs(fs, args)
-	idv := orArg(*id, pos, 0)
+	idv := orArg(*id, pos)
 	if *id == "" && len(pos) > 0 {
 		pos = pos[1:]
 	}
@@ -263,7 +263,10 @@ func runTenants(addr string, args []string) error {
 func runDeleteTenant(addr string, args []string) error {
 	fs := flag.NewFlagSet("delete-tenant", flag.ExitOnError)
 	id := fs.String("id", "", "tenant name (or the first argument)")
-	name := orArg(*id, parseArgs(fs, args), 0)
+	name, err := oneArg(*id, parseArgs(fs, args))
+	if err != nil {
+		return err
+	}
 	if name == "" {
 		return usageError("delete-tenant <name>")
 	}
@@ -281,7 +284,10 @@ func runSetQuota(addr string, args []string) error {
 	id := fs.String("id", "", "tenant name (or the first argument)")
 	maxVectors := fs.Int64("max-vectors", 0, "max vectors this tenant may hold (0 = unlimited)")
 	maxQPS := fs.Float64("max-qps", 0, "max requests/sec for this tenant (0 = unlimited)")
-	name := orArg(*id, parseArgs(fs, args), 0)
+	name, err := oneArg(*id, parseArgs(fs, args))
+	if err != nil {
+		return err
+	}
 	if name == "" {
 		return usageError("set-quota <name> [-max-vectors N] [-max-qps N]")
 	}

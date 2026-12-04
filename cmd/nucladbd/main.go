@@ -94,6 +94,9 @@ func main() {
 		return
 	}
 	flag.Parse()
+	if err := noArgs(flag.CommandLine); err != nil {
+		log.Fatalf("nucladbd: %v", err)
+	}
 	if *searchLimit < 0 || *searchLimit > grpcapi.MaxExpensiveSearchLimit {
 		log.Fatalf("nucladbd: -expensive-search-limit must be between 0 and %d", grpcapi.MaxExpensiveSearchLimit)
 	}
@@ -427,6 +430,16 @@ func main() {
 		return
 	}
 	log.Println("nucladbd: clean shutdown, final snapshot written")
+}
+
+// noArgs fails if fs was left with an argument that isn't a flag. Parsing
+// stops there, so "-require-tenant true -api-keys keys.json" would run
+// without the keys.
+func noArgs(fs *flag.FlagSet) error {
+	if fs.NArg() == 0 {
+		return nil
+	}
+	return fmt.Errorf("unexpected argument %q (every setting is a flag, and on/off flags take a value only as -flag=false)", fs.Arg(0))
 }
 
 func loopbackAddress(addr string) bool {

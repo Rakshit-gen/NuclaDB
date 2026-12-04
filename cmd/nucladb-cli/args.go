@@ -36,12 +36,25 @@ func isNegativeNumber(s string) bool {
 	return len(s) > 1 && s[0] == '-' && (s[1] == '.' || (s[1] >= '0' && s[1] <= '9'))
 }
 
-// orArg returns flagVal, or else pos[i], or else "".
-func orArg(flagVal string, pos []string, i int) string {
-	if flagVal != "" || i >= len(pos) {
+// orArg returns flagVal, or else the first of pos, or else "".
+func orArg(flagVal string, pos []string) string {
+	if flagVal != "" || len(pos) == 0 {
 		return flagVal
 	}
-	return pos[i]
+	return pos[0]
+}
+
+// oneArg is orArg for a command that takes a single argument. It fails on
+// any more, so "delete 1 2" can't delete just 1 and report success.
+func oneArg(flagVal string, pos []string) (string, error) {
+	val := orArg(flagVal, pos)
+	if flagVal == "" && len(pos) > 0 {
+		pos = pos[1:]
+	}
+	if len(pos) > 0 {
+		return "", fmt.Errorf("unexpected argument %q: this command takes one", pos[0])
+	}
+	return val, nil
 }
 
 // commands lists every subcommand, for suggestions.
