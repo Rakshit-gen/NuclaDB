@@ -40,6 +40,9 @@ func clusterCerts(args []string) error {
 	hosts := fl.String("hosts", "", "comma-separated IPs and DNS names other nodes and clients reach this node at")
 	days := fl.Int("days", 365, "how long the certificate is valid")
 	_ = fl.Parse(args)
+	if err := noArgs(fl); err != nil {
+		return err
+	}
 	if *name == "" || *hosts == "" || *days < 1 {
 		return errors.New("cluster-certs needs -name and -hosts")
 	}
@@ -102,6 +105,9 @@ func clusterLeave(args []string) error {
 	key := fl.String("cluster-key", "", "its private key")
 	caFile := fl.String("cluster-ca", "", "the cluster CA certificate")
 	_ = fl.Parse(args)
+	if err := noArgs(fl); err != nil {
+		return err
+	}
 	if *node == "" || *addr == "" {
 		return errors.New("cluster-leave needs -node and -addr")
 	}
