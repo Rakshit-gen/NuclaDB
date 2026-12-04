@@ -126,7 +126,10 @@ array or JSON lines (one object per line):
 {"id": "4", "vector": [-0.5, 0.1, 0.9], "metadata": {"title": "four"}}
 ```
 
-`values` works in place of `vector`.
+`values` works in place of `vector`. An item can also have `text`,
+`sparse` (`{"indices": [3], "values": [0.5]}`) and `named_vectors`
+(`{"title": [1, 0]}`), the same fields as in the REST API and in
+`get -json`.
 
 | Flag      | Description                                                   |
 |-----------|------------------------------------------------------------------|

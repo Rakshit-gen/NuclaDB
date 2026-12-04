@@ -83,3 +83,35 @@ func TestCLIFiltersKeepsEveryFilter(t *testing.T) {
 		t.Fatalf("a -meta without = was dropped, leaving %v", md)
 	}
 }
+
+func TestOneArgRefusesMore(t *testing.T) {
+	if v, err := oneArg("", []string{"1"}); err != nil || v != "1" {
+		t.Fatalf("got %q, %v", v, err)
+	}
+	if v, err := oneArg("1", nil); err != nil || v != "1" {
+		t.Fatalf("got %q, %v", v, err)
+	}
+	if _, err := oneArg("", []string{"1", "2"}); err == nil {
+		t.Fatal("a second argument was ignored")
+	}
+	if _, err := oneArg("1", []string{"2"}); err == nil {
+		t.Fatal("an argument next to -id was ignored")
+	}
+}
+
+func TestImportKeepsEveryField(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.jsonl")
+	line := `{"id":"1","vector":[1,2],"text":"raft","sparse":{"indices":[3],"values":[0.5]},"named_vectors":{"title":[4,5]}}`
+	if err := os.WriteFile(p, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := readItems(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := items[0].pb("docs")
+	if v.GetTenantId() != "docs" || v.GetText() != "raft" || v.GetSparse().GetIndices()[0] != 3 ||
+		v.GetSparse().GetValues()[0] != 0.5 || !slices.Equal(v.GetNamedVectors()["title"].GetValues(), []float32{4, 5}) {
+		t.Fatalf("import lost a field: %v", v)
+	}
+}

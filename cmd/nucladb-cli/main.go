@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -174,7 +175,7 @@ Examples:
 
 Inserting into a tenant that doesn't exist yet creates it, sized for the
 vector. Without -tenant, commands use the "default" tenant, whose size is
-the server's -dim (128 unless set). Add -json to any command for output
+the server's -dim (128 unless set). Most commands take -json for output
 you can pipe into jq.
 
 Environment:
@@ -410,7 +411,10 @@ func runCreateTenant(addr string, args []string) error {
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
 	pos := parseArgs(fs, args)
 
-	name := orArg(*id, pos, 0)
+	name, err := oneArg(*id, pos)
+	if err != nil {
+		return err
+	}
 	if name == "" {
 		return usageError("create-tenant <name> [-dim N] [-metric cosine|l2|dot] [-index hnsw|sq8|pq]")
 	}
@@ -475,11 +479,11 @@ func runInsert(addr string, args []string) error {
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
 	pos := parseArgs(fs, args)
 
-	idv := orArg(*id, pos, 0)
+	idv := orArg(*id, pos)
 	if *id == "" && len(pos) > 0 {
 		pos = pos[1:]
 	}
-	vecv := orArg(*vec, pos, 0)
+	vecv := orArg(*vec, pos)
 	if *vec == "" && len(pos) > 0 {
 		pos = pos[1:]
 	}
@@ -532,6 +536,27 @@ type importItem struct {
 	Vector   []float32       `json:"vector"` // accepted as a synonym for values
 	Metadata engine.Metadata `json:"metadata"`
 	TenantID string          `json:"tenant_id"`
+	Text     string          `json:"text"`
+	Sparse   *struct {
+		Indices []uint32  `json:"indices"`
+		Values  []float32 `json:"values"`
+	} `json:"sparse"`
+	NamedVectors map[string][]float32 `json:"named_vectors"`
+}
+
+// pb is it as a request vector; tenant is used if it names none.
+func (it *importItem) pb(tenant string) *pb.Vector {
+	v := &pb.Vector{Id: it.ID, Values: it.Values, Metadata: it.Metadata, TenantId: cmp.Or(it.TenantID, tenant), Text: it.Text}
+	if it.Sparse != nil {
+		v.Sparse = &pb.SparseVector{Indices: it.Sparse.Indices, Values: it.Sparse.Values}
+	}
+	if len(it.NamedVectors) > 0 {
+		v.NamedVectors = make(map[string]*pb.DenseVector, len(it.NamedVectors))
+		for name, vals := range it.NamedVectors {
+			v.NamedVectors[name] = &pb.DenseVector{Values: vals}
+		}
+	}
+	return v
 }
 
 // readItems reads a JSON array of items, or one item per line (JSON
@@ -610,7 +635,10 @@ func runBatchUpsert(addr string, args []string) error {
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a human-friendly line")
 	pos := parseArgs(fs, args)
 
-	path := orArg(*file, pos, 0)
+	path, err := oneArg(*file, pos)
+	if err != nil {
+		return err
+	}
 	if path == "" {
 		return usageError("import <file.json|file.jsonl|-> [-tenant name]")
 	}
@@ -622,12 +650,8 @@ func runBatchUpsert(addr string, args []string) error {
 		return fmt.Errorf("%s has no vectors", path)
 	}
 	vectors := make([]*pb.Vector, len(items))
-	for i, it := range items {
-		tenantID := it.TenantID
-		if tenantID == "" {
-			tenantID = *tenant
-		}
-		vectors[i] = &pb.Vector{Id: it.ID, Values: it.Values, Metadata: it.Metadata, TenantId: tenantID}
+	for i := range items {
+		vectors[i] = items[i].pb(*tenant)
 	}
 
 	conn, err := dial(addr)
@@ -688,12 +712,14 @@ func runSearch(addr string, args []string) error {
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON instead of a table")
 	pos := parseArgs(fs, args)
 
-	vecv := orArg(*vec, pos, 0)
+	vecv, err := oneArg(*vec, pos)
+	if err != nil {
+		return err
+	}
 	if vecv == "" && *text == "" && *sparse == "" {
 		return usageError("search <vector> [-text words] [-sparse i:v,...] [-tenant name] [-k 10] [-where key:op:value]")
 	}
 	var query []float32
-	var err error
 	if vecv != "" {
 		if query, err = parseVector(vecv); err != nil {
 			return err
@@ -776,7 +802,10 @@ func runDelete(addr string, args []string) error {
 	fs.Var(&where, "where", "delete every vector matching key:op[:value], e.g. year:lt:2024; repeatable")
 	pos := parseArgs(fs, args)
 
-	idv := orArg(*id, pos, 0)
+	idv, err := oneArg(*id, pos)
+	if err != nil {
+		return err
+	}
 	if len(filters)+len(where) > 0 {
 		if idv != "" {
 			return fmt.Errorf("give an id or filters, not both")
