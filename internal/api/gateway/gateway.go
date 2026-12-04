@@ -42,6 +42,8 @@ type Handler struct {
 //	POST   /v1/vectors:batch  -> BatchUpsert
 //	DELETE /v1/vectors/{id}   -> Delete
 //	POST   /v1/search         -> Search
+//	POST   /v1/search:batch   -> SearchBatch
+//	POST   /v1/vectors:get    -> GetBatch
 //	GET    /v1/vectors/{id}   -> Get
 //	PATCH  /v1/vectors/{id}   -> UpdateMetadata
 //	GET    /v1/vectors        -> List (page_token, page_size query params)
