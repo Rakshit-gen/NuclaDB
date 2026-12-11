@@ -1,5 +1,7 @@
 # Benchmarks
 
+[December 2026 SIFT-1M comparison of NuclaDB v1.1.0 and Qdrant v1.20.3](benchmark-sift1m-v1.1.0.md) includes recall-target results, pass-level data, hardware, and reproduction commands.
+
 How NuclaDB compares with Qdrant, how it was measured, and how the numbers got here. The short version is in the [README](../README.md#how-fast-is-it).
 
 NuclaDB against a real Qdrant 1.19 on SIFT-1M (1,000,000 vectors, 128
