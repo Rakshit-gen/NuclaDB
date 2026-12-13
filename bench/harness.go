@@ -2,6 +2,7 @@ package bench
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -53,6 +54,11 @@ type Report struct {
 	// BuildFootprintBytes is FootprintBytes after the build.
 	BuildFootprintBytes uint64
 	Points              []Point
+	// LoadBefore and LoadAfter are the host's 1, 5 and 15 minute load
+	// averages around this backend's run. Client and server share the
+	// machine, so a busy host shows up here before it shows up as a slow
+	// engine.
+	LoadBefore, LoadAfter string
 }
 
 // Run bulk-loads base into backend, then measures recall@topK and QPS at
@@ -64,6 +70,7 @@ type Report struct {
 // first, as loaded by LoadIvecs.
 func Run(backend Backend, base, queries [][]float32, groundtruth [][]int32, efValues []int, topK, iterations int) (*Report, error) {
 	iterations = max(iterations, 1)
+	loadBefore := loadAvg()
 	buildStart := time.Now()
 	if err := backend.Upsert(base); err != nil {
 		return nil, fmt.Errorf("bench: %s upsert: %w", backend.Name(), err)
@@ -83,6 +90,7 @@ func Run(backend Backend, base, queries [][]float32, groundtruth [][]int32, efVa
 		BuildRSSBytes: buildRSS,
 
 		BuildFootprintBytes: footprintBytes(backend),
+		LoadBefore:          loadBefore,
 	}
 
 	for _, ef := range efValues {
@@ -135,6 +143,7 @@ func Run(backend Backend, base, queries [][]float32, groundtruth [][]int32, efVa
 			FootprintBytes: footprintBytes(backend),
 		})
 	}
+	report.LoadAfter = loadAvg()
 	return report, nil
 }
 
@@ -192,6 +201,22 @@ func footprintBytes(b Backend) uint64 {
 		return uint64(v)
 	}
 	return 0
+}
+
+// loadAvg returns the 1, 5 and 15 minute load averages as "a b c", or ""
+// if the host doesn't say.
+func loadAvg() string {
+	out, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		if out, err = exec.Command("sysctl", "-n", "vm.loadavg").Output(); err != nil {
+			return ""
+		}
+	}
+	f := strings.Fields(strings.Trim(strings.TrimSpace(string(out)), "{}"))
+	if len(f) < 3 {
+		return ""
+	}
+	return strings.Join(f[:3], " ")
 }
 
 // rssBytesForPID shells out to `ps` for a process's current resident set
