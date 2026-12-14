@@ -55,7 +55,12 @@ func main() {
 	defer os.RemoveAll(nucladbDataDir)
 
 	log.Println("compare: starting nucladbd...")
-	nuclaBackend, err := bench.StartNuclaDB(*nucladbdBin, nucladbDataDir, dim, "l2", "127.0.0.1:19200", "-index", *index)
+	// No periodic snapshot during the run: at 1M vectors one lands a few
+	// minutes in, mid-sweep, and the passes after it ran up to 2x slower for
+	// about 45 s. Qdrant gets no comparable background work here either; its
+	// indexing is finished before measuring starts.
+	nuclaBackend, err := bench.StartNuclaDB(*nucladbdBin, nucladbDataDir, dim, "l2", "127.0.0.1:19200",
+		"-index", *index, "-snapshot-interval", "24h")
 	must(err)
 	if *index != "hnsw" {
 		nuclaBackend.Label = "NuclaDB " + *index
@@ -149,6 +154,8 @@ func writeMarkdown(path, dataset string, a, b *bench.Report, topK int) error {
 	ew.printf("| Backend | Build time | RSS after build | Footprint after build |\n|---|---|---|---|\n")
 	ew.printf("| %s | %s | %.1f MB | %s |\n", a.Backend, a.BuildDuration, float64(a.BuildRSSBytes)/1e6, mb(a.BuildFootprintBytes))
 	ew.printf("| %s | %s | %.1f MB | %s |\n\n", b.Backend, b.BuildDuration, float64(b.BuildRSSBytes)/1e6, mb(b.BuildFootprintBytes))
+	ew.printf("Host load average (1, 5, 15 min) before and after each run: %s %s to %s; %s %s to %s.\n\n",
+		a.Backend, a.LoadBefore, a.LoadAfter, b.Backend, b.LoadBefore, b.LoadAfter)
 
 	ew.printf("## Recall / QPS / memory vs ef\n\n")
 	ew.printf("| ef | %s recall@%d | %s recall@%d | %s QPS | %s QPS | %s p50 / p95 | %s p50 / p95 | %s RSS | %s RSS | %s footprint | %s footprint |\n",
