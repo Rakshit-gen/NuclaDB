@@ -442,6 +442,72 @@ func TestRESTBatchTakesTopLevelTenant(t *testing.T) {
 	}
 }
 
+// Each tenant's reads over REST see only that tenant's vectors, including when two tenants
+// use the same id. The engine checks this too; this covers the JSON layer on top of it.
+func TestRESTReadsStayInTheirTenant(t *testing.T) {
+	h := newTestHandler(t)
+	for _, tenant := range []string{"acme", "globex"} {
+		if code, resp := doJSON(t, h, "POST", "/v1/tenants", map[string]any{"tenant_id": tenant, "dim": 2}); code != 200 {
+			t.Fatalf("create %s: %d %v", tenant, code, resp)
+		}
+	}
+	insert := func(tenant, id string, v []float32) {
+		t.Helper()
+		body := map[string]any{"tenant_id": tenant, "id": id, "values": v, "metadata": map[string]string{"owner": tenant}}
+		if code, resp := doJSON(t, h, "POST", "/v1/vectors", body); code != 200 {
+			t.Fatalf("insert %s/%s: %d %v", tenant, id, code, resp)
+		}
+	}
+	insert("acme", "shared", []float32{1, 0})
+	insert("acme", "acme-only", []float32{0.9, 0.1})
+	insert("globex", "shared", []float32{0, 1})
+
+	// Every match must belong to tenant, and the ids must be exactly want.
+	check := func(what, tenant string, matches []any, want ...string) {
+		t.Helper()
+		var ids []string
+		for _, m := range matches {
+			m := m.(map[string]any)
+			if owner := m["metadata"].(map[string]any)["owner"]; owner != tenant {
+				t.Fatalf("%s as %s returned %v's vector: %v", what, tenant, owner, matches)
+			}
+			ids = append(ids, m["id"].(string))
+		}
+		if strings.Join(ids, ",") != strings.Join(want, ",") {
+			t.Fatalf("%s as %s: ids %v, want %v", what, tenant, ids, want)
+		}
+	}
+
+	// A query that sits right on acme's vectors still finds only globex's in globex.
+	_, resp := doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "globex", "query": []float32{1, 0}, "top_k": 10})
+	check("search", "globex", resp["matches"].([]any), "shared")
+	_, resp = doJSON(t, h, "POST", "/v1/search", map[string]any{"tenant_id": "acme", "query": []float32{1, 0}, "top_k": 10})
+	check("search", "acme", resp["matches"].([]any), "shared", "acme-only")
+
+	code, resp := doJSON(t, h, "POST", "/v1/search:batch", map[string]any{"searches": []map[string]any{
+		{"tenant_id": "globex", "query": []float32{1, 0}, "top_k": 10},
+		{"tenant_id": "acme", "query": []float32{0, 1}, "top_k": 10},
+	}})
+	if code != 200 {
+		t.Fatalf("batch search: %d %v", code, resp)
+	}
+	results := resp["results"].([]any)
+	check("batch search", "globex", results[0].(map[string]any)["matches"].([]any), "shared")
+	check("batch search", "acme", results[1].(map[string]any)["matches"].([]any), "acme-only", "shared")
+
+	if code, resp = doJSON(t, h, "GET", "/v1/vectors/acme-only?tenant_id=globex", nil); code != 404 {
+		t.Fatalf("get acme's id as globex: %d %v", code, resp)
+	}
+	_, resp = doJSON(t, h, "GET", "/v1/vectors/shared?tenant_id=globex", nil)
+	vec, _ := resp["vector"].(map[string]any)
+	if owner := vec["metadata"].(map[string]any)["owner"]; owner != "globex" {
+		t.Fatalf("get shared as globex returned %v's vector: %v", owner, resp)
+	}
+	if _, resp = doJSON(t, h, "GET", "/v1/vectors:count?tenant_id=globex", nil); resp["count"] != "1" && resp["count"] != float64(1) {
+		t.Fatalf("count globex: %v", resp)
+	}
+}
+
 func TestRootRedirectsToDocs(t *testing.T) {
 	h := newTestHandler(t)
 	rec := httptest.NewRecorder()
