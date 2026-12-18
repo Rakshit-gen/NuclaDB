@@ -6,6 +6,11 @@ release is on its GitHub release page.
 
 ## Unreleased
 
+## 1.2.0 (2026-12-19)
+
+- A cluster replica that missed a snapshot catches up from the leader's kept WAL files instead of copying the whole shard. Each shard copy keeps up to 64 MiB of WAL after a snapshot, set with `-wal-retention-bytes`. If the kept files don't reach back far enough, the replica gets a full snapshot as before. Catching up on 500 missed writes to a 20,000-vector tenant took 74 ms, against 177 ms by snapshot.
+- Fix a replica that could resume with a write the shard never had. The check before resuming compared only the replica's last record with the leader's, so an earlier difference went unnoticed. It now compares a hash of the whole WAL history. A shard copy written by an older version has no such history and is copied in full once.
+- Replicas apply bursts of inserts in batches instead of one at a time.
 - `nucladbd` refuses to start with an argument that isn't a flag. It used to ignore every flag after one, so `nucladbd -require-tenant true -api-keys keys.json` ran without API keys. On/off flags take a value only as `-flag=false`. `cluster-certs` and `cluster-leave` check the same way.
 - `nucladb-cli` refuses a `-filter` or `-meta` without `=`, and applies every `-filter` when several name the same key. It used to drop the first kind and all but the last of the second, so `delete -filter draft -where year:lt:2024` deleted everything before 2024.
 - `nucladb-cli import` keeps each item's `text`, `sparse` and `named_vectors`. It used to drop them.
