@@ -6,7 +6,10 @@ release is on its GitHub release page.
 
 ## Unreleased
 
-## 1.2.1 (2026-12-22)
+## 1.2.2 (2026-12-22)
+
+There is no 1.2.1 release. Its tag was pushed before this changelog was merged, and no release was built from it.
+
 
 - The Docker image creates the tenants listed in `NUCLADB_BOOT_TENANTS` (comma-separated `name:dim` pairs) every time it starts, using the `NUCLADB_API_KEY` admin key. Tenants that already exist are left as they are. This is for hosts with no disk, such as Render's free tier, where a restart drops every tenant. Without the variable the image starts exactly as before.
 
