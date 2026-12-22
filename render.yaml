@@ -16,3 +16,7 @@ services:
         sync: false
       - key: NUCLADB_KEYS_S3_SECRET_ACCESS_KEY
         sync: false
+      # Tenants to create on every start, as name:dim pairs separated by
+      # commas, since the free tier forgets them on each restart.
+      - key: NUCLADB_BOOT_TENANTS
+        sync: false
