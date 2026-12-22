@@ -96,7 +96,7 @@ jobs:
         run: docker build -t nucladb:ci .
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: 041fa05c88b05e6799a2a55b626fe499c309dfbc # v1.1.0
+          ref: d117456f1cbe7624e70c254dd0406918e2791f2f # v1.2.0
           path: .ci-baseline
           persist-credentials: false
       - name: persistent startup, upgrade, and rollback
