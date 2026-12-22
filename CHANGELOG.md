@@ -6,6 +6,10 @@ release is on its GitHub release page.
 
 ## Unreleased
 
+## 1.2.1 (2026-12-22)
+
+- The Docker image creates the tenants listed in `NUCLADB_BOOT_TENANTS` (comma-separated `name:dim` pairs) every time it starts, using the `NUCLADB_API_KEY` admin key. Tenants that already exist are left as they are. This is for hosts with no disk, such as Render's free tier, where a restart drops every tenant. Without the variable the image starts exactly as before.
+
 ## 1.2.0 (2026-12-19)
 
 - A cluster replica that missed a snapshot catches up from the leader's kept WAL files instead of copying the whole shard. Each shard copy keeps up to 64 MiB of WAL after a snapshot, set with `-wal-retention-bytes`. If the kept files don't reach back far enough, the replica gets a full snapshot as before. Catching up on 500 missed writes to a 20,000-vector tenant took 74 ms, against 177 ms by snapshot.
