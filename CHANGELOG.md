@@ -6,6 +6,8 @@ release is on its GitHub release page.
 
 ## Unreleased
 
+## 1.2.3 (2026-12-24)
+
 - Fix a cluster replica that could keep needing full snapshots. The leader opened its WAL only after it had sent the snapshot, so a snapshot taken during a slow transfer removed the records between the two. The replica refused the gap and asked for another snapshot. The leader now opens the WAL together with the snapshot.
 - Fix `Get` returning one upsert's vector with the metadata of the write before it. A write updated the vector and then the metadata, and a read in between saw both halves.
 - Fix `UpdateMetadata` reporting success for an id that a concurrent delete had just removed. It now returns not found.
