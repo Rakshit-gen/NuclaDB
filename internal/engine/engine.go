@@ -77,7 +77,11 @@ type Engine struct {
 	dir string
 	cfg hnsw.Config
 
-	graph       atomic.Pointer[hnsw.Graph]
+	graph atomic.Pointer[hnsw.Graph]
+	// applying is odd while a write, holding mu, changes the graph and
+	// then the metadata, so Get can tell it read one write's vector and
+	// another's metadata.
+	applying    atomic.Uint64
 	w           *wal.Writer
 	syncEvery   time.Duration // > 0: the WAL fsyncs on a timer (SetSyncInterval)
 	seq         uint64
@@ -461,6 +465,8 @@ func (e *Engine) commitLocked(records []wal.Record, metas []map[string]string) e
 		return err
 	}
 	e.notifyWAL()
+	e.applying.Add(1)
+	defer e.applying.Add(1)
 
 	g := e.graph.Load()
 	var ids []uint64
@@ -675,6 +681,8 @@ func (e *Engine) ApplyReplicatedBatch(recs []wal.Record) error {
 		return err
 	}
 	e.notifyWAL()
+	e.applying.Add(1)
+	defer e.applying.Add(1)
 	// Runs of inserts go through InsertBatch, as a local group commit
 	// does, so a replica applies a burst on every core instead of one
 	// insert at a time. Anything else ends the run, keeping log order.
@@ -897,6 +905,8 @@ func (e *Engine) LoadSnapshotWithHistory(snapshotR, metadataR io.Reader, seq, ha
 	}
 
 	_ = e.w.Close()
+	e.applying.Add(1)
+	defer e.applying.Add(1)
 	e.graph.Store(g)
 	e.w = w
 	w.SyncEvery(e.syncEvery)
@@ -1536,6 +1546,19 @@ func (e *Engine) Close() error {
 // Get returns id's stored vector and metadata. ok is false if id isn't
 // stored.
 func (e *Engine) Get(id uint64) (vector []float32, metadata map[string]string, ok bool) {
+	if n := e.applying.Load(); n%2 == 0 {
+		vector, metadata, ok = e.get(id)
+		if e.applying.Load() == n {
+			return vector, metadata, ok
+		}
+	}
+	// A write was applying: wait it out, writes apply holding mu.
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.get(id)
+}
+
+func (e *Engine) get(id uint64) (vector []float32, metadata map[string]string, ok bool) {
 	vector, ok = e.graph.Load().Get(id)
 	if !ok {
 		return nil, nil, false
