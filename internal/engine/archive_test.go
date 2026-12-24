@@ -150,11 +150,12 @@ func TestArchivesAcrossRestartAndInstall(t *testing.T) {
 	src := histCfgEngine(t, t.TempDir())
 	defer src.Close()
 	put(t, src, 1)
-	snap, meta, sseq, shash, err := src.OpenSnapshotWithHistory()
+	snap, meta, log, sseq, shash, err := src.OpenSnapshotWithHistory()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer snap.Close()
+	defer log.Close()
 	defer meta.Close()
 	if err := e.LoadSnapshotWithHistory(snap, meta, sseq, shash); err != nil {
 		t.Fatal(err)
