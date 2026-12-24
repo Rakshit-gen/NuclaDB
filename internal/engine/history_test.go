@@ -163,11 +163,12 @@ func TestLoadSnapshotWithHistory(t *testing.T) {
 	for id := uint64(1); id <= 3; id++ {
 		put(t, src, id)
 	}
-	snap, meta, seq, hash, err := src.OpenSnapshotWithHistory()
+	snap, meta, log, seq, hash, err := src.OpenSnapshotWithHistory()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer snap.Close()
+	defer log.Close()
 	defer meta.Close()
 	if _, h := src.History(); h != hash {
 		t.Fatalf("snapshot history %x, engine %x", hash, h)

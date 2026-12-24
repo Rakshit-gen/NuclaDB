@@ -555,28 +555,35 @@ func sendSnapshotIfNeeded(conn net.Conn, e *engine.Engine, fromSeq uint64, hasSu
 		return fromSeq, walFile, nil
 	}
 
-	snapshot, metadata, seq, err := e.OpenSnapshot()
+	snapshot, metadata, log, seq, _, err := e.OpenSnapshotWithHistory()
 	if err != nil {
 		return 0, nil, fmt.Errorf("replication: snapshot for bootstrap: %w", err)
 	}
 	defer snapshot.Close()
 	defer metadata.Close()
 
-	if _, err := conn.Write([]byte{markerSnapshotFollows}); err != nil {
-		return 0, nil, fmt.Errorf("replication: send snapshot marker: %w", err)
+	var head [1 + 8]byte
+	head[0] = markerSnapshotFollows
+	binary.BigEndian.PutUint64(head[1:], seq)
+	if err := sendSnapshot(conn, head[:], snapshot, metadata); err != nil {
+		_ = log.Close()
+		return 0, nil, err
 	}
-	seqBuf := make([]byte, 8)
-	binary.BigEndian.PutUint64(seqBuf, seq)
-	if _, err := conn.Write(seqBuf); err != nil {
-		return 0, nil, fmt.Errorf("replication: send snapshot seq: %w", err)
+	return seq, log, nil
+}
+
+// sendSnapshot writes a snapshot's header and both of its blobs.
+func sendSnapshot(conn net.Conn, head []byte, snapshot, metadata *os.File) error {
+	if _, err := conn.Write(head); err != nil {
+		return fmt.Errorf("replication: send snapshot header: %w", err)
 	}
 	if err := writeBlob(conn, snapshot); err != nil {
-		return 0, nil, fmt.Errorf("replication: send snapshot blob: %w", err)
+		return fmt.Errorf("replication: send snapshot blob: %w", err)
 	}
 	if err := writeBlob(conn, metadata); err != nil {
-		return 0, nil, fmt.Errorf("replication: send metadata blob: %w", err)
+		return fmt.Errorf("replication: send metadata blob: %w", err)
 	}
-	return seq, nil, nil
+	return nil
 }
 
 // sendSnapshotIfDiverged is sendSnapshotIfNeeded for an 'H' follower whose
@@ -595,7 +602,7 @@ func sendSnapshotIfDiverged(conn net.Conn, e *engine.Engine, fromSeq, hist uint6
 		return fromSeq, stream, nil
 	}
 
-	snapshot, metadata, seq, hash, err := e.OpenSnapshotWithHistory()
+	snapshot, metadata, log, seq, hash, err := e.OpenSnapshotWithHistory()
 	if err != nil {
 		return 0, nil, fmt.Errorf("replication: snapshot for bootstrap: %w", err)
 	}
@@ -606,16 +613,11 @@ func sendSnapshotIfDiverged(conn net.Conn, e *engine.Engine, fromSeq, hist uint6
 	head[0] = markerSnapshotFollows
 	binary.BigEndian.PutUint64(head[1:9], seq)
 	binary.BigEndian.PutUint64(head[9:17], hash)
-	if _, err := conn.Write(head[:]); err != nil {
-		return 0, nil, fmt.Errorf("replication: send snapshot header: %w", err)
+	if err := sendSnapshot(conn, head[:], snapshot, metadata); err != nil {
+		_ = log.Close()
+		return 0, nil, err
 	}
-	if err := writeBlob(conn, snapshot); err != nil {
-		return 0, nil, fmt.Errorf("replication: send snapshot blob: %w", err)
-	}
-	if err := writeBlob(conn, metadata); err != nil {
-		return 0, nil, fmt.Errorf("replication: send metadata blob: %w", err)
-	}
-	return seq, nil, nil
+	return seq, &engine.WALStream{From: seq, Through: seq, Live: log}, nil
 }
 
 // needsSnapshot reports whether the follower at fromSeq has to be rebuilt

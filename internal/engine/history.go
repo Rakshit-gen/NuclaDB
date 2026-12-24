@@ -120,21 +120,28 @@ func (e *Engine) OpenWALForHistory(fromSeq, hash uint64) (s *WALStream, needSnap
 }
 
 // OpenSnapshotWithHistory is OpenSnapshot, also returning the WAL history
-// through the snapshot's sequence.
-func (e *Engine) OpenSnapshotWithHistory() (snapshot, metadata *os.File, seq, hash uint64, err error) {
+// through the snapshot's sequence and the WAL that follows it. The WAL is
+// opened before another snapshot can rotate it, so it still holds every
+// record after seq; the caller closes it.
+func (e *Engine) OpenSnapshotWithHistory() (snapshot, metadata, log *os.File, seq, hash uint64, err error) {
 	e.snapMu.Lock()
 	defer e.snapMu.Unlock()
 	snapshot, metadata, seq, err = e.openSnapshotLocked()
 	if err != nil {
-		return nil, nil, 0, 0, err
+		return nil, nil, nil, 0, 0, err
 	}
 	e.mu.Lock()
 	base := e.histBase
 	e.mu.Unlock()
 	if base.seq != seq {
+		err = fmt.Errorf("engine: history base %d does not match snapshot %d", base.seq, seq)
+	} else {
+		log, err = os.Open(e.WALPath())
+	}
+	if err != nil {
 		snapshot.Close()
 		metadata.Close()
-		return nil, nil, 0, 0, fmt.Errorf("engine: history base %d does not match snapshot %d", base.seq, seq)
+		return nil, nil, nil, 0, 0, err
 	}
-	return snapshot, metadata, seq, base.hash, nil
+	return snapshot, metadata, log, seq, base.hash, nil
 }
