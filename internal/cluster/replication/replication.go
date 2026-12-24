@@ -620,28 +620,6 @@ func sendSnapshotIfDiverged(conn net.Conn, e *engine.Engine, fromSeq, hist uint6
 	return seq, &engine.WALStream{From: seq, Through: seq, Live: log}, nil
 }
 
-// needsSnapshot reports whether the follower at fromSeq has to be rebuilt
-// from a snapshot rather than streamed the WAL after fromSeq.
-func needsSnapshot(e *engine.Engine, fromSeq uint64, hasSum bool, sum uint32) (bool, error) {
-	// SnapshotSeq only ever advances, and is 0 for a brand-new Engine, so a
-	// fresh follower joining a fresh leader streams without a snapshot.
-	if fromSeq < e.SnapshotSeq() || fromSeq > e.LastSeq() {
-		return true, nil
-	}
-	if fromSeq == 0 {
-		return false, nil
-	}
-	leaderSum, found, err := e.RecordSum(fromSeq)
-	if err != nil {
-		return false, fmt.Errorf("replication: read record %d: %w", fromSeq, err)
-	}
-	// Known limit: a record either side can't compare (rotated out by a
-	// snapshot) counts as diverged, so a follower reconnecting right after
-	// a snapshot pays a full resync. Carry the snapshot's last checksum if
-	// that gets expensive.
-	return !found || !hasSum || leaderSum != sum, nil
-}
-
 // writeBlob sends f's length and then its contents.
 func writeBlob(w io.Writer, f *os.File) error {
 	info, err := f.Stat()
