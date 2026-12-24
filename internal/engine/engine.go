@@ -350,18 +350,45 @@ func (e *Engine) group(p *pendingOp) error {
 	e.queue = nil
 	e.qmu.Unlock()
 
-	records := make([]wal.Record, len(group))
-	metas := make([]map[string]string, len(group))
-	for i, q := range group {
-		records[i], metas[i] = q.rec, q.meta
-	}
+	records := make([]wal.Record, 0, len(group))
+	metas := make([]map[string]string, 0, len(group))
 	e.mu.Lock()
-	err := e.commitLocked(records, metas)
+	// UpdateMetadata checked its id before queueing. A delete committed
+	// since, or earlier in this group, means there is nothing to update.
+	g := e.graph.Load()
+	stored := map[uint64]bool{}
+	gone := map[*pendingOp]bool{}
+	for _, q := range group {
+		id := q.rec.ID
+		if q.rec.Op == wal.OpMeta {
+			has, seen := stored[id]
+			if !seen {
+				_, has = g.Get(id)
+			}
+			if !has {
+				gone[q] = true
+				continue
+			}
+		} else {
+			stored[id] = q.rec.Op == wal.OpInsert
+		}
+		records, metas = append(records, q.rec), append(metas, q.meta)
+	}
+	var err error
+	if len(records) > 0 {
+		err = e.commitLocked(records, metas)
+	}
 	e.mu.Unlock()
+	result := func(q *pendingOp) error {
+		if gone[q] {
+			return ErrNotFound
+		}
+		return err
+	}
 
 	for _, q := range group {
 		if q != p {
-			q.done <- groupResult{err: err}
+			q.done <- groupResult{err: result(q)}
 		}
 	}
 
@@ -374,7 +401,7 @@ func (e *Engine) group(p *pendingOp) error {
 		e.queue[0].done <- groupResult{lead: true}
 	}
 	e.qmu.Unlock()
-	return err
+	return result(p)
 }
 
 type pendingOp struct {
