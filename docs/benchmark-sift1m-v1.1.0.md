@@ -1,5 +1,7 @@
 # NuclaDB v1.1.0 vs Qdrant v1.20.3 on SIFT-1M
 
+> **These NuclaDB numbers did not reproduce.** A rerun on December 14, 2026 with the same command, binaries and Mac measured NuclaDB at 5,666 QPS and Qdrant at 2,420 QPS at efSearch 50, with recall within 0.1 points of this run. A NuclaDB snapshot landed during the search phase here, but that doesn't explain the whole gap. The rest was most likely load on the host, which this run didn't record. [PR #36](https://github.com/Rakshit-gen/NuclaDB/pull/36) has the full comparison and the harness changes. The results below are unchanged.
+
 How many sequential top-10 vector searches can each server answer per second at a given recall? SIFT-1M provides one million 128-dimensional vectors, 10,000 queries and reference nearest neighbors. Comparing recall alongside speed shows how much search quality each engine delivers at a given rate.
 
 ## Results
